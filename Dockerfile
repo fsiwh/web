@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM nixos/nix:2.35.5@sha256:9305de534abed691d0f569502a4962a3a072ea8e888502c453ecfe35ae182867 AS assets
+FROM --platform=$BUILDPLATFORM nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470 AS assets
 WORKDIR /src
 COPY flake.nix flake.lock go.mod ./
 COPY view/styles ./view/styles
