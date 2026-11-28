@@ -107,6 +107,26 @@ images, tags, releases, and alias promotion. It must target `main`.
 - A deployment fails: redeploy the already published image version; publishing and
   deployment are separate operations.
 
+### SQLite release recovery
+
+Test the previous image against a copy migrated by the candidate. If it works,
+roll back the image and keep the current database.
+
+For incompatible migrations, stop public writes and background workers. Run
+`web -database /data/sqlite.db -backup-to /backup/pre-upgrade.db`, record the
+working image digest and snapshot SHA-256, and verify an encrypted off-node restore.
+
+If recovery is needed, suspend Flux reconciliation of the writer, preserve
+the failed PVC, and restore onto a fresh PVC with no old WAL files. Check
+`PRAGMA integrity_check` (`ok`) and `PRAGMA foreign_key_check` (no rows), start
+the previous digest, and test readiness and an authenticated download before
+reopening traffic. Reconcile lost writes, erasures, revoked access, and pending
+mail before reopening a database restored from an older snapshot.
+
+Leave Garage in place only if the snapshot's objects still exist unchanged.
+Don't expire them by age. The oldest eligible rollback image must retain
+objects and read every storage-key format in use.
+
 ## Release-tool security patch
 
 semantic-release depends on `micromatch`, which depends on `braces@3.0.3`.
