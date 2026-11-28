@@ -1,0 +1,106 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: garage
+# After the first rollout, provision the private bucket as a cluster operator:
+#   kubectl -n fsi-web exec deploy/garage -- /garage bucket create fsi-web
+#   kubectl -n fsi-web exec deploy/garage -- /garage key create fsi-web
+#   kubectl -n fsi-web exec deploy/garage -- /garage bucket allow --read --write --key fsi-web fsi-web
+# Save the generated credentials as S3_ACCESS_KEY and S3_SECRET_KEY in
+# web-runtime. To rotate, grant a new key, update the Secret and restart web;
+# verify the new key before revoking the old one. Never commit the credentials.
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: garage
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: garage
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: garage
+          image: docker.io/dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
+          command: ["/garage"]
+          args: ["server", "--single-node"]
+          env:
+            # Supply a random 32-byte hex RPC secret via a Kubernetes Secret.
+            - name: GARAGE_RPC_SECRET
+              valueFrom:
+                secretKeyRef: {name: garage-runtime, key: GARAGE_RPC_SECRET}
+          ports:
+            - name: s3
+              containerPort: 3900
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          startupProbe:
+            exec:
+              command: ["/garage", "status"]
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket: {port: s3}
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/garage.toml
+              subPath: garage.toml
+              readOnly: true
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: config
+          configMap:
+            name: garage-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: garage-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: garage
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: garage
+  ports:
+    - name: s3
+      port: 3900
+      targetPort: s3
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: garage-data
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  storageClassName: local-retain
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
