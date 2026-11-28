@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: fsi-web
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: workload
+  namespace: fsi-web
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 25m
+        memory: 32Mi
+        ephemeral-storage: 32Mi
+      default:
+        cpu: 250m
+        memory: 128Mi
+        ephemeral-storage: 128Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: workload
+  namespace: fsi-web
+spec:
+  hard:
+    pods: "12"
+    requests.cpu: "1"
+    requests.memory: 1Gi
+    limits.cpu: "4"
+    limits.memory: 3Gi
+    limits.ephemeral-storage: 2Gi
+    persistentvolumeclaims: "4"
+    requests.storage: 40Gi
+    services: "8"
+    count/ingresses.networking.k8s.io: "6"
+    count/secrets: "64"

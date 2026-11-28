@@ -108,7 +108,7 @@ func (s *Service) OpenCover(ctx context.Context, post string) (*storage.Object, 
 
 func validCoverKey(key string) bool {
 	value := strings.TrimSuffix(strings.TrimPrefix(key, "calendar/covers/"), ".jpg")
-	if publicid.Valid(value) && key == "calendar/covers/"+value+".jpg" {
+	if (publicid.Valid(value) || storage.ValidObjectToken(value)) && key == "calendar/covers/"+value+".jpg" {
 		return true
 	}
 	id, err := strconv.ParseInt(value, 10, 64)

@@ -9,6 +9,7 @@ const (
 	HomePath                   = "/"
 	HomePattern                = "/{$}"
 	HealthPath                 = "/healthz"
+	ReadyPath                  = "/readyz"
 	AboutPath                  = "/about"
 	TeamPath                   = "/team"
 	SitemapPath                = "/sitemap"

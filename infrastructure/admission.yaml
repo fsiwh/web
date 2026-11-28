@@ -1,0 +1,64 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-services
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [services]
+  validations:
+    - expression: >-
+        (!has(object.spec.type) || object.spec.type == 'ClusterIP') &&
+        (!has(object.spec.externalIPs) || size(object.spec.externalIPs) == 0)
+      message: Tenant Services must be ClusterIP without externalIPs.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-services
+spec:
+  policyName: tenant-services
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        fsi-wh.de/tenant: "true"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-ingresses
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [networking.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [ingresses]
+  validations:
+    - expression: >-
+        'fsi-wh.de/ingress-host' in namespaceObject.metadata.labels &&
+         has(object.spec.ingressClassName) && object.spec.ingressClassName == 'traefik' &&
+         !has(object.spec.defaultBackend) && has(object.spec.rules) &&
+         size(object.spec.rules) > 0 && object.spec.rules.all(r, has(r.host) &&
+           r.host == namespaceObject.metadata.labels['fsi-wh.de/ingress-host']) &&
+         (!has(object.spec.tls) || object.spec.tls.all(t, has(t.hosts) && size(t.hosts) > 0 &&
+           t.hosts.all(h, h == namespaceObject.metadata.labels['fsi-wh.de/ingress-host'])))
+      message: Tenant Ingresses must use Traefik and only the hostname assigned to the namespace.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-ingresses
+spec:
+  policyName: tenant-ingresses
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        fsi-wh.de/tenant: "true"

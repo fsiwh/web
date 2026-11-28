@@ -2,6 +2,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny
+  namespace: fsi-web
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
@@ -10,6 +11,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: web
+  namespace: fsi-web
 spec:
   podSelector:
     matchLabels:
@@ -43,8 +45,6 @@ spec:
               app.kubernetes.io/name: garage
       ports:
         - {port: 3900, protocol: TCP}
-    # Set SMTP_HOST to the relay's Service DNS name. This policy allows only
-    # pods labeled smtp-relay in the mail namespace, on the STARTTLS port.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -59,6 +59,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: garage
+  namespace: fsi-web
 spec:
   podSelector:
     matchLabels:
@@ -77,6 +78,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: web-acme-solver
+  namespace: fsi-web
 spec:
   podSelector:
     matchLabels:

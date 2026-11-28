@@ -37,6 +37,8 @@ func run(ctx context.Context, args []string) error {
 	databasePath := flags.String("database", "data/sqlite.db", "Writable SQLite database path")
 	blobs := flags.String("blobs", "", "Local object directory; otherwise use configured S3 or blobs beside the database")
 	migrate := flags.Bool("migrate-only", false, "Apply database schema migrations and exit without loading site settings")
+	backup := flags.String("backup-to", "", "Save a verified SQLite snapshot to a new file and exit")
+	backupTimeout := flags.Duration("backup-timeout", 5*time.Minute, "Maximum time for SQLite snapshot and verification")
 	importRegulations := flags.String("import-regulations", "", "Import reviewed regulation PDFs from a directory into configured file storage and exit")
 	version := flags.Bool("version", false, "Print application version")
 	health := flags.String("check-health", "", "Check a running application's health URL and exit")
@@ -48,6 +50,17 @@ func run(ctx context.Context, args []string) error {
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+	if *backup != "" {
+		if *migrate || *importRegulations != "" || *version || *health != "" {
+			return errors.New("-backup-to cannot be combined with another command mode")
+		}
+		if *backupTimeout <= 0 {
+			return errors.New("-backup-timeout must be positive")
+		}
+		ctx, cancel := context.WithTimeout(ctx, *backupTimeout)
+		defer cancel()
+		return database.Backup(ctx, *databasePath, *backup)
 	}
 	if *version {
 		fmt.Println(Version)
@@ -66,7 +79,7 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	}
 	if *migrate {
-		return database.Migrate(*databasePath, log.Default())
+		return database.MigrateContext(ctx, *databasePath, log.Default())
 	}
 	app, err := newApplication(ctx, *databasePath, *blobs)
 	if err != nil {

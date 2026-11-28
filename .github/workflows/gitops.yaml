@@ -23,5 +23,23 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      - run: nix shell --inputs-from . nixpkgs#kubectl nixpkgs#kubeconform -c bash clusters/validate.sh
-      - run: bash -n clusters/smoke.sh
+      - name: Validate rendered manifests
+        run: |
+          nix shell --inputs-from . nixpkgs#kubectl nixpkgs#kubeconform nixpkgs#kubernetes-helm nixpkgs#yq-go -c bash -euo pipefail <<'BASH'
+          validate() {
+            kubeconform -strict -summary -kubernetes-version 1.36.0 \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/b50f3fbc45169a14b6d2d3f767b32fd96ef4a3fa/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' "$@"
+          }
+          kubectl kustomize apps/web | validate
+          kubectl kustomize infrastructure | validate
+          if [[ -f clusters/production/kustomization.yaml ]]; then
+            kubectl kustomize clusters/production | validate
+          else
+            validate clusters/production
+          fi
+          values="$RUNNER_TEMP/web-values.yaml"
+          yq '.spec.values' clusters/production/web.yaml > "$values"
+          helm lint apps/web/chart --strict -f "$values"
+          helm template web apps/web/chart --namespace fsi-web -f "$values" | validate
+          BASH

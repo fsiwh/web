@@ -1,8 +1,24 @@
 package storage
 
 import (
+	"crypto/rand"
 	"fmt"
 )
+
+// NewObjectToken's randomness is independent of SQLite and its restore point.
+func NewObjectToken() string { return rand.Text() }
+
+func ValidObjectToken(value string) bool {
+	if len(value) != 26 {
+		return false
+	}
+	for _, char := range value {
+		if !(char >= 'A' && char <= 'Z' || char >= '2' && char <= '7') {
+			return false
+		}
+	}
+	return true
+}
 
 func AvatarSourceKey(userID string) string {
 	return fmt.Sprintf("avatars/%s/source", userID)

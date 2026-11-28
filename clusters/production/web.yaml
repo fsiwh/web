@@ -1,0 +1,39 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: web
+  namespace: flux-system
+spec:
+  suspend: true
+  interval: 10m
+  timeout: 4m
+  releaseName: web
+  targetNamespace: fsi-web
+  storageNamespace: fsi-web
+  serviceAccountName: web-helm
+  chart:
+    spec:
+      chart: ./apps/web/chart
+      reconcileStrategy: ChartVersion
+      sourceRef:
+        kind: GitRepository
+        name: flux-system
+  upgrade:
+    strategy:
+      name: RemediateOnFailure
+    remediation:
+      strategy: rollback
+      remediateLastFailure: true
+  driftDetection:
+    mode: enabled
+  values:
+    image: ghcr.io/fsiwh/web:v1.21.10@sha256:ee9399c315dc4a58ddf0bdbc93e95d71d2cc920bd5dd118455984210ffc6b10a
+    readinessPath: /healthz
+    config:
+      DOMAIN: https://fsi-wh.de
+      ACCOUNT_DOMAINS: configure-before-launch.invalid
+      REGISTRATION_DOMAINS: ""
+      S3_ENDPOINT: garage:3900
+      S3_REGION: us-east-1
+      S3_BUCKET: fsi-web
+      S3_USE_SSL: "false"

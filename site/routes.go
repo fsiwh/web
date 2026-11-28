@@ -1,7 +1,9 @@
 package site
 
 import (
+	"context"
 	"net/http"
+	"time"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
 	"github.com/fachschaftinformatik/web/model/exams"
@@ -50,6 +52,18 @@ func forms(register routeRegister, path string, policy routePolicy, handler http
 func registerPages(c *Handler, register routeRegister) {
 	public := routePolicy{}
 	register("GET "+urls.HealthPath, routePolicy{passive: true}, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	register("GET "+urls.ReadyPath, routePolicy{passive: true}, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if c.ready == nil || c.ready(ctx) != nil {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
+			return
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
 	})

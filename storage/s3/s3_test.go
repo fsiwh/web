@@ -113,7 +113,7 @@ func TestEnsureBucketDoesNotCreateOnAccessDenied(t *testing.T) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer server.Close()
-	client, err := NewClient(&config.Config{S3Endpoint: strings.TrimPrefix(server.URL, "http://"), S3Bucket: "bucket"})
+	client, err := NewClient(&config.Config{S3Endpoint: strings.TrimPrefix(server.URL, "http://"), S3Bucket: "bucket", S3AccessKey: "test", S3SecretKey: "test-secret"})
 	if err != nil {
 		t.Fatal(err)
 	}

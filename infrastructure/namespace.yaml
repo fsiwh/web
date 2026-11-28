@@ -3,8 +3,13 @@ kind: Namespace
 metadata:
   name: fsi-web
   labels:
+    fsi-wh.de/tenant: "true"
+    fsi-wh.de/ingress-host: fsi-wh.de
     pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.36
     pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.36
     pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.36
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled

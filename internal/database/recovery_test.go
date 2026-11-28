@@ -1,9 +1,13 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"modernc.org/sqlite"
@@ -59,23 +63,66 @@ func TestWALSnapshotRestoresCommittedStateAndConstraints(t *testing.T) {
 	if _, err := db.Exec(`PRAGMA wal_autocheckpoint=0;
 		CREATE TABLE accounts(id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE);
 		CREATE TABLE sessions(id TEXT PRIMARY KEY, account INTEGER REFERENCES accounts(id) ON DELETE CASCADE);
+		CREATE TABLE rowids(note TEXT);
+		INSERT INTO rowids(rowid,note) VALUES(1234,'preserve rowid');
 		INSERT INTO accounts VALUES(1,'snapshot@example.org'); INSERT INTO sessions VALUES('synthetic-session',1)`); err != nil {
 		t.Fatal(err)
 	}
 	// Keep the live handle open: committed rows still depend on the WAL. Use
 	// SQLite's consistent snapshot facility, never a copy of just the main file.
 	backup := filepath.Join(dir, "snapshot.db")
-	if _, err := db.Exec("VACUUM INTO ?", backup); err != nil {
+	// An independent connection's uncommitted transaction must not appear.
+	writer, err := NewConnection(filepath.Join(dir, "live.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	tx, err := writer.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("INSERT INTO rowids(rowid,note) VALUES(1235,'uncommitted')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Backup(t.Context(), filepath.Join(dir, "live.db"), backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("DELETE FROM accounts WHERE id=1"); err != nil {
 		t.Fatal(err)
 	}
-	restored, err := NewConnection(backup)
+	if err := Backup(t.Context(), filepath.Join(dir, "live.db"), backup); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("backup did not refuse to overwrite snapshot: %v", err)
+	}
+	// Restore into a fresh directory, without touching the live WAL or the
+	// retained artifact. Re-open it with the application's usual settings.
+	snapshot, err := os.ReadFile(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restorePath := filepath.Join(t.TempDir(), "live.db")
+	if err := os.WriteFile(restorePath, snapshot, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if cli, err := exec.LookPath("sqlite3"); err == nil {
+		output, err := exec.CommandContext(t.Context(), cli, "-readonly", "-batch", "-bail", restorePath,
+			"PRAGMA journal_mode; PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT rowid FROM rowids;").CombinedOutput()
+		if err != nil || string(output) != "delete\nok\n1234\n" {
+			t.Fatalf("independent SQLite restore: %q: %v", output, err)
+		}
+	}
+	restored, err := NewConnection(restorePath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer restored.Close()
+	var rowid int
+	if err := restored.QueryRow("SELECT rowid FROM rowids").Scan(&rowid); err != nil || rowid != 1234 {
+		t.Fatal("snapshot changed implicit rowid", rowid, err)
+	}
 	var count int
 	if err := restored.QueryRow("SELECT count(*) FROM sessions").Scan(&count); err != nil || count != 1 {
 		t.Fatal("snapshot lost committed WAL data", count, err)
@@ -95,6 +142,57 @@ func TestWALSnapshotRestoresCommittedStateAndConstraints(t *testing.T) {
 	}
 	if err := restored.QueryRow("SELECT count(*) FROM sessions").Scan(&count); err != nil || count != 0 {
 		t.Fatal("restored cascade failed", count, err)
+	}
+}
+
+func TestBackupDoesNotPublishInvalidSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	source, destination := filepath.Join(dir, "source.db"), filepath.Join(dir, "snapshot.db")
+	db, err := sql.Open("sqlite", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`PRAGMA foreign_keys=OFF; CREATE TABLE parent(id INTEGER PRIMARY KEY);
+		CREATE TABLE child(parent_id REFERENCES parent(id)); INSERT INTO child VALUES (123)`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Backup(t.Context(), source, destination); err == nil || err.Error() != "snapshot contains foreign-key violations" {
+		t.Fatalf("expected invalid snapshot to be rejected: %v", err)
+	}
+	if _, err := os.Stat(destination); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("invalid snapshot was published: %v", err)
+	}
+}
+
+func TestBackupCancellationAndStaleSidecars(t *testing.T) {
+	dir := t.TempDir()
+	source, destination := filepath.Join(dir, "source.db"), filepath.Join(dir, "snapshot.db")
+	db, err := NewConnection(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE records(id INTEGER PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := Backup(ctx, source, destination); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected canceled backup: %v", err)
+	}
+	if err := os.WriteFile(destination+"-wal", []byte("stale WAL"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Backup(t.Context(), source, destination); err == nil || !strings.Contains(err.Error(), "existing SQLite sidecar") {
+		t.Fatalf("expected sidecar collision: %v", err)
+	}
+	if _, err := os.Stat(destination); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected backup file: %v", err)
+	}
+	if files, err := filepath.Glob(filepath.Join(dir, ".sqlite-backup-*")); err != nil || len(files) != 0 {
+		t.Fatalf("unexpected backup scratch directories: %v %v", files, err)
 	}
 }
 

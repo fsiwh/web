@@ -39,6 +39,9 @@ func NewClient(cfg *config.Config) (*Client, error) {
 	if !validBucket(cfg.S3Bucket) {
 		return nil, errors.New("invalid S3 bucket name")
 	}
+	if cfg.S3AccessKey == "" || cfg.S3SecretKey == "" {
+		return nil, errors.New("S3 access key and secret key are required")
+	}
 	region := cfg.S3Region
 	if region == "" {
 		region = "us-east-1"
@@ -61,6 +64,14 @@ func NewClient(cfg *config.Config) (*Client, error) {
 			o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		}),
 	}, nil
+}
+
+// CheckBucket checks access without provisioning anything on the server.
+func (c *Client) CheckBucket(ctx context.Context) error {
+	_, err := c.s3.HeadBucket(ctx, &awss3.HeadBucketInput{Bucket: aws.String(c.bucket)}, func(o *awss3.Options) {
+		o.Retryer = aws.NopRetryer{}
+	})
+	return err
 }
 
 func (c *Client) EnsureBucket(ctx context.Context) error {

@@ -1,5 +1,3 @@
-# Keep this root as plain YAML so Flux can generate the resource list,
-# including the flux-system directory created by bootstrap.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -38,10 +36,6 @@ spec:
     kind: GitRepository
     name: flux-system
   healthChecks:
-    - apiVersion: apps/v1
-      kind: Deployment
-      name: web
-      namespace: fsi-web
     - apiVersion: apps/v1
       kind: Deployment
       name: garage
