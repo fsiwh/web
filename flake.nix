@@ -23,7 +23,7 @@
           # renovate: datasource=npm depName=htmx.org
           htmxVersion = "2.0.11";
           # renovate: datasource=npm depName=tinymce
-          tinymceVersion = "8.10.2";
+          tinymceVersion = "8.11.0";
           # renovate: datasource=npm depName=tinymce-i18n
           languageVersion = "26.11.2";
           # renovate: datasource=git-refs depName=https://github.com/alphagov/govspeak-visual-editor
@@ -45,7 +45,7 @@
           };
           tinymce = pkgs.fetchurl {
             url = "https://registry.npmjs.org/tinymce/-/tinymce-${tinymceVersion}.tgz";
-            hash = "sha256-9VGIhwUNDKmIAMhxgLgm/cKgBsTVxoOvyU4prkSkHes=";
+            hash = "sha256-jniiqOP58BL3B36o+fPVZKTAYzIB2qPgqzBFjUnFPKg=";
           };
           language = pkgs.fetchurl {
             url = "https://registry.npmjs.org/tinymce-i18n/-/tinymce-i18n-${languageVersion}.tgz";
