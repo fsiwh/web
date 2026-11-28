@@ -139,7 +139,7 @@
             pname = "web";
             version = revision;
             src = pkgs.lib.cleanSource ./.;
-            vendorHash = "sha256-6stEMz/xIqnqGVRoLOdgn5F14E3O73Gw0gvqt8BpwU0=";
+            vendorHash = "sha256-BB18xn3jFJuM1eD67TXdAoGGvqHi+1cMrRflxmbyTqA=";
             overrideModAttrs = _: {
               name = "web-go-modules";
               preBuild = "";
