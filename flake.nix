@@ -23,13 +23,13 @@
           # renovate: datasource=npm depName=htmx.org
           htmxVersion = "2.0.11";
           # renovate: datasource=npm depName=tinymce
-          tinymceVersion = "8.10.1";
+          tinymceVersion = "8.11.0";
           # renovate: datasource=npm depName=tinymce-i18n
-          languageVersion = "26.10.26";
+          languageVersion = "26.11.2";
           # renovate: datasource=git-refs depName=https://github.com/alphagov/govspeak-visual-editor
           iconsRevision = "cf09bfaed71624e789de655283f2a942bc3ca87b";
           # renovate: datasource=git-refs depName=https://github.com/alphagov/govuk-design-system
-          communityRevision = "1403d1bc19cc023452bf77b78444defa6d4cb734";
+          communityRevision = "0c6de5736a4e755a3808fb31d3a7723a33b7c705";
 
           govuk = pkgs.fetchurl {
             url = "https://registry.npmjs.org/govuk-frontend/-/govuk-frontend-${govukVersion}.tgz";
@@ -45,11 +45,11 @@
           };
           tinymce = pkgs.fetchurl {
             url = "https://registry.npmjs.org/tinymce/-/tinymce-${tinymceVersion}.tgz";
-            hash = "sha256-CuRMWOxOgWUvcnCSqm/HLX+0hORS5fGRYNNWNNXPRk0=";
+            hash = "sha256-jniiqOP58BL3B36o+fPVZKTAYzIB2qPgqzBFjUnFPKg=";
           };
           language = pkgs.fetchurl {
             url = "https://registry.npmjs.org/tinymce-i18n/-/tinymce-i18n-${languageVersion}.tgz";
-            hash = "sha256-qHrlFuEZvtmYtWxFtTLCvH7hpOLW+xs1oX4Eox7GEn4=";
+            hash = "sha256-4jRYy23Xv/dMrA8ZPbtFFS7X9RZwE0E5hwerTCVjpjI=";
           };
           icons = pkgs.fetchurl {
             name = "govspeak-visual-editor-${iconsRevision}.tar.gz";
@@ -59,7 +59,7 @@
           community = pkgs.fetchurl {
             name = "govuk-design-system-${communityRevision}.tar.gz";
             url = "https://codeload.github.com/alphagov/govuk-design-system/tar.gz/${communityRevision}";
-            hash = "sha256-LXdKLezkmNG78s2MmSEn9aQAz6tSeuDxPYiWis3bEuQ=";
+            hash = "sha256-zwh4mQ0GVwxna9tBiA0cGoOAR996IeZYCD7bx3c37GQ=";
           };
           assets = pkgs.stdenvNoCC.mkDerivation {
             pname = "web-browser-assets";
@@ -139,7 +139,7 @@
             pname = "web";
             version = revision;
             src = pkgs.lib.cleanSource ./.;
-            vendorHash = "sha256-COV8urZ1uA6yYZicWNaohuezBjhz+FThVAHxGSG+LV8=";
+            vendorHash = "sha256-lqDJdgVR1yidhgIYZaPed8hsj01gW7QLJNsNnvqltLc=";
             overrideModAttrs = _: {
               name = "web-go-modules";
               preBuild = "";
