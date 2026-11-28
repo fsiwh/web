@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/fachschaftinformatik/web/internal/publicid"
+	"github.com/fachschaftinformatik/web/storage"
 	"strconv"
 	"strings"
 )
@@ -32,7 +33,7 @@ func sourceToken(key, prefix, suffix string) (string, bool) {
 	if key != prefix+token+suffix {
 		return "", false
 	}
-	if publicid.Valid(token) {
+	if publicid.Valid(token) || storage.ValidObjectToken(token) {
 		return token, true
 	}
 	n, err := strconv.ParseInt(token, 10, 64)

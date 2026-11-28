@@ -15,6 +15,7 @@ import (
 	"github.com/fachschaftinformatik/web/internal/content"
 	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/storage"
+	"github.com/fachschaftinformatik/web/storage/disk"
 )
 
 type meetingBlobs struct {
@@ -118,6 +119,52 @@ func persistentFixture(t *testing.T) (*Store, *meetingBlobs, func() *Store) {
 }
 func meetingDraft(id string) Publication {
 	return Publication{ID: id, Owner: "42", Date: "2028-10-28", Number: 45, Kind: "Einladung", Filename: "sitzung.pdf", Data: []byte("%PDF-1.4\nmeeting\n%%EOF")}
+}
+
+func TestRestoreCanReadSupersededDocumentWithoutRestoringObjects(t *testing.T) {
+	s, _, _ := persistentFixture(t)
+	objects, err := disk.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer objects.Close()
+	s.blobs = storage.RetainObjects(objects)
+	draft := meetingDraft("rollback-draft")
+	original := draft.Data
+	if err := s.Save(draft); err != nil {
+		t.Fatal(err)
+	}
+	var seq int
+	var name, source string
+	if err := s.db.QueryRow("PRAGMA database_list").Scan(&seq, &name, &source); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "restored.db")
+	if err := database.Backup(t.Context(), source, backup); err != nil {
+		t.Fatal(err)
+	}
+	draft.Data = []byte("%PDF-1.4\nreplacement\n%%EOF")
+	if err := s.Save(draft); err != nil {
+		t.Fatal(err)
+	}
+	db, err := database.NewConnection(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	restored, err := NewStore(db, storage.RetainObjects(objects))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		store *Store
+		want  []byte
+	}{{restored, original}, {s, draft.Data}} {
+		got, ok, err := check.store.GetWithError(draft.ID)
+		if err != nil || !ok || !bytes.Equal(got.Data, check.want) {
+			t.Fatalf("database did not resolve its own document bytes: %v", err)
+		}
+	}
 }
 
 func TestPersistentMeetingIndexUsesOnlyMetadata(t *testing.T) {

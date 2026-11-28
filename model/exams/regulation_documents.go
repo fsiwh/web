@@ -63,7 +63,7 @@ func (s *Service) ImportRegulationDocuments(ctx context.Context, directory strin
 			return err
 		}
 		id := publicid.New()
-		key = "regulations/" + id + "/" + filename
+		key = "regulations/" + storage.NewObjectToken() + "/" + filename
 		if err = provider.Upload(ctx, key, bytes.NewReader(data), int64(len(data)), "application/pdf"); err != nil {
 			_ = provider.Delete(ctx, key)
 			return err

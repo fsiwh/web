@@ -83,6 +83,7 @@ func newApplication(ctx context.Context, databasePath, blobPath string) (_ *appl
 		}
 		objects = client
 	}
+	objects = storage.RetainObjects(objects)
 	if err := database.MigrateContext(ctx, databasePath, log.Default()); err != nil {
 		return nil, fmt.Errorf("migrate SQLite: %w", err)
 	}
