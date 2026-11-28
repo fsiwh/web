@@ -3,5 +3,8 @@ kind: Kustomization
 resources:
   - cert-manager.yaml
   - namespace.yaml
+  - tenant.yaml
+  - admission.yaml
+  - policy.yaml
   - rbac.yaml
   - storage.yaml

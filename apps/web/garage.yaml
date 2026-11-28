@@ -2,13 +2,11 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: garage
-# After the first rollout, provision the private bucket as a cluster operator:
 #   kubectl -n fsi-web exec deploy/garage -- /garage bucket create fsi-web
 #   kubectl -n fsi-web exec deploy/garage -- /garage key create fsi-web
 #   kubectl -n fsi-web exec deploy/garage -- /garage bucket allow --read --write --key fsi-web fsi-web
-# Save the generated credentials as S3_ACCESS_KEY and S3_SECRET_KEY in
-# web-runtime. To rotate, grant a new key, update the Secret and restart web;
-# verify the new key before revoking the old one. Never commit the credentials.
+#   kubectl -n fsi-web exec deploy/garage -- /garage bucket set-quotas --max-size 14GiB --max-objects 30000 fsi-web
+#   kubectl -n fsi-web exec deploy/garage -- /garage bucket info fsi-web
 spec:
   replicas: 1
   strategy:
@@ -21,6 +19,7 @@ spec:
       labels:
         app.kubernetes.io/name: garage
     spec:
+      hostUsers: false
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 60
       securityContext:
@@ -37,7 +36,6 @@ spec:
           command: ["/garage"]
           args: ["server", "--single-node"]
           env:
-            # Supply a random 32-byte hex RPC secret via a Kubernetes Secret.
             - name: GARAGE_RPC_SECRET
               valueFrom:
                 secretKeyRef: {name: garage-runtime, key: GARAGE_RPC_SECRET}

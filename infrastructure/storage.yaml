@@ -4,8 +4,6 @@ metadata:
   name: local-retain
   annotations:
     defaultVolumeType: local
-# Retain protects against claim deletion, not node loss. Back up and test
-# off-node restores of SQLite (WAL-consistent) and Garage metadata and objects.
 provisioner: rancher.io/local-path
 reclaimPolicy: Retain
 volumeBindingMode: WaitForFirstConsumer

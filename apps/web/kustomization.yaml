@@ -8,7 +8,6 @@ resources:
   - data.yaml
   - ingress.yaml
   - issuer.yaml
-  - policy.yaml
 configMapGenerator:
   - name: web-config
     literals:
