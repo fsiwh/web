@@ -14,12 +14,25 @@ import (
 var migrations embed.FS
 
 func Migrate(dsn string, logger *log.Logger) error {
+	return MigrateContext(context.Background(), dsn, logger)
+}
+
+func MigrateContext(ctx context.Context, dsn string, logger *log.Logger) error {
 	logger.Println("Running database migrations...")
-	db, err := openConnection(dsn, true)
+	db, err := openConnection(ctx, dsn, true)
 	if err != nil {
 		return fmt.Errorf("goose: failed to open DB: %w", err)
 	}
 	defer db.Close()
+	// Reject structural corruption before applying any migrations. quick_check
+	// skips the slower table/index content comparison of integrity_check.
+	var status string
+	if err := db.QueryRowContext(ctx, "PRAGMA quick_check(1)").Scan(&status); err != nil {
+		return fmt.Errorf("goose: SQLite quick check: %w", err)
+	}
+	if status != "ok" {
+		return fmt.Errorf("goose: SQLite quick check failed")
+	}
 
 	files, err := fs.Sub(migrations, "migrations")
 	if err != nil {
@@ -29,13 +42,13 @@ func Migrate(dsn string, logger *log.Logger) error {
 	if err != nil {
 		return fmt.Errorf("goose: create migration provider: %w", err)
 	}
-	if _, err := provider.Up(context.Background()); err != nil {
+	if _, err := provider.Up(ctx); err != nil {
 		return fmt.Errorf("goose: up failed: %w", err)
 	}
 	// Re-enabling enforcement does not validate rows written while it was off.
 	// Do not start the application with references broken by an upgrade or an
 	// earlier connection whose foreign-key enforcement was disabled.
-	rows, err := db.Query("PRAGMA foreign_key_check")
+	rows, err := db.QueryContext(ctx, "PRAGMA foreign_key_check")
 	if err != nil {
 		return fmt.Errorf("goose: check foreign keys: %w", err)
 	}

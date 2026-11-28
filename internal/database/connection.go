@@ -10,10 +10,14 @@ import (
 )
 
 func NewConnection(dsn string) (*sql.DB, error) {
-	return openConnection(dsn, false)
+	return OpenContext(context.Background(), dsn)
 }
 
-func openConnection(dsn string, migration bool) (*sql.DB, error) {
+func OpenContext(ctx context.Context, dsn string) (*sql.DB, error) {
+	return openConnection(ctx, dsn, false)
+}
+
+func openConnection(ctx context.Context, dsn string, migration bool) (*sql.DB, error) {
 	connector, err := sqlite.NewConnector(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
@@ -23,7 +27,7 @@ func openConnection(dsn string, migration bool) (*sql.DB, error) {
 	db.SetMaxIdleConns(1)
 	db.SetConnMaxLifetime(0)
 
-	if err := db.PingContext(context.Background()); err != nil {
+	if err := db.PingContext(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("failed to ping database: %w", err)
 	}

@@ -2,6 +2,7 @@ package site
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -73,6 +74,7 @@ type Handler struct {
 	media         *media.Service
 	events        *events.Service
 	audit         *audit.Store
+	ready         func(context.Context) error
 }
 
 type Services struct {
@@ -88,6 +90,7 @@ type Services struct {
 	Media         *media.Service
 	Events        *events.Service
 	Audit         *audit.Store
+	Ready         func(context.Context) error
 }
 
 // New constructs the HTML application with its required dependencies.
@@ -101,7 +104,7 @@ func New(services Services, secureCookies bool) (*Handler, error) {
 	}
 	c := &Handler{feedbackMail: services.FeedbackMail, buildVersion: services.BuildVersion, buildRevision: services.BuildRevision, views: views, secureCookies: secureCookies, organization: services.Organization,
 		identity: services.Users, exams: services.Exams, members: services.Members,
-		meetings: services.Meetings, posts: services.Posts, media: services.Media, events: services.Events, audit: services.Audit}
+		meetings: services.Meetings, posts: services.Posts, media: services.Media, events: services.Events, audit: services.Audit, ready: services.Ready}
 	c.router = c.routes()
 	return c, nil
 }

@@ -66,7 +66,7 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	}
 	if *migrate {
-		return database.Migrate(*databasePath, log.Default())
+		return database.MigrateContext(ctx, *databasePath, log.Default())
 	}
 	app, err := newApplication(ctx, *databasePath, *blobs)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -50,14 +51,7 @@ func newApplication(ctx context.Context, databasePath, blobPath string) (_ *appl
 	if err := os.MkdirAll(filepath.Dir(databasePath), 0700); err != nil {
 		return nil, err
 	}
-	if err := database.Migrate(databasePath, log.Default()); err != nil {
-		return nil, err
-	}
-	db, err := database.NewConnection(databasePath)
-	if err != nil {
-		return nil, err
-	}
-	app := &application{db: db}
+	app := &application{}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, app.Close())
@@ -70,15 +64,33 @@ func newApplication(ctx context.Context, databasePath, blobPath string) (_ *appl
 		}
 		app.local, err = disk.New(blobPath)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("open local object store: %w", err)
+		}
+		if err := app.local.CheckWritable(); err != nil {
+			return nil, fmt.Errorf("check local object store: %w", err)
 		}
 		objects = app.local
 	} else {
-		objects, err = s3.NewClient(cfg)
+		client, err := s3.NewClient(cfg)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("configure S3: %w", err)
 		}
+		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err = client.CheckBucket(checkCtx)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("check S3 bucket access: %w", err)
+		}
+		objects = client
 	}
+	if err := database.MigrateContext(ctx, databasePath, log.Default()); err != nil {
+		return nil, fmt.Errorf("migrate SQLite: %w", err)
+	}
+	db, err := database.OpenContext(ctx, databasePath)
+	if err != nil {
+		return nil, fmt.Errorf("open SQLite: %w", err)
+	}
+	app.db = db
 	team, err := members.Open(ctx, db)
 	if err != nil {
 		return nil, err
@@ -104,6 +116,7 @@ func newApplication(ctx context.Context, databasePath, blobPath string) (_ *appl
 		Audit:         auditStore,
 		BuildVersion:  buildVersion,
 		BuildRevision: Revision,
+		Ready:         app.ready,
 		Users:         identity, Exams: examDocuments, Members: team, Meetings: publications, Organization: org,
 		Posts: posts.NewService(db), Media: media.NewService(db, objects), Events: events.NewService(db, objects),
 	}, origin.Scheme == "https")
@@ -153,6 +166,13 @@ func newApplication(ctx context.Context, databasePath, blobPath string) (_ *appl
 	return app, nil
 }
 
+// Read from the schema instead of only checking the connection pool. SQLite is
+// required to serve the site; S3 and SMTP outages should not evict healthy pods.
+func (a *application) ready(ctx context.Context) error {
+	var tables int
+	return a.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table'").Scan(&tables)
+}
+
 func (a *application) Close() error {
 	if a.cancel != nil {
 		a.cancel()
@@ -162,5 +182,8 @@ func (a *application) Close() error {
 	if a.local != nil {
 		err = a.local.Close()
 	}
-	return errors.Join(err, a.db.Close())
+	if a.db != nil {
+		err = errors.Join(err, a.db.Close())
+	}
+	return err
 }

@@ -30,6 +30,16 @@ func New(path string) (*Store, error) {
 func (s *Store) Close() error                           { return s.root.Close() }
 func (s *Store) EnsureBucket(ctx context.Context) error { return ctx.Err() }
 
+// CheckWritable tests the configured root without touching stored objects.
+func (s *Store) CheckWritable() error {
+	name := ".startup-" + rand.Text()
+	file, err := s.root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	return errors.Join(file.Close(), s.root.Remove(name))
+}
+
 func (s *Store) GetObject(ctx context.Context, key string) (*storage.Object, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
