@@ -3,19 +3,14 @@ package posts
 import (
 	"context"
 	"fmt"
-	"io"
-	"log"
-	"path/filepath"
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/database"
+	"github.com/fachschaftinformatik/web/internal/testdb"
 )
 
 func TestSQLPostFiltersPrecedePagingAndCommentsAreBounded(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "posts.db")
-	if err := database.Migrate(path, log.New(io.Discard, "", 0)); err != nil {
-		t.Fatal(err)
-	}
+	path := testdb.Path(t)
 	db, err := database.NewConnection(path)
 	if err != nil {
 		t.Fatal(err)

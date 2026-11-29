@@ -3,20 +3,15 @@ package posts
 import (
 	"context"
 	"errors"
-	"io"
-	"log"
-	"path/filepath"
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/database"
+	"github.com/fachschaftinformatik/web/internal/testdb"
 )
 
 func TestVotesPersistWithoutChangingOtherUsersAndRespectVisibility(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "votes.db")
-	if err := database.Migrate(path, log.New(io.Discard, "", 0)); err != nil {
-		t.Fatal(err)
-	}
+	path := testdb.Path(t)
 	db, err := database.NewConnection(path)
 	if err != nil {
 		t.Fatal(err)

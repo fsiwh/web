@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"io"
-	"log"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/fachschaftinformatik/web/internal/content"
 	"github.com/fachschaftinformatik/web/internal/database"
+	"github.com/fachschaftinformatik/web/internal/testdb"
 	"github.com/fachschaftinformatik/web/internal/testobjects"
 	"github.com/fachschaftinformatik/web/storage"
 )
@@ -84,10 +84,7 @@ func (r *meetingReadBarrier) Close() error { return nil }
 
 func persistentFixture(t *testing.T) (*Store, *meetingBlobs, func() *Store) {
 	t.Helper()
-	dsn := filepath.Join(t.TempDir(), "meetings.sqlite") + "?_pragma=busy_timeout(5000)"
-	if err := database.Migrate(dsn, log.New(io.Discard, "", 0)); err != nil {
-		t.Fatal(err)
-	}
+	dsn := testdb.Path(t) + "?_pragma=busy_timeout(5000)"
 	seed, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		t.Fatal(err)

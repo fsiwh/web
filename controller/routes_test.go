@@ -105,13 +105,18 @@ func TestAccountBodyPolicyEnforcedBeforeHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest("POST", "/password/forgot", strings.NewReader(url.Values{"csrf": {s.CSRF}, "email": {strings.Repeat("x", 65<<10)}}.Encode()))
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: s.ID})
-	w := httptest.NewRecorder()
-	c.ServeHTTP(w, r)
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("oversized account form: %d", w.Code)
+	for _, path := range []string{"/login", "/register", "/password/forgot"} {
+		t.Run(path, func(t *testing.T) {
+			form := url.Values{"csrf": {s.CSRF}, "email": {strings.Repeat("x", 65<<10)}}
+			r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.AddCookie(&http.Cookie{Name: sessionCookie, Value: s.ID})
+			w := httptest.NewRecorder()
+			c.ServeHTTP(w, r)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("oversized account form: %d, want 400", w.Code)
+			}
+		})
 	}
 }
 
