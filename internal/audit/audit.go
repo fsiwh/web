@@ -44,7 +44,7 @@ func WithActor(ctx context.Context, userID int64) context.Context {
 	return WithLogger(ctx, logger(ctx).With("actor_user_id", userID))
 }
 
-// Log route patterns only; raw URLs may contain recovery tokens.
+// Log route patterns to keep recovery tokens out of logs.
 func WithRequest(ctx context.Context, method, route string) (context.Context, string) {
 	id := rand.Text()
 	ctx = context.WithValue(ctx, requestKey{}, requestInfo{id: id, method: method, route: route})

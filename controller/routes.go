@@ -10,7 +10,7 @@ import (
 	"github.com/fachschaftinformatik/web/view"
 )
 
-// Fix the section at registration; URL input must not select an admin handler.
+// Only registration may select an admin handler.
 func section(name string, handler http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r.SetPathValue("section", name)

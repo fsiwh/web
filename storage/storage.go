@@ -27,7 +27,7 @@ type Provider interface {
 	Delete(ctx context.Context, key string) error
 }
 
-// Keep deleted bytes for snapshot recovery; see .github/release/README.md.
+// See .github/release/README.md for snapshot recovery.
 func RetainObjects(provider Provider) Provider { return retainingProvider{provider} }
 
 type retainingProvider struct{ Provider }

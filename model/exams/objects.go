@@ -150,7 +150,7 @@ func (s *Service) CleanupBlobs(ctx context.Context) error {
 			failures = errors.Join(failures, err)
 			continue
 		}
-		// Recheck the target; a concurrent edit may have retired it.
+		// A concurrent edit may have retired the target.
 		var active bool
 		if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM archive_objects WHERE checksum=? AND blob_key=?)", copy.checksum, copy.target).Scan(&active); err != nil {
 			return err
