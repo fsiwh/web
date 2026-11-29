@@ -2,11 +2,10 @@ package model
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -14,18 +13,21 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/fachschaftinformatik/web/internal/content"
 	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/storage"
 )
 
+const (
+	MaxPDFBytes      = 8 << 20
+	operationTimeout = 30 * time.Second
+)
+
 type Document struct {
-	Kind, File, Note, SHA256 string
-	PublicID                 string
-	Bytes                    int
-	Sources                  []string
-	Stored                   bool
+	Kind, File, Note, SHA256, PublicID string
+	Bytes                              int
+	Sources                            []string
+	Stored                             bool
 }
 
 type Meeting struct {
@@ -34,14 +36,11 @@ type Meeting struct {
 	Documents    []Document
 }
 
-const MaxPDFBytes = 8 << 20
-
 type Publication struct {
-	ID, Owner, Date, Kind, Filename string
-	PublicID                        string
-	Number                          int
-	Data                            []byte
-	Published                       bool
+	ID, Owner, Date, Kind, Filename, PublicID string
+	Number                                    int
+	Data                                      []byte
+	Published                                 bool
 }
 
 type Meetings struct {
@@ -51,127 +50,92 @@ type Meetings struct {
 }
 
 func ValidatePublication(p Publication) map[string]string {
-	errors := map[string]string{}
-	date, err := time.Parse("2006-01-02", p.Date)
-	if err != nil || date.Year() < 2000 || date.Year() > 2100 {
-		errors["date"] = "Gib ein gültiges Sitzungsdatum zwischen 2000 und 2100 ein."
+	errs := map[string]string{}
+	if date, err := time.Parse("2006-01-02", p.Date); err != nil || date.Year() < 2000 || date.Year() > 2100 {
+		errs["date"] = "Gib ein gültiges Sitzungsdatum zwischen 2000 und 2100 ein."
 	}
 	if p.Number < 1 || p.Number > 999 {
-		errors["number"] = "Gib eine Sitzungsnummer zwischen 1 und 999 ein."
+		errs["number"] = "Gib eine Sitzungsnummer zwischen 1 und 999 ein."
 	}
 	if p.Kind != "Einladung" && p.Kind != "Protokoll" {
-		errors["kind"] = "Wähle Einladung zur Sitzung oder Sitzungsprotokoll aus."
+		errs["kind"] = "Wähle Einladung zur Sitzung oder Sitzungsprotokoll aus."
 	}
-	if message := PDFError(p.Data); message != "" {
-		errors["file"] = message
+	if msg := PDFError(p.Data); msg != "" {
+		errs["file"] = msg
 	}
-	return errors
+	return errs
 }
 
 func PDFError(data []byte) string {
-	if len(data) == 0 {
+	switch {
+	case len(data) == 0:
 		return "Wähle eine Datei aus."
-	}
-	if len(data) > MaxPDFBytes {
+	case len(data) > MaxPDFBytes:
 		return "Die Datei darf höchstens 8 MB groß sein."
-	}
-	if !bytes.HasPrefix(data, []byte("%PDF-")) || !bytes.Contains(data, []byte("%%EOF")) {
+	case !bytes.HasPrefix(data, []byte("%PDF-")) || !bytes.Contains(data, []byte("%%EOF")):
 		return "Die ausgewählte Datei muss im PDF-Format vorliegen."
+	default:
+		return ""
 	}
-	return ""
-}
-
-func appendPublication(records []Meeting, p Publication, size int) []Meeting {
-	date, _ := time.Parse("2006-01-02", p.Date)
-	doc := Document{Kind: p.Kind, File: p.ID, PublicID: p.PublicID, Bytes: size, Stored: true}
-	index := slices.IndexFunc(records, func(m Meeting) bool { return m.Date == p.Date && m.Number == p.Number })
-	if index < 0 {
-		records = append(records, Meeting{Year: date.Year(), Number: p.Number, Date: p.Date, Documents: []Document{doc}})
-	} else {
-		records[index].Documents = append(records[index].Documents, doc)
-	}
-	return records
-}
-
-func sortMeetings(records []Meeting) {
-	slices.SortFunc(records, func(a, b Meeting) int {
-		if a.Year != b.Year {
-			return b.Year - a.Year
-		}
-		if a.Date != b.Date {
-			if a.Date > b.Date {
-				return -1
-			}
-			return 1
-		}
-		return b.Number - a.Number
-	})
 }
 
 func NewMeetings(db *sql.DB, provider storage.Provider) (*Meetings, error) {
 	if db == nil || provider == nil {
 		return nil, errors.New("Datenbank und Dateispeicher fehlen.")
 	}
-	ctx := context.Background()
-	queries := database.New(db)
-	if err := queries.CheckMeetings(ctx); err != nil {
+	q := database.New(db)
+	if err := q.CheckMeetings(context.Background()); err != nil {
 		return nil, err
 	}
-	return &Meetings{db: db, queries: queries, blobs: provider}, nil
+	return &Meetings{db: db, queries: q, blobs: provider}, nil
 }
-
-const operationTimeout = 30 * time.Second
 
 func publicationOwnerID(owner string) (int64, bool) {
 	id, err := strconv.ParseInt(owner, 10, 64)
 	return id, err == nil && id > 0 && strconv.FormatInt(id, 10) == owner
 }
 
-func publicationPermission(ctx context.Context, queries *database.Queries, ownerID int64) error {
-	_, err := queries.GetEditorialRole(ctx, ownerID)
+func getEditableMeeting(ctx context.Context, q *database.Queries, id, owner string) (database.Meeting, error) {
+	row, err := q.GetMeeting(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return content.ErrForbidden
+		return database.Meeting{}, nil
 	}
-	return err
+	if err != nil {
+		return database.Meeting{}, err
+	}
+	if row.Owner != owner || row.Published != 0 {
+		return database.Meeting{}, errors.New("Dieser Entwurf kann nicht geändert werden.")
+	}
+	return row, nil
 }
 
 func (s *Meetings) SaveContext(ctx context.Context, p Publication) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	ownerID, validOwner := publicationOwnerID(p.Owner)
-	if p.ID == "" || !validOwner || len(p.Data) > MaxPDFBytes {
+	ownerID, ok := publicationOwnerID(p.Owner)
+	if p.ID == "" || !ok || len(p.Data) > MaxPDFBytes {
 		return errors.New("Der Entwurf konnte nicht gespeichert werden.")
 	}
-	if err := publicationPermission(ctx, s.queries, ownerID); err != nil {
+	if err := requireEditorialRole(ctx, s.queries, ownerID); err != nil {
 		return err
 	}
-	previous, err := s.queries.GetMeeting(ctx, p.ID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	previous, err := getEditableMeeting(ctx, s.queries, p.ID, p.Owner)
+	if err != nil {
 		return err
 	}
-	if err == nil && (previous.Owner != p.Owner || previous.Published != 0) {
-		return errors.New("Dieser Entwurf kann nicht geändert werden.")
-	}
-	hash := sha256.Sum256(p.Data)
-	digest := hex.EncodeToString(hash[:])
+	digest := sha256Hex(p.Data)
 	key := previous.BlobKey
 	upload := key == "" || previous.Sha256 != digest
 	if upload {
 		key = "meetings/" + rand.Text()
 	}
 	committed := false
-	var tx *sql.Tx
 	defer func() {
 		if !committed && upload {
-			if tx != nil {
-				tx.Rollback()
-			}
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
 			if cleanup := s.blobs.Delete(cleanupCtx, key); cleanup != nil {
-				err = errors.Join(err, fmt.Errorf("Datei konnte nicht entfernt werden: %w", cleanup))
-				queueErr := enqueueBlobJob(cleanupCtx, s.queries, key)
-				err = errors.Join(err, queueErr)
+				err = errors.Join(err, fmt.Errorf("Datei konnte nicht entfernt werden: %w", cleanup), enqueueBlobJob(cleanupCtx, s.queries, key))
 			}
 		}
 	}()
@@ -180,44 +144,34 @@ func (s *Meetings) SaveContext(ctx context.Context, p Publication) (err error) {
 			return err
 		}
 	}
-	// Recheck the blob key under the writer lock before replacing it.
-	tx, err = s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	queries := s.queries.WithTx(tx)
-	if err := queries.LockMeeting(ctx, p.ID); err != nil {
-		return err
-	}
-	if err := publicationPermission(ctx, queries, ownerID); err != nil {
-		return err
-	}
-	current, err := queries.GetMeeting(ctx, p.ID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if err == nil && (current.Owner != p.Owner || current.Published != 0) {
-		return errors.New("Dieser Entwurf kann nicht geändert werden.")
-	}
-	if current.BlobKey != previous.BlobKey {
-		return errors.New("Der Entwurf wurde inzwischen geändert. Lade ihn erneut.")
-	}
-	if err := queries.SaveMeeting(ctx, database.SaveMeetingParams{
-		ID: p.ID, Owner: p.Owner, Date: p.Date, Number: int64(p.Number), Kind: p.Kind,
-		Filename: p.Filename, BlobKey: key, Bytes: int64(len(p.Data)), Sha256: digest,
-	}); err != nil {
-		return err
-	}
-	if _, err = publicid.Ensure(ctx, tx, "publications", p.ID); err != nil {
-		return err
-	}
-	if upload && previous.BlobKey != "" {
-		if err := enqueueBlobJob(ctx, queries, previous.BlobKey); err != nil {
+	if err = withTx(ctx, s.db, func(tx *sql.Tx, q *database.Queries) error {
+		if err := q.LockMeeting(ctx, p.ID); err != nil {
 			return err
 		}
-	}
-	if err = tx.Commit(); err != nil {
+		if err := requireEditorialRole(ctx, q, ownerID); err != nil {
+			return err
+		}
+		current, err := getEditableMeeting(ctx, q, p.ID, p.Owner)
+		if err != nil {
+			return err
+		}
+		if current.BlobKey != previous.BlobKey {
+			return errors.New("Der Entwurf wurde inzwischen geändert. Lade ihn erneut.")
+		}
+		if err := q.SaveMeeting(ctx, database.SaveMeetingParams{
+			ID: p.ID, Owner: p.Owner, Date: p.Date, Number: int64(p.Number), Kind: p.Kind,
+			Filename: p.Filename, BlobKey: key, Bytes: int64(len(p.Data)), Sha256: digest,
+		}); err != nil {
+			return err
+		}
+		if _, err := publicid.Ensure(ctx, tx, "publications", p.ID); err != nil {
+			return err
+		}
+		if upload && previous.BlobKey != "" {
+			return enqueueBlobJob(ctx, q, previous.BlobKey)
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	committed = true
@@ -237,17 +191,15 @@ func (s *Meetings) readPublication(ctx context.Context, id string) (Publication,
 		ID: row.ID, Owner: row.Owner, Date: row.Date, Number: int(row.Number), Kind: row.Kind,
 		Filename: row.Filename, Published: row.Published != 0,
 	}
-	object, err := s.blobs.GetObject(ctx, row.BlobKey)
+	obj, err := s.blobs.GetObject(ctx, row.BlobKey)
 	if err != nil {
 		return p, false, err
 	}
-	p.Data, err = io.ReadAll(io.LimitReader(object, MaxPDFBytes+1))
-	err = errors.Join(err, object.Close())
-	if err != nil {
+	p.Data, err = io.ReadAll(io.LimitReader(obj, MaxPDFBytes+1))
+	if err = errors.Join(err, obj.Close()); err != nil {
 		return p, false, err
 	}
-	hash := sha256.Sum256(p.Data)
-	if int64(len(p.Data)) != row.Bytes || hex.EncodeToString(hash[:]) != row.Sha256 {
+	if int64(len(p.Data)) != row.Bytes || sha256Hex(p.Data) != row.Sha256 {
 		return p, false, errors.New("Die gespeicherte Datei ist beschädigt.")
 	}
 	return p, true, nil
@@ -280,96 +232,91 @@ func (s *Meetings) PublicID(ctx context.Context, internal string) (string, error
 func (s *Meetings) PublishContext(ctx context.Context, id, owner string) error {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	ownerID, validOwner := publicationOwnerID(owner)
-	if !validOwner {
-		return content.ErrForbidden
+	ownerID, ok := publicationOwnerID(owner)
+	if !ok {
+		return ErrForbidden
 	}
-	if err := publicationPermission(ctx, s.queries, ownerID); err != nil {
+	if err := requireEditorialRole(ctx, s.queries, ownerID); err != nil {
 		return err
 	}
-	publication := database.OwnsMeetingParams{ID: id, Owner: owner}
-	owns, err := s.queries.OwnsMeeting(ctx, publication)
+	owns, err := s.queries.OwnsMeeting(ctx, database.OwnsMeetingParams{ID: id, Owner: owner})
 	if err != nil {
 		return err
 	}
 	if owns == 0 {
 		return errors.New("Dieser Entwurf wurde nicht gefunden.")
 	}
-	p, ok, err := s.GetContext(ctx, id)
+	p, found, err := s.GetContext(ctx, id)
 	if err != nil {
 		return err
 	}
-	if !ok || p.Owner != owner {
+	if !found || p.Owner != owner {
 		return errors.New("Dieser Entwurf wurde nicht gefunden.")
 	}
 	if len(ValidatePublication(p)) != 0 {
 		return errors.New("Prüfe die Angaben und die Datei.")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	queries := s.queries.WithTx(tx)
-	if err := queries.LockMeeting(ctx, id); err != nil {
-		return err
-	}
-	if err := publicationPermission(ctx, queries, ownerID); err != nil {
-		return err
-	}
-	current, err := queries.GetMeeting(ctx, id)
-	if err != nil {
-		return err
-	}
-	hash := sha256.Sum256(p.Data)
-	if current.Owner != owner || current.Date != p.Date || current.Number != int64(p.Number) || current.Kind != p.Kind || current.Filename != p.Filename || current.Bytes != int64(len(p.Data)) || current.Sha256 != hex.EncodeToString(hash[:]) {
-		return errors.New("Der Entwurf wurde inzwischen geändert. Lade ihn erneut.")
-	}
-	if current.Published != 0 {
-		return nil
-	}
-	date, _ := time.Parse("2006-01-02", p.Date)
-	conflict := errors.New("Datum und Sitzungsnummer stimmen nicht mit der vorhandenen Sitzung überein.")
-	existing, err := queries.GetMeetingDate(ctx, database.GetMeetingDateParams{Year: int64(date.Year()), Number: int64(p.Number)})
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if err == nil && existing != p.Date {
-		return conflict
-	}
-	number, err := queries.GetMeetingNumber(ctx, p.Date)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if err == nil && number != int64(p.Number) {
-		return conflict
-	}
-	if err := queries.InsertMeetingDate(ctx, database.InsertMeetingDateParams{Year: int64(date.Year()), Number: int64(p.Number), Date: p.Date}); err != nil {
-		return err
-	}
-	if err := queries.PublishMeeting(ctx, database.PublishMeetingParams{ID: id, Owner: owner}); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return withTx(ctx, s.db, func(_ *sql.Tx, q *database.Queries) error {
+		if err := q.LockMeeting(ctx, id); err != nil {
+			return err
+		}
+		if err := requireEditorialRole(ctx, q, ownerID); err != nil {
+			return err
+		}
+		cur, err := q.GetMeeting(ctx, id)
+		if err != nil {
+			return err
+		}
+		if cur.Owner != owner || cur.Date != p.Date || cur.Number != int64(p.Number) || cur.Kind != p.Kind ||
+			cur.Filename != p.Filename || cur.Bytes != int64(len(p.Data)) || cur.Sha256 != sha256Hex(p.Data) {
+			return errors.New("Der Entwurf wurde inzwischen geändert. Lade ihn erneut.")
+		}
+		if cur.Published != 0 {
+			return nil
+		}
+		date, _ := time.Parse("2006-01-02", p.Date)
+		conflict := errors.New("Datum und Sitzungsnummer stimmen nicht mit der vorhandenen Sitzung überein.")
+		if existing, err := q.GetMeetingDate(ctx, database.GetMeetingDateParams{Year: int64(date.Year()), Number: int64(p.Number)}); err == nil && existing != p.Date {
+			return conflict
+		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if num, err := q.GetMeetingNumber(ctx, p.Date); err == nil && num != int64(p.Number) {
+			return conflict
+		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := q.InsertMeetingDate(ctx, database.InsertMeetingDateParams{Year: int64(date.Year()), Number: int64(p.Number), Date: p.Date}); err != nil {
+			return err
+		}
+		return q.PublishMeeting(ctx, database.PublishMeetingParams{ID: id, Owner: owner})
+	})
 }
 
 func (s *Meetings) AllContext(ctx context.Context) ([]Meeting, error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	var records []Meeting
 	rows, err := s.queries.ListPublishedMeetings(ctx)
 	if err != nil {
 		return nil, err
 	}
+	var records []Meeting
 	for _, row := range rows {
 		id, err := publicid.Ensure(ctx, s.db, "publications", row.ID)
 		if err != nil {
 			return nil, err
 		}
-		p := Publication{ID: row.ID, PublicID: id, Date: row.Date, Number: int(row.Number), Kind: row.Kind}
-		records = appendPublication(records, p, int(row.Bytes))
+		doc := Document{Kind: row.Kind, File: row.ID, PublicID: id, Bytes: int(row.Bytes), Stored: true}
+		if i := slices.IndexFunc(records, func(m Meeting) bool { return m.Date == row.Date && m.Number == int(row.Number) }); i >= 0 {
+			records[i].Documents = append(records[i].Documents, doc)
+		} else {
+			date, _ := time.Parse("2006-01-02", row.Date)
+			records = append(records, Meeting{Year: date.Year(), Number: int(row.Number), Date: row.Date, Documents: []Document{doc}})
+		}
 	}
-	sortMeetings(records)
+	slices.SortFunc(records, func(a, b Meeting) int {
+		return cmp.Or(cmp.Compare(b.Year, a.Year), cmp.Compare(b.Date, a.Date), cmp.Compare(b.Number, a.Number))
+	})
 	return records, nil
 }
 

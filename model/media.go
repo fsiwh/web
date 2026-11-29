@@ -3,7 +3,6 @@ package model
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -14,13 +13,43 @@ import (
 	"github.com/fachschaftinformatik/web/storage"
 )
 
+const MediaPageSize = 24
+
+type Image struct {
+	ID, Title, Description string
+	AlbumCover             bool
+}
+
+type Album struct {
+	ID, Title     string
+	OriginalCount int
+	Cover         Image
+}
+
+type GalleryItem struct {
+	Image
+	AlbumTitle string
+	Visible    bool
+}
+
 type Media struct {
 	db      *sql.DB
+	q       *database.Queries
 	storage storage.Provider
 }
 
 func NewMedia(db *sql.DB, objects storage.Provider) *Media {
-	return &Media{db: db, storage: objects}
+	return &Media{db: db, q: database.New(db), storage: objects}
+}
+
+func previewPixels(size string) (int, bool) {
+	switch size {
+	case "200", "400", "600", "800", "1200", "1600":
+		n, _ := strconv.Atoi(size)
+		return n, true
+	default:
+		return 0, false
+	}
 }
 
 func (s *Media) OpenCover(ctx context.Context, value, size string) (*storage.Object, error) {
@@ -28,12 +57,11 @@ func (s *Media) OpenCover(ctx context.Context, value, size string) (*storage.Obj
 	if err != nil {
 		return nil, err
 	}
-	switch size {
-	case "200", "400", "600", "800", "1200", "1600":
-	default:
+	pixels, ok := previewPixels(size)
+	if !ok {
 		return nil, ErrNotFound
 	}
-	path, err := database.New(s.db).GetAlbumCoverSource(ctx, id)
+	path, err := s.q.GetAlbumCoverSource(ctx, id)
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -41,20 +69,7 @@ func (s *Media) OpenCover(ctx context.Context, value, size string) (*storage.Obj
 	if !ok {
 		return nil, ErrNotFound
 	}
-	if s.storage == nil {
-		return nil, ErrStorage
-	}
-	pixels, _ := strconv.Atoi(size)
-	object, err := s.storage.GetObject(ctx, storage.AlbumCoverPreviewKey(token, pixels))
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrStorage, err)
-	}
-	if object.Info.Size <= 0 {
-		object.Close()
-		return nil, ErrStorage
-	}
-	object.Info.ContentType = "image/jpeg"
-	return object, nil
+	return openImageObject(ctx, s.storage, storage.AlbumCoverPreviewKey(token, pixels), "image/jpeg")
 }
 
 func (s *Media) Open(ctx context.Context, value, size string) (*storage.Object, error) {
@@ -62,42 +77,32 @@ func (s *Media) Open(ctx context.Context, value, size string) (*storage.Object, 
 	if err != nil {
 		return nil, err
 	}
-	row, err := database.New(s.db).GetPublicPhotoSource(ctx, id)
+	row, err := s.q.GetPublicPhotoSource(ctx, id)
 	if err != nil {
 		return nil, notFound(err)
 	}
 	source := row.AccessKey
 	token, ok := sourceToken(source, "media/", "/source")
 	if !ok {
-		// Legacy access keys were unrelated to object paths.
 		token, source = id, storage.MediaSourceKey(id)
 	}
-	key := source
+	key, contentType := source, row.MimeType
 	if size != "original" {
-		switch size {
-		case "200", "400", "600", "800", "1200", "1600":
-			pixels, _ := strconv.Atoi(size)
-			key = storage.MediaPreviewKey(token, pixels)
-		default:
+		pixels, ok := previewPixels(size)
+		if !ok {
 			return nil, ErrNotFound
 		}
+		key, contentType = storage.MediaPreviewKey(token, pixels), "image/jpeg"
 	}
-	if s.storage == nil {
-		return nil, ErrStorage
-	}
-	object, err := s.storage.GetObject(ctx, key)
+	obj, err := openImageObject(ctx, s.storage, key, contentType)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrStorage, err)
+		return nil, err
 	}
-	if object.Info.Size <= 0 || (size == "original" && object.Info.Size != row.Nbytes) {
-		object.Close()
+	if size == "original" && obj.Info.Size != row.Nbytes {
+		obj.Close()
 		return nil, fmt.Errorf("%w: invalid stored size for media %s", ErrStorage, value)
 	}
-	object.Info.ContentType = row.MimeType
-	if size != "original" {
-		object.Info.ContentType = "image/jpeg"
-	}
-	return object, nil
+	return obj, nil
 }
 
 func albumPhoto(id int64, title, description string, number int, albumTitle string) Image {
@@ -112,37 +117,30 @@ func albumPhoto(id int64, title, description string, number int, albumTitle stri
 
 func (s *Media) album(ctx context.Context, row database.PublicAlbum) (Album, error) {
 	id := strconv.FormatInt(row.ID, 10)
-	a := Album{ID: id, Title: row.Title, OriginalCount: int(row.PhotoCount)}
-	if strings.TrimSpace(a.Title) == "" {
-		a.Title = "Fotoalbum"
+	title := row.Title
+	if strings.TrimSpace(title) == "" {
+		title = "Fotoalbum"
 	}
+	a := Album{ID: id, Title: title, OriginalCount: int(row.PhotoCount)}
 	if _, ok := sourceToken(row.CoverPath, "events/", "/cover/source"); ok {
-		a.Cover = Image{ID: id, Title: a.Title, Description: a.Title, AlbumCover: true}
+		a.Cover = Image{ID: id, Title: title, Description: title, AlbumCover: true}
 	} else {
-		a.Cover = albumPhoto(row.PhotoID, a.Title, a.Title, 1, a.Title)
+		a.Cover = albumPhoto(row.PhotoID, title, title, 1, title)
 	}
-	err := s.albumReferences(ctx, &a)
-	return a, err
-}
-
-func pageBounds(page, size, total int) (offset, limit int64) {
-	size = min(100, max(1, size))
-	page = max(1, min(page, max(1, (total+size-1)/size)))
-	return int64((page - 1) * size), int64(size)
+	return a, s.albumReferences(ctx, &a)
 }
 
 func (s *Media) AlbumPage(ctx context.Context, page, size int) ([]Album, int, error) {
-	q := database.New(s.db)
-	total, err := q.CountPublicAlbums(ctx)
+	total, err := s.q.CountPublicAlbums(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
-	offset, limit := pageBounds(page, size, int(total))
-	rows, err := q.ListPublicAlbums(ctx, database.ListPublicAlbumsParams{PageOffset: offset, PageSize: limit})
+	offset, limit := pageOffsetLimit(page, size, int(total))
+	rows, err := s.q.ListPublicAlbums(ctx, database.ListPublicAlbumsParams{PageOffset: offset, PageSize: limit})
 	if err != nil {
 		return nil, 0, err
 	}
-	var albums []Album
+	albums := make([]Album, 0, len(rows))
 	for _, row := range rows {
 		a, err := s.album(ctx, row)
 		if err != nil {
@@ -158,7 +156,7 @@ func (s *Media) Album(ctx context.Context, id string) (Album, error) {
 	if err != nil {
 		return Album{}, err
 	}
-	row, err := database.New(s.db).GetPublicAlbum(ctx, internal)
+	row, err := s.q.GetPublicAlbum(ctx, internal)
 	if err != nil {
 		return Album{}, notFound(err)
 	}
@@ -170,11 +168,11 @@ func (s *Media) ItemAlbum(ctx context.Context, value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	album, err := database.New(s.db).GetPhotoAlbum(ctx, id)
+	album, err := s.q.GetPhotoAlbum(ctx, id)
 	if err != nil {
 		return "", notFound(err)
 	}
-	return publicid.Lookup(ctx, s.db, "albums", strconv.FormatInt(album, 10))
+	return lookupID(ctx, s.db, "albums", album)
 }
 
 func (s *Media) Photos(ctx context.Context, a Album, offset, limit int) ([]Image, error) {
@@ -182,19 +180,19 @@ func (s *Media) Photos(ctx context.Context, a Album, offset, limit int) ([]Image
 	if err != nil {
 		return nil, err
 	}
-	rows, err := database.New(s.db).ListAlbumPhotos(ctx, database.ListAlbumPhotosParams{
+	rows, err := s.q.ListAlbumPhotos(ctx, database.ListAlbumPhotosParams{
 		Album: internal, PageSize: int64(min(100, max(1, limit))), PageOffset: int64(max(0, offset)),
 	})
 	if err != nil {
 		return nil, err
 	}
-	var images []Image
+	images := make([]Image, 0, len(rows))
 	for i, row := range rows {
-		image := albumPhoto(row.ID, row.Title, row.Description, offset+i+1, a.Title)
-		if err := s.imageReference(ctx, &image); err != nil {
+		img := albumPhoto(row.ID, row.Title, row.Description, offset+i+1, a.Title)
+		if img.ID, err = publicid.Lookup(ctx, s.db, "media", img.ID); err != nil {
 			return nil, err
 		}
-		images = append(images, image)
+		images = append(images, img)
 	}
 	return images, nil
 }
@@ -208,72 +206,50 @@ func (s *Media) PhotoPosition(ctx context.Context, album, photo string) (int, er
 	if err != nil {
 		return 0, err
 	}
-	position, err := database.New(s.db).GetPhotoPosition(ctx, database.GetPhotoPositionParams{Album: album, Photo: photo})
-	return int(position), notFound(err)
-}
-
-func notFound(err error) error {
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	return err
-}
-
-func galleryPermission(ctx context.Context, q *database.Queries, user int64) error {
-	_, err := q.GetEditorialRole(ctx, user)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrForbidden
-	}
-	return err
+	pos, err := s.q.GetPhotoPosition(ctx, database.GetPhotoPositionParams{Album: album, Photo: photo})
+	return int(pos), notFound(err)
 }
 
 func (s *Media) CanManage(ctx context.Context, user int64) error {
-	return galleryPermission(ctx, database.New(s.db), user)
-}
-
-type GalleryItem struct {
-	Image
-	AlbumTitle string
-	Visible    bool
+	return requireEditorialRole(ctx, s.q, user)
 }
 
 func (s *Media) GalleryPage(ctx context.Context, user int64, page, size int) ([]GalleryItem, int, error) {
 	if err := s.CanManage(ctx, user); err != nil {
 		return nil, 0, err
 	}
-	q := database.New(s.db)
-	total, err := q.CountGalleryPhotos(ctx)
+	total, err := s.q.CountGalleryPhotos(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
-	offset, limit := pageBounds(page, size, int(total))
-	rows, err := q.ListGalleryPhotos(ctx, database.ListGalleryPhotosParams{PageOffset: offset, PageSize: limit})
+	offset, limit := pageOffsetLimit(page, size, int(total))
+	rows, err := s.q.ListGalleryPhotos(ctx, database.ListGalleryPhotosParams{PageOffset: offset, PageSize: limit})
 	if err != nil {
 		return nil, 0, err
 	}
-	var items []GalleryItem
+	items := make([]GalleryItem, 0, len(rows))
 	for i, row := range rows {
-		image := albumPhoto(row.ID, row.Title, row.Description, int(offset)+i+1, row.AlbumTitle)
-		if err := s.imageReference(ctx, &image); err != nil {
+		img := albumPhoto(row.ID, row.Title, row.Description, int(offset)+i+1, row.AlbumTitle)
+		if img.ID, err = publicid.Lookup(ctx, s.db, "media", img.ID); err != nil {
 			return nil, 0, err
 		}
-		items = append(items, GalleryItem{Image: image, AlbumTitle: row.AlbumTitle, Visible: row.HomepageVisible != 0})
+		items = append(items, GalleryItem{Image: img, AlbumTitle: row.AlbumTitle, Visible: row.HomepageVisible != 0})
 	}
 	return items, int(total), nil
 }
 
 func (s *Media) SetHomepageVisibility(ctx context.Context, user int64, value string, visible bool) error {
+	var selection int64
+	if visible {
+		selection = 1
+	}
 	if err := withTx(ctx, s.db, func(tx *sql.Tx, q *database.Queries) error {
-		if err := galleryPermission(ctx, q, user); err != nil {
+		if err := requireEditorialRole(ctx, q, user); err != nil {
 			return err
 		}
 		id, err := resolveStringID(ctx, tx, "media", value)
 		if err != nil {
 			return err
-		}
-		var selection int64
-		if visible {
-			selection = 1
 		}
 		n, err := q.SetPhotoHomepageVisibility(ctx, database.SetPhotoHomepageVisibilityParams{ID: id, Visible: selection})
 		if err != nil {
@@ -291,14 +267,17 @@ func (s *Media) SetHomepageVisibility(ctx context.Context, user int64, value str
 }
 
 func (s *Media) Carousel(ctx context.Context) ([]Album, error) {
-	rows, err := database.New(s.db).ListCarouselPhotos(ctx)
+	rows, err := s.q.ListCarouselPhotos(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var slides []Album
+	slides := make([]Album, 0, len(rows))
 	for i, row := range rows {
-		a := Album{ID: strconv.FormatInt(row.EventID, 10), Title: row.AlbumTitle}
-		a.Cover = albumPhoto(row.ID, row.Title, row.Description, i+1, a.Title)
+		a := Album{
+			ID:    strconv.FormatInt(row.EventID, 10),
+			Title: row.AlbumTitle,
+			Cover: albumPhoto(row.ID, row.Title, row.Description, i+1, row.AlbumTitle),
+		}
 		if err := s.albumReferences(ctx, &a); err != nil {
 			return nil, err
 		}
@@ -307,46 +286,15 @@ func (s *Media) Carousel(ctx context.Context) ([]Album, error) {
 	return slides, nil
 }
 
-const MediaPageSize = 24
-
-type Image struct {
-	ID, Title, Description string
-	AlbumCover             bool
-}
-
-type Album struct {
-	ID, Title     string
-	OriginalCount int
-	Cover         Image
-}
-
-func sourceToken(key, prefix, suffix string) (string, bool) {
-	token := strings.TrimSuffix(strings.TrimPrefix(key, prefix), suffix)
-	if key != prefix+token+suffix {
-		return "", false
-	}
-	if publicid.Valid(token) || storage.ValidObjectToken(token) {
-		return token, true
-	}
-	n, err := strconv.ParseInt(token, 10, 64)
-	return token, err == nil && n > 0 && strconv.FormatInt(n, 10) == token
-}
-
-func (s *Media) imageReference(ctx context.Context, image *Image) error {
-	ref, err := publicid.Lookup(ctx, s.db, "media", image.ID)
-	image.ID = ref
-	return err
-}
-
-func (s *Media) albumReferences(ctx context.Context, album *Album) error {
+func (s *Media) albumReferences(ctx context.Context, a *Album) error {
 	var err error
-	album.ID, err = publicid.Lookup(ctx, s.db, "albums", album.ID)
-	if err != nil {
+	if a.ID, err = publicid.Lookup(ctx, s.db, "albums", a.ID); err != nil {
 		return err
 	}
-	if album.Cover.AlbumCover {
-		album.Cover.ID = album.ID
+	if a.Cover.AlbumCover {
+		a.Cover.ID = a.ID
 		return nil
 	}
-	return s.imageReference(ctx, &album.Cover)
+	a.Cover.ID, err = publicid.Lookup(ctx, s.db, "media", a.Cover.ID)
+	return err
 }
