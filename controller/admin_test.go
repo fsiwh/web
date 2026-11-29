@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fachschaftinformatik/web/model/users"
+	"github.com/fachschaftinformatik/web/model"
 )
 
 func TestAdminAuthenticationAndMutations(t *testing.T) {
@@ -96,7 +96,7 @@ func TestPublicationReviewAndVisibility(t *testing.T) {
 }
 
 func TestPasswordResetConfirmationPreview(t *testing.T) {
-	handler, db := testApplication(t, []users.User{{ID: 42, Name: "Kim Beispiel", Email: "Kim@STUDENTS.EXAMPLE.INVALID", Role: "editor", Active: true}}...)
+	handler, db := testApplication(t, []model.User{{ID: 42, Name: "Kim Beispiel", Email: "Kim@STUDENTS.EXAMPLE.INVALID", Role: "editor", Active: true}}...)
 	account := "/admin/users/" + publicRef(t, db, "users", "42")
 	b := serveBrowser(t, handler)
 	path := account + "/reset"
@@ -113,9 +113,9 @@ func TestPasswordResetConfirmationPreview(t *testing.T) {
 }
 
 func TestUserPaginationKeepsSearchContext(t *testing.T) {
-	var records []users.User
+	var records []model.User
 	for i := 1; i <= 45; i++ {
-		records = append(records, users.User{ID: int64(i), Name: fmt.Sprintf("Beispiel %02d", i), Email: fmt.Sprintf("user%d@students.example.invalid", i), Verified: i%2 == 0, Active: true})
+		records = append(records, model.User{ID: int64(i), Name: fmt.Sprintf("Beispiel %02d", i), Email: fmt.Sprintf("user%d@students.example.invalid", i), Verified: i%2 == 0, Active: true})
 	}
 	handler, _ := testApplication(t, records...)
 	b := serveBrowser(t, handler)

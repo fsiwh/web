@@ -9,12 +9,11 @@ import (
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/testobjects"
-	"github.com/fachschaftinformatik/web/model/events"
-	"github.com/fachschaftinformatik/web/model/users"
+	"github.com/fachschaftinformatik/web/model"
 )
 
 func TestEventPublicationWorkflow(t *testing.T) {
-	c, db := testApplication(t, users.User{ID: 42, Name: "Member", Email: "member@students.example.invalid", Verified: true})
+	c, db := testApplication(t, model.User{ID: 42, Name: "Member", Email: "member@students.example.invalid", Verified: true})
 	staff, member := contentSession(t, c, 900), contentSession(t, c, 42)
 	const create = "/events/create"
 	for who, want := range map[*session]int{nil: 303, member: 403, staff: 200} {
@@ -42,6 +41,6 @@ func TestEventPublicationWorkflow(t *testing.T) {
 	expectHTTP(t, contentRequest(c, "GET", path+"/cover", nil, nil), 200, headerIs("Content-Type", "image/jpeg"))
 	expectHTTP(t, contentRequest(c, "GET", path+"/edit", member, nil), 403)
 	expectHTTP(t, contentRequest(c, "GET", "/posts", nil, nil), 200, lacksText("Sommergrillen"))
-	c.events = events.NewService(db, testobjects.New())
+	c.events = model.NewEvents(db, testobjects.New())
 	expectHTTP(t, contentRequest(c, "GET", path+"/cover", nil, nil), 503, headerIs("Cache-Control", "no-store"))
 }

@@ -6,18 +6,11 @@ import (
 
 	"github.com/fachschaftinformatik/web/internal/content"
 	"github.com/fachschaftinformatik/web/internal/urls"
+	"github.com/fachschaftinformatik/web/model"
 )
 
-type Post struct {
-	ID, Title, Body, Author, Created, Type, BodyFormat string
-	Comments, Votes, UserVote                          int
-	Tags                                               []string
-}
-type Comment struct {
-	Votes, UserVote                    int
-	CanEdit                            bool
-	ID, Author, Text, Created, Updated string
-}
+type Post model.Post
+type Comment model.Comment
 type Thread struct {
 	Post
 	Updated, EventDate, Location string

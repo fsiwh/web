@@ -19,7 +19,7 @@ import (
 
 	"github.com/fachschaftinformatik/web/internal/config"
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/organization"
+	"github.com/fachschaftinformatik/web/model"
 )
 
 //go:embed templates/*.html
@@ -27,11 +27,11 @@ var templateFS embed.FS
 
 type Sender struct {
 	cfg          *config.Config
-	organization *organization.Store
+	organization *model.OrganizationStore
 	tpl          *template.Template
 }
 
-func NewSender(cfg *config.Config, org *organization.Store) *Sender {
+func NewSender(cfg *config.Config, org *model.OrganizationStore) *Sender {
 	tpl, err := template.New("").Funcs(template.FuncMap{
 		"lines": func(value string) []string {
 			return strings.Split(strings.ReplaceAll(value, "\r\n", "\n"), "\n")
@@ -48,7 +48,7 @@ func NewSender(cfg *config.Config, org *organization.Store) *Sender {
 }
 
 type notification struct {
-	Organization                                             organization.Details
+	Organization                                             model.OrganizationDetails
 	Name, Domain, Title, Intro, Action, Link, Validity, Note string
 }
 

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fachschaftinformatik/web/internal/datetime"
+	"github.com/fachschaftinformatik/web/model"
 )
 
 type datePart struct {
@@ -66,7 +66,7 @@ func formatDate(value, locale string, style dateStyle) string {
 	}
 	date, err := time.Parse(time.RFC3339, value)
 	if err == nil {
-		return date.In(datetime.Berlin).Format(layouts[style])
+		return date.In(model.Berlin).Format(layouts[style])
 	}
 	// A calendar date has no timezone and must not move to another day.
 	date, err = time.Parse(time.DateOnly, value)
@@ -79,7 +79,7 @@ func formatDate(value, locale string, style dateStyle) string {
 // ScheduleFields converts persisted UTC into the local event editor fields.
 func ScheduleFields(value string) (string, string) {
 	if date, err := time.Parse(time.RFC3339, value); err == nil {
-		date = date.In(datetime.Berlin)
+		date = date.In(model.Berlin)
 		return date.Format(dateLayouts[displayLocale][dateStyleDate]), date.Format("15:04")
 	}
 	return formatDate(value, displayLocale, dateStyleDate), ""

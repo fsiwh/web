@@ -9,15 +9,13 @@ import (
 	"time"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
+	"github.com/fachschaftinformatik/web/model"
 )
 
 type Assignment struct {
 	ModuleID, ProgramID, Version, Title, Program, Degree, Value string
 }
-type ExamsFilter struct {
-	Query                       string
-	Programs, Versions, Degrees []string
-}
+type ExamsFilter = model.ExamFilter
 type DateInput struct {
 	Day, Month, Year string
 	Invalid          map[string]bool

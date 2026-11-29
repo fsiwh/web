@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fachschaftinformatik/web/internal/datetime"
+	"github.com/fachschaftinformatik/web/model"
 )
 
 func TestSessionWarningAndExtensionPolicy(t *testing.T) {
@@ -20,7 +20,7 @@ func TestSessionWarningAndExtensionPolicy(t *testing.T) {
 		t.Fatal("accessible warning missing")
 	}
 	b.expectGet("/login", 200, lacksText(`id="session-warning"`))
-	near := datetime.FormatUTC(time.Now().Add(time.Minute))
+	near := model.FormatUTC(time.Now().Add(time.Minute))
 	fixtureExec(t, db, "UPDATE web_sessions SET idle_expires_at=? WHERE user_id=900", near)
 	status, body, _ := b.get("/session")
 	if status != 200 {

@@ -3,15 +3,10 @@ package view
 import (
 	"github.com/fachschaftinformatik/web/internal/content"
 	"github.com/fachschaftinformatik/web/internal/urls"
+	"github.com/fachschaftinformatik/web/model"
 )
 
-type Event struct {
-	ID, Title, Body, BodyFormat, EventDate, Location, Created, Updated string
-	LegacyPostPublicID, AlbumPublicID, AlbumCoverPublicID              string
-	CoverKey, CoverAlt                                                 string
-	CoverWidth, CoverHeight                                            int
-	SourceURL, SourcePublishedAt, SourceStatus                         string
-}
+type Event model.Event
 
 func (e Event) URL() string     { return urls.Event(e.ID) }
 func (e Event) EditURL() string { return urls.EditEvent(e.ID) }

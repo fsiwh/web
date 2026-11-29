@@ -13,25 +13,31 @@ import (
 	"time"
 
 	"github.com/fachschaftinformatik/web/internal/audit"
-	"github.com/fachschaftinformatik/web/model/events"
-	"github.com/fachschaftinformatik/web/model/exams"
-	"github.com/fachschaftinformatik/web/model/media"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/storage"
 )
 
+func (c *Handler) downloadError(w http.ResponseWriter, r *http.Request, err error, unavailableMsg string) {
+	switch {
+	case errors.Is(err, model.ErrNotFound), errors.Is(err, sql.ErrNoRows):
+		http.NotFound(w, r)
+	case errors.Is(err, model.ErrForbidden):
+		http.Error(w, "Melde dich mit einem aktiven, bestätigten Konto an.", http.StatusForbidden)
+	case errors.Is(err, model.ErrStorage):
+		log.Printf("Storage error: %v", err)
+		http.Error(w, unavailableMsg, http.StatusServiceUnavailable)
+	default:
+		c.serverError(w, err)
+	}
+}
+
 func (c *Handler) HistoricalDocument(w http.ResponseWriter, r *http.Request) {
 	object, err := c.meetings.HistoricalDocumentByID(r.Context(), r.PathValue("id"))
-	if errors.Is(err, sql.ErrNoRows) {
-		http.NotFound(w, r)
-		return
-	}
 	if err != nil {
-		c.serverError(w, err)
+		c.downloadError(w, r, err, "Die Datei konnte nicht geladen werden.")
 		return
 	}
 	defer object.Close()
-	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	servePDF(w, r, object, "dokument.pdf")
 }
 
@@ -64,39 +70,25 @@ func (c *Handler) Document(w http.ResponseWriter, r *http.Request) {
 
 func (c *Handler) ExamsFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	response := w.(*sessionResponse)
-	if response.session == nil || !response.session.Authenticated {
+	s := w.(*sessionResponse).session
+	if s == nil || !s.Authenticated {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-
-	object, err := c.exams.Open(r.Context(), response.session.UserID, r.PathValue("id"))
-	if errors.Is(err, exams.ErrNotFound) {
-		http.NotFound(w, r)
-		return
-	}
-	if errors.Is(err, exams.ErrForbidden) {
-		http.Error(w, "Melde dich mit einem aktiven, bestätigten Konto an.", http.StatusForbidden)
-		return
-	}
-	if errors.Is(err, exams.ErrStorage) {
-		log.Printf("Exams storage: %v", err)
-		http.Error(w, "Die Datei konnte nicht geladen werden. Versuche es später erneut.", http.StatusServiceUnavailable)
-		return
-	}
+	object, err := c.exams.Open(r.Context(), s.UserID, r.PathValue("id"))
 	if err != nil {
-		c.serverError(w, err)
+		c.downloadError(w, r, err, "Die Datei konnte nicht geladen werden. Versuche es später erneut.")
 		return
 	}
 	defer object.Close()
-	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	audit.Audit(r.Context(), "exam_document.access", "granted", response.session.UserID, slog.String("document_id", r.PathValue("id")))
+	audit.Audit(r.Context(), "exam_document.access", "granted", s.UserID, slog.String("document_id", r.PathValue("id")))
 	w.Header().Set("Content-Disposition", `inline; filename="altklausur.pdf"`)
 	servePDF(w, r, object, "altklausur.pdf")
 }
 
 func servePDF(w http.ResponseWriter, r *http.Request, object *storage.Object, filename string) {
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if seeker, ok := object.ReadCloser.(io.ReadSeeker); ok {
 		http.ServeContent(w, r, filename, time.Time{}, seeker)
 		return
@@ -112,45 +104,26 @@ func servePDF(w http.ResponseWriter, r *http.Request, object *storage.Object, fi
 
 func (c *Handler) CalendarCover(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-
 	object, err := c.events.OpenCover(r.Context(), r.PathValue("event"))
 	if err != nil {
-		if errors.Is(err, events.ErrNotFound) {
-			http.NotFound(w, r)
-		} else {
-			http.Error(w, "Das Titelbild konnte nicht geladen werden.", http.StatusServiceUnavailable)
-		}
+		c.downloadError(w, r, err, "Das Titelbild konnte nicht geladen werden.")
 		return
 	}
 	c.serveMediaObject(w, r, object)
 }
 
-func (c *Handler) MediaFile(w http.ResponseWriter, r *http.Request) {
-	c.mediaImageFile(w, r, false)
-}
-
-func (c *Handler) AlbumCover(w http.ResponseWriter, r *http.Request) {
-	c.mediaImageFile(w, r, true)
-}
+func (c *Handler) MediaFile(w http.ResponseWriter, r *http.Request) { c.mediaImageFile(w, r, false) }
+func (c *Handler) AlbumCover(w http.ResponseWriter, r *http.Request) { c.mediaImageFile(w, r, true) }
 
 func (c *Handler) mediaImageFile(w http.ResponseWriter, r *http.Request, cover bool) {
 	w.Header().Set("Cache-Control", "no-store")
-
 	open := c.media.Open
 	if cover {
 		open = c.media.OpenCover
 	}
 	object, err := open(r.Context(), r.PathValue("id"), r.PathValue("size"))
-	if errors.Is(err, media.ErrNotFound) {
-		http.NotFound(w, r)
-		return
-	}
-	if errors.Is(err, media.ErrStorage) {
-		http.Error(w, "Das Bild konnte nicht geladen werden.", http.StatusServiceUnavailable)
-		return
-	}
 	if err != nil {
-		c.serverError(w, err)
+		c.downloadError(w, r, err, "Das Bild konnte nicht geladen werden.")
 		return
 	}
 	c.serveMediaObject(w, r, object)
@@ -167,8 +140,7 @@ func (c *Handler) serveMediaObject(w http.ResponseWriter, r *http.Request, objec
 		}
 		defer os.Remove(file.Name())
 		defer file.Close()
-		written, err := io.Copy(file, io.LimitReader(object, object.Info.Size+1))
-		if err != nil || written != object.Info.Size {
+		if written, err := io.Copy(file, io.LimitReader(object, object.Info.Size+1)); err != nil || written != object.Info.Size {
 			http.Error(w, "Das Bild konnte nicht geladen werden.", http.StatusServiceUnavailable)
 			return
 		}

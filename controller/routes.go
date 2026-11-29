@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/exams"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
@@ -105,7 +105,7 @@ func registerPages(c *Handler, register routeRegister) {
 }
 
 func registerExams(c *Handler, register routeRegister) {
-	exam := routePolicy{authenticated: true, csrf: true, private: true, bodyLimit: exams.MaxUploadBytes + 1<<20}
+	exam := routePolicy{authenticated: true, csrf: true, private: true, bodyLimit: model.MaxUploadBytes + 1<<20}
 	register("GET "+urls.ExamsPath, exam, c.Exams)
 	register("GET "+urls.ExamModulePattern, exam, c.ExamsModule)
 	register("GET "+urls.ExamDocumentPattern, exam, c.ExamsFile)
@@ -177,7 +177,7 @@ func registerAccounts(c *Handler, register routeRegister) {
 
 func registerAdmin(c *Handler, register routeRegister) {
 	admin := routePolicy{authenticated: true, admin: true, csrf: true, bodyLimit: uploadBodyLimit}
-	reviewer := routePolicy{authenticated: true, reviewer: true, csrf: true, bodyLimit: exams.MaxUploadBytes + 1<<20}
+	reviewer := routePolicy{authenticated: true, reviewer: true, csrf: true, bodyLimit: model.MaxUploadBytes + 1<<20}
 	form := func(path string, policy routePolicy, handler http.HandlerFunc) {
 		forms(register, path, policy, handler)
 	}

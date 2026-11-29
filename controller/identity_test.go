@@ -16,14 +16,7 @@ import (
 	"github.com/fachschaftinformatik/web/internal/testdb"
 	"github.com/fachschaftinformatik/web/internal/testdb/fixture"
 	"github.com/fachschaftinformatik/web/internal/testobjects"
-	"github.com/fachschaftinformatik/web/model/events"
-	"github.com/fachschaftinformatik/web/model/exams"
-	"github.com/fachschaftinformatik/web/model/media"
-	"github.com/fachschaftinformatik/web/model/meetings"
-	"github.com/fachschaftinformatik/web/model/members"
-	"github.com/fachschaftinformatik/web/model/organization"
-	"github.com/fachschaftinformatik/web/model/posts"
-	"github.com/fachschaftinformatik/web/model/users"
+	"github.com/fachschaftinformatik/web/model"
 	objectstore "github.com/fachschaftinformatik/web/storage"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -32,7 +25,7 @@ func identityBrowser(t *testing.T) (*adminBrowser, *sql.DB) {
 	return identityBrowserWithStorage(t, nil)
 }
 
-func identityBrowserWithStorage(t *testing.T, storage exams.Storage) (*adminBrowser, *sql.DB) {
+func identityBrowserWithStorage(t *testing.T, storage model.Storage) (*adminBrowser, *sql.DB) {
 	t.Helper()
 	db := controllerDB(t)
 	return serveBrowser(t, newTestHandler(t, db, storage)), db
@@ -46,26 +39,26 @@ func controllerDB(t *testing.T) *sql.DB {
 	return db
 }
 
-func newTestHandler(t *testing.T, db *sql.DB, storage exams.Storage) *Handler {
+func newTestHandler(t *testing.T, db *sql.DB, storage model.Storage) *Handler {
 	t.Helper()
 	handler, err := New(persistentServices(t, db, storage), false)
 	must(t, err)
 	return handler
 }
 
-func persistentServices(t *testing.T, db *sql.DB, storage exams.Storage) Services {
+func persistentServices(t *testing.T, db *sql.DB, storage model.Storage) Services {
 	t.Helper()
 
-	content, err := json.Marshal(organization.Details{
+	content, err := json.Marshal(model.OrganizationDetails{
 		Name: "Example Council", FormalName: "Example Representative Body", ShortName: "Example Council", Institution: "Example University",
 		City: "Example City", Street: "Example Street 1", PostalCode: "12345", Country: "Deutschland", Office: "A1",
 		ContactEmail: "contact@example.org", ChairRole: "1", PublicityRole: "6", LegalUpdated: "2026-01-01",
 		HostingName: "Example Host", HostingURL: "https://example.org/hosting", PrivacyURL: "https://example.org/privacy",
 		SupervisionName: "Example Supervision", SupervisionURL: "https://example.org/supervision",
 		PrivacyAuthorityName: "Example Privacy Authority", PrivacyAuthorityURL: "https://example.org/authority",
-		SocialLinks:     []organization.Link{{Title: "Social", URL: "https://social.example.org/"}},
-		ElectionLinks:   []organization.Link{{Title: "Election", URL: "https://example.org/election"}},
-		RegulationLinks: []organization.Link{{Title: "Satzung der Studierendenschaft", URL: "https://example.org/rules.pdf"}},
+		SocialLinks:     []model.Link{{Title: "Social", URL: "https://social.example.org/"}},
+		ElectionLinks:   []model.Link{{Title: "Election", URL: "https://example.org/election"}},
+		RegulationLinks: []model.Link{{Title: "Satzung der Studierendenschaft", URL: "https://example.org/rules.pdf"}},
 	})
 	must(t, err)
 	if _, err = db.Exec(`INSERT INTO organization(id,data) VALUES(1,?) ON CONFLICT(id) DO NOTHING`, string(content)); err != nil {
@@ -86,18 +79,16 @@ func persistentServices(t *testing.T, db *sql.DB, storage exams.Storage) Service
 		t.Fatal(err)
 	}
 	seedPublicRefs(t, db)
-	org, err := organization.NewStore(context.Background(), db)
-	must(t, err)
-	team, err := members.Open(context.Background(), db)
-	must(t, err)
 	provider, ok := storage.(objectstore.Provider)
 	if !ok {
 		provider = testobjects.New()
-		storage = provider
 	}
-	meetingStore, err := meetings.NewStore(db, provider)
+	models, err := model.Open(context.Background(), db, provider, "https://example.org", model.DomainPolicy{Registration: []string{"students.example.invalid"}, Accounts: []string{"students.example.invalid", "council.example.invalid"}})
 	must(t, err)
-	return Services{Audit: audit.NewStore(db), Organization: org, Users: users.NewService(db, "https://example.org", users.DomainPolicy{Registration: []string{"students.example.invalid"}, Accounts: []string{"students.example.invalid", "council.example.invalid"}}), Exams: exams.NewService(db, storage), Members: team, Meetings: meetingStore, Posts: posts.NewService(db), Media: media.NewService(db, provider), Events: events.NewService(db, provider)}
+	if !ok {
+		models.Exams = model.NewExams(db, storage)
+	}
+	return Services{Models: models, Audit: audit.NewStore(db)}
 }
 
 func historicalTestPDF(file string) []byte { return []byte("%PDF-1.4\n" + file + "\n%%EOF") }
@@ -180,7 +171,7 @@ func TestPersistentRegistrationAndRecoveryJourney(t *testing.T) {
 	reset := url.Values{"csrf": {csrfFrom(t, body)}, "token": {u.Query().Get("token")}, "password": {"replacement 🔐"}}
 	b.expectPost("/password/reset", reset, 303)
 	b.expectPost("/password/reset", reset, 422)
-	s := users.NewService(db, "https://example.org", users.DomainPolicy{Registration: []string{"students.example.invalid"}, Accounts: []string{"students.example.invalid", "council.example.invalid"}})
+	s := model.NewUsers(db, "https://example.org", model.DomainPolicy{Registration: []string{"students.example.invalid"}, Accounts: []string{"students.example.invalid", "council.example.invalid"}})
 	if _, err := s.Login(t.Context(), email, "replacement 🔐"); err != nil {
 		t.Fatal(err)
 	}

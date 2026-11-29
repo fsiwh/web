@@ -10,7 +10,7 @@ import (
 	"github.com/fachschaftinformatik/web/internal/content"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/events"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
@@ -23,7 +23,7 @@ func (c *Handler) Events(w http.ResponseWriter, r *http.Request) {
 	if id := r.PathValue("event"); id != "" {
 		event, err := c.events.Lookup(r.Context(), id)
 		if err != nil {
-			c.eventError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
 		page.Detail = ptr(eventView(event))
@@ -35,7 +35,7 @@ func (c *Handler) Events(w http.ResponseWriter, r *http.Request) {
 		c.serverError(w, err)
 		return
 	}
-	upcoming, past := events.Group(records, time.Now())
+	upcoming, past := model.GroupEvents(records, time.Now())
 	if !c.validPageRange(w, r, total, eventsPageSize) {
 		return
 	}
@@ -54,7 +54,7 @@ func (c *Handler) EditEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := c.events.CanPublish(r.Context(), user); err != nil {
-		c.eventError(w, r, err)
+		c.handleError(w, r, err)
 		return
 	}
 	id := r.PathValue("event")
@@ -63,7 +63,7 @@ func (c *Handler) EditEvent(w http.ResponseWriter, r *http.Request) {
 	if id != "" {
 		event, err := c.events.Lookup(r.Context(), id)
 		if err != nil {
-			c.eventError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
 		editor.Editing = true
@@ -84,30 +84,30 @@ func (c *Handler) EditEvent(w http.ResponseWriter, r *http.Request) {
 			editor.Draft.Body = content.RichTextVisible(editor.RichBody)
 		}
 		editor.CoverAlt = r.PostForm.Get("cover_alt")
-		cover := events.CoverUpload{Alt: editor.CoverAlt, Remove: r.PostForm.Get("remove_cover") == "1"}
+		cover := model.CoverUpload{Alt: editor.CoverAlt, Remove: r.PostForm.Get("remove_cover") == "1"}
 		file, _, err := r.FormFile("cover")
 		if err == nil {
-			cover.Data, err = io.ReadAll(io.LimitReader(file, events.MaxCoverBytes+1))
+			cover.Data, err = io.ReadAll(io.LimitReader(file, model.MaxCoverBytes+1))
 			file.Close()
 		}
 		if err != nil && !errors.Is(err, http.ErrMissingFile) && !errors.Is(err, http.ErrNotMultipart) {
 			editor.Errors = append(editor.Errors, content.FieldError{Field: "cover", Message: "Das Titelbild konnte nicht gelesen werden."})
 		}
 		if len(editor.Errors) == 0 {
-			event, err := c.events.Save(r.Context(), user, id, events.Draft{Title: editor.Draft.Title, Body: editor.Draft.Body, Date: editor.Draft.Date, Time: editor.Draft.Time, Location: editor.Draft.Location}, editor.RichBody, &cover)
+			event, err := c.events.Save(r.Context(), user, id, model.EventDraft{Title: editor.Draft.Title, Body: editor.Draft.Body, Date: editor.Draft.Date, Time: editor.Draft.Time, Location: editor.Draft.Location}, editor.RichBody, &cover)
 			if err == nil {
 				http.Redirect(w, r, urls.Event(event), http.StatusSeeOther)
 				return
 			}
-			var validation *events.ValidationError
+			var validation *model.ValidationError
 			if errors.As(err, &validation) {
 				editor.Errors = validation.Fields
 			} else {
-				if errors.Is(err, events.ErrCoverStorage) {
+				if errors.Is(err, model.ErrStorage) {
 					editor.Unavailable = true
 					status = http.StatusServiceUnavailable
 				} else {
-					c.eventError(w, r, err)
+					c.handleError(w, r, err)
 					return
 				}
 			}
@@ -132,14 +132,3 @@ func eventFormDate(r *http.Request) string {
 	return day + "." + month + "." + year
 }
 
-func (c *Handler) eventError(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, events.ErrNotFound) {
-		c.notFound(w, r)
-	} else {
-		if errors.Is(err, events.ErrCoverStorage) {
-			c.pageError(w, "Das Titelbild konnte nicht gespeichert oder geladen werden.", http.StatusServiceUnavailable)
-		} else {
-			c.postsError(w, r, err)
-		}
-	}
-}

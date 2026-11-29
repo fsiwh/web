@@ -13,14 +13,14 @@ import (
 	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/meetings"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
 func (c *Handler) EditPublication(w http.ResponseWriter, r *http.Request, a *view.AdminPage) {
 	owner := c.publicationOwner(w)
 	id := r.PathValue("id")
-	p := meetings.Publication{ID: id, Owner: owner, Date: r.URL.Query().Get("date")}
+	p := model.Publication{ID: id, Owner: owner, Date: r.URL.Query().Get("date")}
 	p.Number, _ = strconv.Atoi(r.URL.Query().Get("number"))
 	if id != "create" {
 		var ok bool
@@ -57,10 +57,10 @@ func (c *Handler) EditPublication(w http.ResponseWriter, r *http.Request, a *vie
 		file, header, err := r.FormFile("file")
 		if err == nil {
 			defer file.Close()
-			data, readErr := io.ReadAll(io.LimitReader(file, meetings.MaxPDFBytes+1))
+			data, readErr := io.ReadAll(io.LimitReader(file, model.MaxPDFBytes+1))
 			if readErr != nil {
 				errors["file"] = "Die Datei konnte nicht gelesen werden. Wähle sie erneut aus."
-			} else if msg := meetings.PDFError(data); msg != "" {
+			} else if msg := model.PDFError(data); msg != "" {
 				errors["file"] = msg
 			} else {
 				p.Data, p.Filename = data, filepath.Base(header.Filename)
@@ -68,7 +68,7 @@ func (c *Handler) EditPublication(w http.ResponseWriter, r *http.Request, a *vie
 		} else if err != http.ErrMissingFile {
 			errors["file"] = "Die Datei konnte nicht gelesen werden. Wähle sie erneut aus."
 		}
-		for key, message := range meetings.ValidatePublication(p) {
+		for key, message := range model.ValidatePublication(p) {
 			if errors[key] == "" {
 				errors[key] = message
 			}
@@ -138,10 +138,10 @@ func (c *Handler) ReviewPublication(w http.ResponseWriter, r *http.Request) {
 	c.adminRender(w, "Veröffentlichung prüfen", a, status)
 }
 
-func (c *Handler) ownedPublication(w http.ResponseWriter, r *http.Request, owner string) (meetings.Publication, bool) {
+func (c *Handler) ownedPublication(w http.ResponseWriter, r *http.Request, owner string) (model.Publication, bool) {
 	ctx := r.Context()
 	id, err := c.meetings.ResolvePublicID(ctx, r.PathValue("id"))
-	var p meetings.Publication
+	var p model.Publication
 	var ok bool
 	if err == nil {
 		p, ok, err = c.meetings.GetContext(ctx, id)
@@ -177,7 +177,7 @@ func (c *Handler) Meetings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var years []int
-	var next *meetings.Meeting
+	var next *model.Meeting
 	today := time.Now().Format("2006-01-02")
 	for _, meeting := range all {
 		if len(years) == 0 || years[len(years)-1] != meeting.Year {
@@ -200,7 +200,7 @@ func (c *Handler) Meetings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var records []meetings.Meeting
+	var records []model.Meeting
 	for _, meeting := range all {
 		if meeting.Year == year {
 			records = append(records, meeting)

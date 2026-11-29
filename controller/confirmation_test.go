@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fachschaftinformatik/web/model/users"
+	"github.com/fachschaftinformatik/web/model"
 )
 
 func TestResendAccountConfirmationAndMemberInvitation(t *testing.T) {
@@ -44,7 +44,7 @@ func TestResendAccountConfirmationAndMemberInvitation(t *testing.T) {
 				t.Fatal("resend did not rotate token")
 			}
 			if i == 1 {
-				if err := identity.ConsumeToken(ctx, previous, "verify", ""); !errors.Is(err, users.ErrToken) {
+				if err := identity.ConsumeToken(ctx, previous, "verify", ""); !errors.Is(err, model.ErrToken) {
 					t.Fatal("old confirmation link remained valid")
 				}
 			}

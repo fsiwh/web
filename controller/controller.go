@@ -13,14 +13,7 @@ import (
 
 	"github.com/fachschaftinformatik/web/internal/audit"
 
-	"github.com/fachschaftinformatik/web/model/events"
-	"github.com/fachschaftinformatik/web/model/exams"
-	"github.com/fachschaftinformatik/web/model/media"
-	"github.com/fachschaftinformatik/web/model/meetings"
-	"github.com/fachschaftinformatik/web/model/members"
-	"github.com/fachschaftinformatik/web/model/organization"
-	"github.com/fachschaftinformatik/web/model/posts"
-	"github.com/fachschaftinformatik/web/model/users"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
@@ -62,48 +55,42 @@ type Handler struct {
 	feedbackMail  PageFeedbackSender
 	buildVersion  string
 	buildRevision string
-	organization  *organization.Store
+	organization  *model.OrganizationStore
 	router        http.Handler
 	views         *view.Renderer
-	members       *members.Store
-	meetings      *meetings.Store
-	identity      *users.Service
+	members       *model.Members
+	meetings      *model.Meetings
+	identity      *model.Users
 	secureCookies bool
-	exams         *exams.Service
-	posts         *posts.Service
-	media         *media.Service
-	events        *events.Service
+	exams         *model.Exams
+	posts         *model.Posts
+	media         *model.Media
+	events        *model.Events
 	audit         *audit.Store
 	ready         func(context.Context) error
 }
 
 type Services struct {
+	Models        *model.Store
 	FeedbackMail  PageFeedbackSender
 	BuildVersion  string
 	BuildRevision string
-	Organization  *organization.Store
-	Users         *users.Service
-	Exams         *exams.Service
-	Members       *members.Store
-	Meetings      *meetings.Store
-	Posts         *posts.Service
-	Media         *media.Service
-	Events        *events.Service
 	Audit         *audit.Store
 	Ready         func(context.Context) error
 }
 
 func New(services Services, secureCookies bool) (*Handler, error) {
-	if services.Organization == nil || services.Users == nil || services.Exams == nil || services.Members == nil || services.Meetings == nil || services.Posts == nil || services.Media == nil || services.Events == nil || services.Audit == nil {
+	m := services.Models
+	if m == nil || m.Organization == nil || m.Users == nil || m.Exams == nil || m.Members == nil || m.Meetings == nil || m.Posts == nil || m.Media == nil || m.Events == nil || services.Audit == nil {
 		return nil, errors.New("application services are incomplete")
 	}
 	views, err := view.NewRenderer()
 	if err != nil {
 		return nil, err
 	}
-	c := &Handler{feedbackMail: services.FeedbackMail, buildVersion: services.BuildVersion, buildRevision: services.BuildRevision, views: views, secureCookies: secureCookies, organization: services.Organization,
-		identity: services.Users, exams: services.Exams, members: services.Members,
-		meetings: services.Meetings, posts: services.Posts, media: services.Media, events: services.Events, audit: services.Audit, ready: services.Ready}
+	c := &Handler{feedbackMail: services.FeedbackMail, buildVersion: services.BuildVersion, buildRevision: services.BuildRevision, views: views, secureCookies: secureCookies, organization: m.Organization,
+		identity: m.Users, exams: m.Exams, members: m.Members,
+		meetings: m.Meetings, posts: m.Posts, media: m.Media, events: m.Events, audit: services.Audit, ready: services.Ready}
 	c.router = c.routes()
 	return c, nil
 }
@@ -123,6 +110,21 @@ func (c *Handler) render(w http.ResponseWriter, page string, fragment bool, data
 func (c *Handler) serverError(w http.ResponseWriter, err error) {
 	log.Printf("Request failed: %v", err)
 	c.pageError(w, "Versuche es später erneut. Deine Anfrage konnte nicht abgeschlossen werden.", http.StatusInternalServerError)
+}
+
+func (c *Handler) handleError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, model.ErrNotFound):
+		c.notFound(w, r)
+	case errors.Is(err, model.ErrForbidden):
+		c.pageError(w, "Du hast keine Berechtigung für diese Aktion.", http.StatusForbidden)
+	case errors.Is(err, model.ErrConflict):
+		c.pageError(w, model.ErrConflict.Error(), http.StatusConflict)
+	case errors.Is(err, model.ErrStorage):
+		c.pageError(w, "Die Dateien konnten nicht gespeichert oder geladen werden. Versuche es später erneut.", http.StatusServiceUnavailable)
+	default:
+		c.serverError(w, err)
+	}
 }
 
 func (c *Handler) preparePage(w http.ResponseWriter, fragment bool, data view.Page, status int) view.Page {
@@ -146,7 +148,7 @@ func (c *Handler) preparePage(w http.ResponseWriter, fragment bool, data view.Pa
 		data.CanonicalURL = ""
 	}
 	if c.organization != nil {
-		data.Organization = organizationView(c.organization.Current())
+		data.Organization = c.organization.Current()
 	}
 	if data.Feedback.Path == "" {
 		if u, err := url.Parse(data.CanonicalURL); err == nil {

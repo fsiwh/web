@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/exams"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
@@ -36,10 +36,10 @@ func (c *Handler) AdminRegulationDocument(w http.ResponseWriter, r *http.Request
 	}
 }
 
-func regulationView(record exams.Regulation) view.Regulation {
+func regulationView(record model.Regulation) view.Regulation {
 	row := view.Regulation{Program: record.Program, Degree: record.Degree, Version: record.Version, URL: urls.AdminRegulation(record.ProgramID, record.Version)}
 	if source := record.Source; source != nil {
-		convert := func(d exams.RegulationDocument) view.RegulationDocument {
+		convert := func(d model.RegulationDocument) view.RegulationDocument {
 			return view.RegulationDocument{Title: d.Title, URL: d.URL, Date: d.Date}
 		}
 		row.PO, row.Handbook = convert(source.PO), convert(source.Handbook)
@@ -85,8 +85,8 @@ func (c *Handler) AdminRegulations(w http.ResponseWriter, r *http.Request, a *vi
 	for _, program := range directory.Programs() {
 		a.RegulationProgramOptions = append(a.RegulationProgramOptions, view.AdminOption{Value: program, Label: program, Selected: program == a.RegulationProgram})
 	}
-	page, ok := directory.Filter(exams.RegulationFilter{Query: a.Query, Program: a.RegulationProgram, Degree: a.RegulationDegree}, a.Page)
-	if !c.validPageRange(w, r, page.Total, exams.RegulationsPerPage) {
+	page, ok := directory.Filter(model.RegulationFilter{Query: a.Query, Program: a.RegulationProgram, Degree: a.RegulationDegree}, a.Page)
+	if !c.validPageRange(w, r, page.Total, model.RegulationsPerPage) {
 		return
 	}
 	if !ok {

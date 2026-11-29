@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/users"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
@@ -51,7 +51,7 @@ func (c *Handler) Admin(w http.ResponseWriter, r *http.Request) {
 	case "submissions":
 		submissions, err := c.exams.Submissions(r.Context(), w.(*sessionResponse).session.UserID, true)
 		if err != nil {
-			c.examsWriteError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
 		a.View, a.Submissions = "submissions", mapRecords(submissions, submissionView)
@@ -95,8 +95,8 @@ func (c *Handler) Admin(w http.ResponseWriter, r *http.Request) {
 			a.UserStatus = status
 		}
 		a.Page = requestedPage(r)
-		page, ok := directory.Filter(users.DirectoryFilter{Query: a.Query, Roles: a.UserRoles, Status: a.UserStatus}, a.Page)
-		if !c.validPageRange(w, r, page.Total, users.PerPage) {
+		page, ok := directory.Filter(model.DirectoryFilter{Query: a.Query, Roles: a.UserRoles, Status: a.UserStatus}, a.Page)
+		if !c.validPageRange(w, r, page.Total, model.UsersPerPage) {
 			return
 		}
 		if !ok {

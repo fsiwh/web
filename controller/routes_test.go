@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/exams"
+	"github.com/fachschaftinformatik/web/model"
 )
 
 func TestRetiredSensitiveRoutesReturnNotFound(t *testing.T) {
@@ -89,7 +89,7 @@ func TestUnknownRoutesIgnoreInvalidSessionCookie(t *testing.T) {
 func TestEffectiveExamFiltersSurviveModulePagination(t *testing.T) {
 	c, db := testApplication(t)
 	seedExamCatalogue(t, db)
-	must(t, c.exams.SaveSettings(context.Background(), 900, exams.Filter{Programs: []string{publicRef(t, db, "programs", "1")}, Degrees: []string{"bachelor"}, Versions: []string{"2023"}}))
+	must(t, c.exams.SaveSettings(context.Background(), 900, model.ExamFilter{Programs: []string{publicRef(t, db, "programs", "1")}, Degrees: []string{"bachelor"}, Versions: []string{"2023"}}))
 	for i := 200; i < 225; i++ {
 		fixtureExec(t, db, `INSERT INTO archive(id,group_id,user_id,module_id,version,exam_date,access_key,mime_type,nbytes,checksum) VALUES(?,?,900,11,'2023','2026-01-01',?,'application/pdf',5,?)`, i, i, fmt.Sprint(i), fmt.Sprint(i))
 	}

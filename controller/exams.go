@@ -9,11 +9,11 @@ import (
 	"strconv"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/exams"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
-func (c *Handler) preferredExamsFilter(w http.ResponseWriter, r *http.Request) (exams.Filter, error) {
+func (c *Handler) preferredExamsFilter(w http.ResponseWriter, r *http.Request) (model.ExamFilter, error) {
 	filter := examsFilter(r)
 	q := r.URL.Query()
 	if q.Has("search") || q.Has("program") || q.Has("degree") || q.Has("version") {
@@ -33,7 +33,7 @@ func (c *Handler) ExamSettings(w http.ResponseWriter, r *http.Request) {
 	account := r.URL.Path == urls.AccountStudiesPath
 	if !account && r.Method == http.MethodPost && r.PostForm.Get("intent") == "submission-mail" {
 		if err := c.exams.SaveSubmissionMailPreference(r.Context(), user, r.PostForm.Get("submission_mail") == "on"); err != nil {
-			c.examsWriteError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
 		flash(w, "Deine E-Mail-Benachrichtigungen wurden gespeichert.")
@@ -42,7 +42,7 @@ func (c *Handler) ExamSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	filter, err := c.exams.Settings(r.Context(), user)
 	if err != nil {
-		c.examsWriteError(w, r, err)
+		c.handleError(w, r, err)
 		return
 	}
 	catalog, err := c.exams.CatalogOptions(r.Context())
@@ -58,16 +58,16 @@ func (c *Handler) ExamSettings(w http.ResponseWriter, r *http.Request) {
 	} else {
 		page.Upload.SubmissionMail, page.Upload.CanReceiveSubmissionMail, err = c.exams.SubmissionMailPreference(r.Context(), user)
 		if err != nil {
-			c.examsWriteError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
 	}
 	if r.Method == http.MethodPost {
-		filter = exams.Filter{Programs: slices.DeleteFunc(r.PostForm["program"], func(value string) bool { return value == "" }), Degrees: r.PostForm["degree"], Versions: r.PostForm["version"]}
+		filter = model.ExamFilter{Programs: slices.DeleteFunc(r.PostForm["program"], func(value string) bool { return value == "" }), Degrees: r.PostForm["degree"], Versions: r.PostForm["version"]}
 		if err := c.exams.SaveSettings(r.Context(), user, filter); err != nil {
-			var fields exams.ValidationErrors
+			var fields model.ValidationErrors
 			if !errors.As(err, &fields) {
-				c.examsWriteError(w, r, err)
+				c.handleError(w, r, err)
 				return
 			}
 			page.Upload.Errors = fields
@@ -86,21 +86,21 @@ func (c *Handler) ExamSettings(w http.ResponseWriter, r *http.Request) {
 	c.renderStatus(w, "examsettings", false, page, status)
 }
 
-func examOptions(catalog exams.Catalog, filter exams.Filter) (programs, degrees, versions []view.FilterOption) {
+func examOptions(catalog model.Catalog, filter model.ExamFilter) (programs, degrees, versions []view.FilterOption) {
 	programs = view.UploadOptions(catalog.Programs(), filter.Programs)
 	degrees = view.UploadOptions(catalog.Degrees(), filter.Degrees)
 	for i := range programs {
 		programs[i].Label = catalog.ProgramLabel(programs[i].Name)
 	}
 	for i := range degrees {
-		degrees[i].Label = exams.DegreeLabel(degrees[i].Name)
+		degrees[i].Label = model.DegreeLabel(degrees[i].Name)
 	}
 	return programs, degrees, view.UploadOptions(catalog.Versions(), filter.Versions)
 }
 
-func examsFilter(r *http.Request) exams.Filter {
+func examsFilter(r *http.Request) model.ExamFilter {
 	q := r.URL.Query()
-	return exams.Filter{Query: q.Get("search"), Programs: slices.DeleteFunc(q["program"], func(value string) bool { return value == "" }), Versions: slices.DeleteFunc(q["version"], func(version string) bool { return version == "" }), Degrees: slices.DeleteFunc(q["degree"], func(value string) bool { return value == "" })}
+	return model.ExamFilter{Query: q.Get("search"), Programs: slices.DeleteFunc(q["program"], func(value string) bool { return value == "" }), Versions: slices.DeleteFunc(q["version"], func(version string) bool { return version == "" }), Degrees: slices.DeleteFunc(q["degree"], func(value string) bool { return value == "" })}
 }
 
 func (c *Handler) Exams(w http.ResponseWriter, r *http.Request) {
@@ -122,7 +122,7 @@ func (c *Handler) Exams(w http.ResponseWriter, r *http.Request) {
 	programs, degrees, versions := examOptions(catalog, filter)
 	data := view.Page{
 		Title: "Lernmaterial", Active: "exams",
-		Exams: view.ExamsPage{Filter: examsFilterView(filter), Programs: programs, Versions: versions, Degrees: degrees, Modules: mapRecords(catalog.ExamModules(), moduleView)},
+		Exams: view.ExamsPage{Filter: filter, Programs: programs, Versions: versions, Degrees: degrees, Modules: mapRecords(catalog.ExamModules(), moduleView)},
 	}
 
 	data.Exams.Total = total
@@ -151,7 +151,7 @@ func (c *Handler) ExamsModule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	module, total, err := c.exams.ModulePage(r.Context(), r.PathValue("module"), filter, requestedPage(r), 20)
-	if errors.Is(err, exams.ErrNotFound) {
+	if errors.Is(err, model.ErrNotFound) {
 		c.notFound(w, r)
 		return
 	}
@@ -166,7 +166,7 @@ func (c *Handler) ExamsModule(w http.ResponseWriter, r *http.Request) {
 			presented.Exams[i].CanRevise = exam.CanRevise(session.UserID, session.Role)
 		}
 	}
-	page := view.ExamsPage{Module: &presented, Filter: examsFilterView(filter), ListPagination: listPagination(r, total, 20)}
+	page := view.ExamsPage{Module: &presented, Filter: filter, ListPagination: listPagination(r, total, 20)}
 	if !c.validPageRange(w, r, total, 20) {
 		return
 	}

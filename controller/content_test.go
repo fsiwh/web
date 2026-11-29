@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/testobjects"
-	"github.com/fachschaftinformatik/web/model/meetings"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/storage"
 )
 
@@ -30,7 +30,7 @@ func TestMeetingInitialSaveFailureCanRetry(t *testing.T) {
 	s := contentSession(t, c, 900)
 	objects := &meetingRetryBlob{Store: testobjects.New(), fail: true}
 	var err error
-	c.meetings, err = meetings.NewStore(db, objects)
+	c.meetings, err = model.NewMeetings(db, objects)
 	must(t, err)
 	const path = "/admin/meetings/create"
 	fields := url.Values{"csrf": {s.CSRF}, "day": {"28"}, "month": {"10"}, "year": {"2028"}, "number": {"45"}, "kind": {"Einladung"}}
@@ -58,7 +58,7 @@ func TestMeetingDocuments(t *testing.T) {
 	s := contentSession(t, c, 900)
 	objects := testobjects.New()
 	var err error
-	c.meetings, err = meetings.NewStore(db, objects)
+	c.meetings, err = model.NewMeetings(db, objects)
 	must(t, err)
 	records, err := c.meetings.AllContext(t.Context())
 	if err != nil || len(records) == 0 || len(records[0].Documents) == 0 {
@@ -82,7 +82,7 @@ func TestMeetingDocuments(t *testing.T) {
 
 func TestMeetingDraftUsesStableAccountOwner(t *testing.T) {
 	c, _ := testApplication(t)
-	p := meetings.Publication{ID: "draft", Owner: "900", Date: "2028-10-28", Number: 45, Kind: "Einladung", Filename: "einladung.pdf", Data: []byte("%PDF-1.4\nmeeting\n%%EOF")}
+	p := model.Publication{ID: "draft", Owner: "900", Date: "2028-10-28", Number: 45, Kind: "Einladung", Filename: "einladung.pdf", Data: []byte("%PDF-1.4\nmeeting\n%%EOF")}
 	must(t, c.meetings.SaveContext(t.Context(), p))
 	ref, err := c.meetings.PublicID(t.Context(), p.ID)
 	must(t, err)

@@ -6,7 +6,7 @@ import (
 
 	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/members"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
@@ -19,7 +19,7 @@ func (c *Handler) EditMember(w http.ResponseWriter, r *http.Request, a *view.Adm
 		c.serverError(w, err)
 		return
 	}
-	var p members.Member
+	var p model.Member
 	found := false
 	for _, u := range c.members.Members() {
 		if u.PublicID == r.PathValue("id") {
@@ -70,7 +70,7 @@ func (c *Handler) EditMember(w http.ResponseWriter, r *http.Request, a *view.Adm
 
 func (c *Handler) EditRole(w http.ResponseWriter, r *http.Request, a *view.AdminPage) {
 	id := r.PathValue("id")
-	role := members.MemberRole{ID: id, OrganizationID: 1}
+	role := model.MemberRole{ID: id, OrganizationID: 1}
 	found := id == "create"
 	for _, kind := range []string{"board", "departments", "project"} {
 		for _, f := range c.members.Roles(kind) {
@@ -133,7 +133,7 @@ func (c *Handler) Team(w http.ResponseWriter, r *http.Request) {
 		c.serverError(w, err)
 		return
 	}
-	c.render(w, "team", false, view.Page{Title: "Mitglieder", Active: "team", About: true, Description: "Lerne die Mitglieder der Fachschaftsvertretung kennen und finde die passende Ansprechperson.", Team: mapRecords(c.members.Groups(), teamGroupView)})
+	c.render(w, "team", false, view.Page{Title: "Mitglieder", Active: "team", About: true, Description: "Lerne die Mitglieder der Fachschaftsvertretung kennen und finde die passende Ansprechperson.", Team: c.members.Groups()})
 }
 
 func (c *Handler) EditPublicUser(w http.ResponseWriter, r *http.Request) {
@@ -141,7 +141,7 @@ func (c *Handler) EditPublicUser(w http.ResponseWriter, r *http.Request) {
 		c.serverError(w, err)
 		return
 	}
-	var p members.Member
+	var p model.Member
 	found := false
 	for _, u := range c.members.AssignableMembers() {
 		if u.PublicID == r.PathValue("id") {

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/fachschaftinformatik/web/model/exams"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
@@ -26,10 +26,10 @@ func (c *Handler) AdminModules(w http.ResponseWriter, r *http.Request, a *view.A
 		a.ModuleProgramOptions = append(a.ModuleProgramOptions, view.AdminOption{Value: program, Label: catalog.ProgramLabel(program), Selected: program == a.ModuleProgram})
 	}
 	for _, degree := range catalog.Degrees() {
-		a.ModuleDegreeOptions = append(a.ModuleDegreeOptions, view.AdminOption{Value: degree, Label: exams.DegreeLabel(degree), Selected: degree == a.ModuleDegree})
+		a.ModuleDegreeOptions = append(a.ModuleDegreeOptions, view.AdminOption{Value: degree, Label: model.DegreeLabel(degree), Selected: degree == a.ModuleDegree})
 	}
-	page, ok := catalog.ModulePage(exams.ModuleFilter{Query: a.Query, Program: a.ModuleProgram, Degree: a.ModuleDegree}, a.Page)
-	if !c.validPageRange(w, r, page.Total, exams.ModulesPerPage) {
+	page, ok := catalog.ModulePage(model.ModuleFilter{Query: a.Query, Program: a.ModuleProgram, Degree: a.ModuleDegree}, a.Page)
+	if !c.validPageRange(w, r, page.Total, model.ModulesPerPage) {
 		return
 	}
 	if !ok {

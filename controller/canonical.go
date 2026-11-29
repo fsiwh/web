@@ -10,6 +10,22 @@ import (
 	"github.com/fachschaftinformatik/web/internal/urls"
 )
 
+var canonicalQueryKeys = map[string][]string{
+	urls.HomePattern: {}, urls.AboutPath: {}, urls.TeamPath: {}, urls.LegalPath: {},
+	urls.PrivacyPath: {}, urls.AccessibilityPath: {}, urls.ContactPath: {}, urls.ElectionsPath: {},
+	urls.RegulationsPath: {}, urls.CommunityPath: {}, urls.EventPattern: {}, urls.MediaItemPattern: {},
+	urls.MeetingsPath:      {"year"},
+	urls.PostsPath:         {"page", "search"},
+	urls.NewsPath:          {"page", "search"},
+	urls.PostPattern:       {"page"},
+	urls.EventsPath:        {"page"},
+	urls.MediaPath:         {"page"},
+	urls.AlbumPattern:      {"page"},
+	urls.SitemapPath:       {"page"},
+	urls.ExamsPath:         {"page", "search", "program", "degree", "version"},
+	urls.ExamModulePattern: {"page", "search", "program", "degree", "version"},
+}
+
 func validRouteIDs(r *http.Request) bool {
 	for _, name := range []string{"id", "post", "comment", "event", "album", "image", "module", "submission"} {
 		if value := r.PathValue(name); value != "" && !publicid.Valid(value) {
@@ -28,13 +44,8 @@ func parsePage(r *http.Request) (int, bool) {
 	if !exists {
 		return 1, true
 	}
-	if len(raw) != 1 || raw[0] == "" {
+	if len(raw) != 1 || raw[0] == "" || strings.Trim(raw[0], "0123456789") != "" {
 		return 0, false
-	}
-	for _, digit := range raw[0] {
-		if digit < '0' || digit > '9' {
-			return 0, false
-		}
 	}
 	n, err := strconv.Atoi(raw[0])
 	return n, err == nil && n > 0
@@ -89,12 +100,10 @@ func (c *Handler) canonicalize(mux *http.ServeMux) http.Handler {
 			mux.ServeHTTP(w, r)
 			return
 		}
-		parts := strings.Split(strings.TrimPrefix(pattern, "GET "), "/")
-		path := strings.Split(u.Path, "/")
+		parts, path := strings.Split(strings.TrimPrefix(pattern, "GET "), "/"), strings.Split(u.Path, "/")
 		for i, part := range parts {
 			if strings.HasPrefix(part, "{") && part != "{$}" && part != "{size}" && i < len(path) {
-				value, err := url.PathUnescape(path[i])
-				if err != nil || !publicid.Valid(value) {
+				if value, err := url.PathUnescape(path[i]); err != nil || !publicid.Valid(value) {
 					c.notFound(w, r)
 					return
 				}
@@ -112,8 +121,8 @@ func (c *Handler) canonicalize(mux *http.ServeMux) http.Handler {
 			} else {
 				query.Set("page", strconv.Itoa(n))
 			}
-			if query.Encode() != r.URL.Query().Encode() {
-				u.RawQuery = query.Encode()
+			if encoded := query.Encode(); encoded != r.URL.Query().Encode() {
+				u.RawQuery = encoded
 			}
 		}
 		if u.Path != r.URL.Path || u.RawQuery != r.URL.RawQuery {
@@ -130,26 +139,8 @@ func (c *Handler) canonicalize(mux *http.ServeMux) http.Handler {
 }
 
 func canonicalURL(r *http.Request) string {
-	pattern := strings.TrimPrefix(r.Pattern, "GET ")
-	var keys []string
-	switch pattern {
-	case urls.HomePattern, urls.AboutPath, urls.TeamPath, urls.LegalPath,
-		urls.PrivacyPath, urls.AccessibilityPath, urls.ContactPath, urls.ElectionsPath,
-		urls.RegulationsPath, urls.CommunityPath, urls.EventPattern,
-		urls.MediaItemPattern:
-	case urls.MeetingsPath:
-		keys = []string{"year"}
-	case urls.PostsPath, urls.NewsPath:
-		keys = []string{"page", "search"}
-	case urls.PostPattern:
-		keys = []string{"page"}
-	case urls.EventsPath, urls.MediaPath, urls.AlbumPattern, urls.SitemapPath:
-		keys = []string{"page"}
-	case urls.ExamsPath:
-		keys = []string{"page", "search", "program", "degree", "version"}
-	case urls.ExamModulePattern:
-		keys = []string{"page", "search", "program", "degree", "version"}
-	default:
+	keys, ok := canonicalQueryKeys[strings.TrimPrefix(r.Pattern, "GET ")]
+	if !ok {
 		return ""
 	}
 	q := url.Values{}
@@ -160,6 +151,5 @@ func canonicalURL(r *http.Request) string {
 			}
 		}
 	}
-	u := url.URL{Path: r.URL.Path, RawQuery: q.Encode()}
-	return u.String()
+	return (&url.URL{Path: r.URL.Path, RawQuery: q.Encode()}).String()
 }

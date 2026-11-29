@@ -5,14 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fachschaftinformatik/web/model/posts"
-	"github.com/fachschaftinformatik/web/model/users"
+	"github.com/fachschaftinformatik/web/model"
 )
 
 func TestCommentEditRecoversOnCommentPage(t *testing.T) {
-	c, _ := testApplication(t, users.User{ID: 42, Name: "Other member", Email: "other@students.example.invalid", Verified: true})
+	c, _ := testApplication(t, model.User{ID: 42, Name: "Other member", Email: "other@students.example.invalid", Verified: true})
 	owner, other := contentSession(t, c, 900), contentSession(t, c, 42)
-	post, err := c.posts.Save(t.Context(), 900, "", posts.Draft{Type: "discussion", Title: "Kommentarprüfung", Body: "Eine Diskussion zur Fehlerbehandlung."}, "")
+	post, err := c.posts.Save(t.Context(), 900, "", model.PostDraft{Type: "discussion", Title: "Kommentarprüfung", Body: "Eine Diskussion zur Fehlerbehandlung."}, "")
 	must(t, err)
 	thread := "/posts/" + post
 	comment := "Ein zusätzlicher Kommentar"
@@ -47,7 +46,7 @@ func TestCommentEditRecoversOnCommentPage(t *testing.T) {
 func TestVoteHTTPContract(t *testing.T) {
 	c, _ := testApplication(t)
 	s := contentSession(t, c, 900)
-	post, err := c.posts.Save(t.Context(), 900, "", posts.Draft{Type: "discussion", Title: "Bewertung prüfen", Body: "Ein Beitrag zur Bewertung."}, "")
+	post, err := c.posts.Save(t.Context(), 900, "", model.PostDraft{Type: "discussion", Title: "Bewertung prüfen", Body: "Ein Beitrag zur Bewertung."}, "")
 	must(t, err)
 	comment, err := c.posts.SaveComment(t.Context(), 900, post, "", "Ein bewertbarer Kommentar")
 	must(t, err)

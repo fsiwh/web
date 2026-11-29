@@ -12,7 +12,7 @@ import (
 	"github.com/fachschaftinformatik/web/internal/content"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/posts"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
@@ -25,7 +25,7 @@ func (c *Handler) EditDiscussion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := c.posts.CanWrite(r.Context(), user, 0, false); err != nil {
-		c.postsError(w, r, err)
+		c.handleError(w, r, err)
 		return
 	}
 
@@ -42,11 +42,11 @@ func (c *Handler) EditDiscussion(w http.ResponseWriter, r *http.Request) {
 	if id := r.PathValue("post"); id != "" {
 		thread, err := c.posts.Lookup(r.Context(), id)
 		if err != nil {
-			c.postsError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
 		if err = c.posts.CanWrite(r.Context(), user, thread.AuthorID, false); err != nil {
-			c.postsError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
 
@@ -76,7 +76,7 @@ func (c *Handler) EditDiscussion(w http.ResponseWriter, r *http.Request) {
 	}
 	if editor.Event || editor.Announcement {
 		if err := c.posts.CanPublish(r.Context(), user); err != nil {
-			c.postsError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
 	}
@@ -99,27 +99,18 @@ func (c *Handler) EditDiscussion(w http.ResponseWriter, r *http.Request) {
 		} else {
 			editor.RichBody = content.PlainRichText(editor.Draft.Body)
 		}
-		validation := posts.Draft(editor.Draft)
-		if r.PostForm.Has("rich_body") {
-			validation.Body = content.RichTextVisible(editor.RichBody)
+		post, err := c.posts.Save(r.Context(), user, r.PathValue("post"), model.PostDraft(editor.Draft), editor.RichBody)
+		if err == nil {
+			http.Redirect(w, r, urls.Post(post), http.StatusSeeOther)
+			return
 		}
-		editor.Errors = validation.Validate()
-		if len(editor.Errors) > 0 {
+		var validation *model.ValidationError
+		if errors.As(err, &validation) {
+			editor.Errors = validation.Fields
 			status = http.StatusUnprocessableEntity
 		} else {
-			post, err := c.posts.Save(r.Context(), user, r.PathValue("post"), posts.Draft(editor.Draft), editor.RichBody)
-			if err == nil {
-				http.Redirect(w, r, urls.Post(post), http.StatusSeeOther)
-				return
-			}
-			var validation *posts.ValidationError
-			if errors.As(err, &validation) {
-				editor.Errors = validation.Fields
-				status = http.StatusUnprocessableEntity
-			} else {
-				c.postsError(w, r, err)
-				return
-			}
+			c.handleError(w, r, err)
+			return
 		}
 
 	}
@@ -144,7 +135,7 @@ func (c *Handler) discussion(w http.ResponseWriter, r *http.Request, draft view.
 	if draft.ID != "" {
 		page, err := c.posts.CommentPage(r.Context(), r.PathValue("post"), draft.ID)
 		if err != nil {
-			c.postsError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
 		query := r.URL.Query()
@@ -156,7 +147,7 @@ func (c *Handler) discussion(w http.ResponseWriter, r *http.Request, draft view.
 	}
 	thread, total, err := c.posts.LookupPage(r.Context(), r.PathValue("post"), requestedPage(r), postsUser(w))
 	if err != nil {
-		c.postsError(w, r, err)
+		c.handleError(w, r, err)
 		return
 	}
 	if !c.validPageRange(w, r, total, 20) {
@@ -205,7 +196,7 @@ func (c *Handler) News(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Handler) postList(w http.ResponseWriter, r *http.Request, kind, template, title string) {
-	filter := posts.Filter{Type: kind, Query: strings.TrimSpace(r.URL.Query().Get("search"))}
+	filter := model.PostFilter{Type: kind, Query: strings.TrimSpace(r.URL.Query().Get("search"))}
 	user := postsUser(w)
 	records, total, err := c.posts.FindPage(r.Context(), filter, requestedPage(r), 20, user)
 	if err != nil {
@@ -237,37 +228,21 @@ func postsUser(w http.ResponseWriter) int64 {
 	return 0
 }
 
-func (c *Handler) postsError(w http.ResponseWriter, r *http.Request, err error) {
-	switch {
-	case errors.Is(err, posts.ErrNotFound):
-		c.notFound(w, r)
-	case errors.Is(err, posts.ErrForbidden):
-		c.pageError(w, "Du hast keine Berechtigung für diese Aktion.", http.StatusForbidden)
-	default:
-		c.serverError(w, err)
-	}
-}
 
 func (c *Handler) Comment(w http.ResponseWriter, r *http.Request) {
-
-	user := postsUser(w)
-	if user == 0 {
-		http.Redirect(w, r, urls.LoginPath, http.StatusSeeOther)
-		return
-	}
-	comment, err := c.posts.SaveComment(r.Context(), user, r.PathValue("post"), r.PathValue("comment"), r.PostForm.Get("text"))
+	comment, err := c.posts.SaveComment(r.Context(), postsUser(w), r.PathValue("post"), r.PathValue("comment"), r.PostForm.Get("text"))
 	if err != nil {
-		var validation *posts.ValidationError
+		var validation *model.ValidationError
 		if errors.As(err, &validation) {
 			c.discussion(w, r, view.CommentForm{ID: r.PathValue("comment"), Text: r.PostForm.Get("text"), Error: validation.Fields[0].Message})
 			return
 		}
-		c.postsError(w, r, err)
+		c.handleError(w, r, err)
 		return
 	}
 	page, err := c.posts.CommentPage(r.Context(), r.PathValue("post"), comment)
 	if err != nil {
-		c.postsError(w, r, err)
+		c.handleError(w, r, err)
 		return
 	}
 	http.Redirect(w, r, commentLocation(r.PathValue("post"), comment, page), http.StatusSeeOther)
@@ -282,12 +257,7 @@ func commentLocation(post, comment string, page int) string {
 }
 
 func (c *Handler) Vote(w http.ResponseWriter, r *http.Request) {
-
 	user := postsUser(w)
-	if user == 0 {
-		http.Redirect(w, r, urls.LoginPath, http.StatusSeeOther)
-		return
-	}
 	value, err := strconv.Atoi(r.PostForm.Get("vote"))
 	if err != nil {
 		c.pageError(w, "Ungültige Bewertung.", http.StatusUnprocessableEntity)
@@ -295,26 +265,26 @@ func (c *Handler) Vote(w http.ResponseWriter, r *http.Request) {
 	}
 	post, comment := r.PathValue("post"), r.PathValue("comment")
 	if err := c.posts.Vote(r.Context(), user, post, comment, value); err != nil {
-		var validation *posts.ValidationError
+		var validation *model.ValidationError
 		if errors.As(err, &validation) {
 			c.pageError(w, validation.Fields[0].Message, http.StatusUnprocessableEntity)
 			return
 		}
-		c.postsError(w, r, err)
+		c.handleError(w, r, err)
 		return
 	}
 	page := 1
 	if comment != "" {
 		page, err = c.posts.CommentPage(r.Context(), post, comment)
 		if err != nil {
-			c.postsError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
 	}
 	if r.Header.Get("Accept") == "application/json" {
 		thread, _, err := c.posts.LookupPage(r.Context(), post, page, user)
 		if err != nil {
-			c.postsError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
 		score, selected := thread.Votes, thread.UserVote

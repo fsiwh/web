@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fachschaftinformatik/web/model/media"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/storage"
 )
 
@@ -47,7 +47,7 @@ INSERT INTO events (id,title,created_at,deleted_at) VALUES (10,'Live Album','202
 INSERT INTO media(id,event_id,user_id,title,description,access_key,mime_type,nbytes,created_at,deleted_at) VALUES (101,10,900,'Live Title','Real alt','101','image/jpeg',11,'2026-01-01T00:00:00Z',NULL),(102,10,900,'Hidden','Hidden','102','image/jpeg',11,'2026-01-01T00:00:00Z','2026-02-01T00:00:00Z'),(103,30,900,'Hidden','Hidden','103','image/jpeg',11,'2026-01-01T00:00:00Z',NULL),(104,10,900,'Unsafe','Unsafe','104','image/svg+xml',11,'2026-01-01T00:00:00Z',NULL);
 UPDATE events SET cover_path='events/' || id || '/cover/source' WHERE id IN (10,30);`)
 	must(t, err)
-	c.media = media.NewService(db, objects)
+	c.media = model.NewMedia(db, objects)
 	return c, db
 }
 

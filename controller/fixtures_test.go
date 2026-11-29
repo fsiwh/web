@@ -10,7 +10,7 @@ import (
 
 	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/publicid"
-	"github.com/fachschaftinformatik/web/model/users"
+	"github.com/fachschaftinformatik/web/model"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -59,14 +59,14 @@ func htmlContains(body, snippet string) bool {
 }
 
 // testApplication always uses the same migrated SQLite runtime as production.
-func testApplication(t *testing.T, records ...users.User) (*Handler, *sql.DB) {
+func testApplication(t *testing.T, records ...model.User) (*Handler, *sql.DB) {
 	t.Helper()
 	db := controllerDB(t)
 	hash := fixturePassword(t, "test password")
 	seedAccount(t, db, database.CreateUserParams{ID: 900, Email: "admin@council.example.invalid", Name: "Administrator", Role: "admin", Active: 1, Password: hash}, true)
 	seedAccount(t, db, database.CreateUserParams{ID: 901, Email: "other@council.example.invalid", Name: "Other administrator", Role: "admin", Active: 1, Password: hash}, true)
 	if len(records) == 0 {
-		records = []users.User{{ID: 42, Name: "Kim Muster", Email: "kim@students.example.invalid", Active: true}, {ID: 43, Name: "Alex Beispiel", Email: "alex@students.example.invalid", Active: true}}
+		records = []model.User{{ID: 42, Name: "Kim Muster", Email: "kim@students.example.invalid", Active: true}, {ID: 43, Name: "Alex Beispiel", Email: "alex@students.example.invalid", Active: true}}
 	}
 	for _, user := range records {
 		seedAccount(t, db, database.CreateUserParams{ID: user.ID, Email: strings.ToLower(strings.TrimSpace(user.Email)), Name: user.Name, Role: "user", Active: 1, Password: hash}, user.Verified)

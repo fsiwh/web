@@ -1,13 +1,12 @@
 package view
 
-import "github.com/fachschaftinformatik/web/internal/urls"
+import (
+	"github.com/fachschaftinformatik/web/internal/urls"
+	"github.com/fachschaftinformatik/web/model"
+)
 
-type User struct {
-	ID                                           int64
-	Name, Email, Role, PublicID, Program, Degree string
-	Active, Verified                             bool
-}
-type Program struct{ ID, Name string }
+type User model.User
+type Program = model.Program
 
 func (u User) URL() string        { return urls.AdminUser(u.PublicID) }
 func (u User) ResetURL() string   { return u.URL() + "/reset" }
