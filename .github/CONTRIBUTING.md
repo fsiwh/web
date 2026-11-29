@@ -3,8 +3,8 @@
 ## Change and check
 
 Use [Nix](https://nixos.org/download/) with flakes enabled. If you are working on
-an existing issue, comment with your approach first. Report security issues
-privately using the contact in the [README](../README.md#security).
+an existing issue, comment with your approach first. See the
+[security policy](SECURITY.md) for private reporting and security checks.
 
 ```sh
 git switch main
