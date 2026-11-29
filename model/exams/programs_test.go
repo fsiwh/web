@@ -1,7 +1,6 @@
 package exams
 
 import (
-	"context"
 	"reflect"
 	"testing"
 
@@ -10,7 +9,7 @@ import (
 
 func TestCanonicalProgramsAcrossCatalogAssignmentsAndPreferences(t *testing.T) {
 	s, db := examsService(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := db.Exec(`INSERT INTO study_programs(id,name) VALUES(1,'Informatik');
 		INSERT INTO program_qualifications(legacy_program_id,study_program_id,degree) VALUES(1,1,'Bachelor'),(2,1,'Master');
 		UPDATE programs SET name='Informatik';
@@ -21,10 +20,7 @@ func TestCanonicalProgramsAcrossCatalogAssignmentsAndPreferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := s.Catalog(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	catalog := loadCatalog(t, s)
 	if !reflect.DeepEqual(catalog.Programs(), []string{program}) || catalog.ProgramLabel(program) != "Informatik" {
 		t.Fatalf("duplicate or incorrect upload choices: %v", catalog.Programs())
 	}
@@ -67,12 +63,8 @@ func TestCanonicalProgramsAcrossCatalogAssignmentsAndPreferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := writeAssignments(ctx, tx, 103, before); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, writeAssignments(ctx, tx, 103, before))
+	mustSucceed(t, tx.Commit())
 	after, err := assignments(ctx, db, 103)
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatalf("assignment changed on save: before=%+v after=%+v err=%v", before, after, err)
@@ -88,24 +80,18 @@ func TestCanonicalProgramsAcrossCatalogAssignmentsAndPreferences(t *testing.T) {
 		if err != nil || len(page.FindExams(Filter{})) != 1 {
 			t.Fatalf("legacy link %s: %+v %v", ref, page.FindExams(Filter{}), err)
 		}
-		if _, err := db.Exec(`INSERT OR REPLACE INTO user_archive_preferences(user_id,programs,degrees,versions) VALUES(1,json_array(?),'[]','[]')`, ref); err != nil {
-			t.Fatal(err)
-		}
+		execFixture(t, db, `INSERT OR REPLACE INTO user_archive_preferences(user_id,programs,degrees,versions) VALUES(1,json_array(?),'[]','[]')`, ref)
 		settings, err := s.Settings(ctx, 1)
 		if err != nil || !reflect.DeepEqual(settings.Programs, []string{program}) || !reflect.DeepEqual(settings.Degrees, []string{"master"}) {
 			t.Fatalf("legacy preferences: %+v %v", settings, err)
 		}
-		if err := s.SaveSettings(ctx, 1, settings); err != nil {
-			t.Fatal(err)
-		}
+		mustSucceed(t, s.SaveSettings(ctx, 1, settings))
 		var stored string
 		if err := db.QueryRow(`SELECT json_extract(programs,'$[0]') FROM user_archive_preferences WHERE user_id=1`).Scan(&stored); err != nil || stored != program {
 			t.Fatalf("noncanonical preferences %s: %v", stored, err)
 		}
 	}
-	if _, err := db.Exec(`DELETE FROM user_archive_preferences WHERE user_id=1`); err != nil {
-		t.Fatal(err)
-	}
+	execFixture(t, db, `DELETE FROM user_archive_preferences WHERE user_id=1`)
 	settings, err := s.Settings(ctx, 1)
 	if err != nil || !reflect.DeepEqual(settings.Programs, []string{program}) || !reflect.DeepEqual(settings.Degrees, []string{"master"}) || len(settings.Versions) != 0 {
 		t.Fatalf("account defaults: %+v %v", settings, err)

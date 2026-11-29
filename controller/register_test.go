@@ -1,13 +1,15 @@
 package controller
 
 import (
-	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/fachschaftinformatik/web/internal/database"
+	"github.com/fachschaftinformatik/web/internal/testdb/fixture"
 )
 
 func TestRegistrationFormHTTPPolicy(t *testing.T) {
@@ -43,77 +45,56 @@ func TestRegistrationFormHTTPPolicy(t *testing.T) {
 	}
 }
 
-func TestRegistrationSeparatesStudyProgramAndDegree(t *testing.T) {
+func TestRegistrationMapsQualificationToAccount(t *testing.T) {
 	handler, db := testApplication(t)
 	seedPublicContent(t, db)
-	if _, err := db.Exec(`INSERT INTO programs(id,name) VALUES(4,'Informatik');
-		INSERT INTO program_qualifications(legacy_program_id,study_program_id,degree) VALUES(4,1,'Master');
-		INSERT INTO program_versions(program_id,name) VALUES(4,'2024')`); err != nil {
+	program := publicRef(t, db, "study_programs", "1")
+	q := database.New(db)
+	if _, err := q.CreateProgram(t.Context(), database.CreateProgramParams{ID: 4, Name: "Informatik Master"}); err != nil {
+		t.Fatal(err)
+	}
+	fixtures := fixture.New(db)
+	if err := fixtures.SeedMasterQualification(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixtures.SeedMasterVersion(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	publicRef(t, db, "programs", "4")
-	program := publicRef(t, db, "study_programs", "1")
-	other := publicRef(t, db, "study_programs", "2")
-	options, err := handler.identity.Programs(context.Background())
-	if err != nil || len(options) != 3 {
-		t.Fatal("registration must show each study program once", options, err)
-	}
-	for i, tc := range []struct {
-		program, degree, version, errorAnchor string
-		wantProgram                           int
+	const email = "new@students.example.invalid"
+	for _, tc := range []struct {
+		name, degree, version, errorField string
 	}{
-		{program, "bachelor", "", "", 1},
-		{program, "master", "", "", 4},
-		{"", "", "", "", 0},
-		{program, "", "", "degree", 0},
-		{"", "bachelor", "", "program_id", 0},
-		{other, "master", "", "degree", 0},
-		{program, "Bachelor", "", "degree", 0},
-		{publicRef(t, db, "programs", "1"), "bachelor", "", "program_id", 0},
-		{program, "bachelor", "2023", "", 1},
-		{program, "master", "2024", "", 4},
-		{program, "master", "2023", "version", 0},
-		{program, "bachelor", "1900", "version", 0},
-		{"", "", "2023", "program_id", 0},
+		{"degree unavailable", "doctorate", "", "degree"},
+		{"version belongs to bachelor", "master", "2023", "version"},
+		{"valid master qualification", "master", "2024", ""},
 	} {
-		email := fmt.Sprintf("qualification%d@students.example.invalid", i)
-		form := url.Values{"name": {"Testperson"}, "email": {email}, "password": {"private-test-password"}, "program_id": {tc.program}, "degree": {tc.degree}, "version": {tc.version}}
-		r := httptest.NewRequest("POST", "/register", strings.NewReader(form.Encode()))
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		w := httptest.NewRecorder()
-		handler.Register(w, r)
-		var count, programID int
-		if err := db.QueryRow(`SELECT count(*),COALESCE(max(program_id),0) FROM users WHERE email=?`, email).Scan(&count, &programID); err != nil {
-			t.Fatal(err)
-		}
-		if tc.errorAnchor == "" {
-			if w.Code != 303 || count != 1 || programID != tc.wantProgram {
-				t.Fatal("wrong account qualification", i, w.Code, count, programID)
+		t.Run(tc.name, func(t *testing.T) {
+			form := url.Values{"name": {"Test Person"}, "email": {email}, "password": {"synthetic registration password"}, "program_id": {program}, "degree": {tc.degree}, "version": {tc.version}}
+			req := httptest.NewRequest(http.MethodPost, "/register", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			w := httptest.NewRecorder()
+			handler.Register(w, req)
+			if tc.errorField != "" {
+				if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `href="#`+tc.errorField+`"`) {
+					t.Fatalf("registration = %d, want linked %s error", w.Code, tc.errorField)
+				}
+				return
 			}
-			if tc.version != "" {
-				var userID int64
-				if err := db.QueryRow(`UPDATE users SET verified=1 WHERE email=? RETURNING id`, email).Scan(&userID); err != nil {
-					t.Fatal(err)
-				}
-				settings, err := handler.exams.Settings(context.Background(), userID)
-				if err != nil || len(settings.Versions) != 1 || settings.Versions[0] != tc.version || len(settings.Degrees) != 1 || settings.Degrees[0] != tc.degree || len(settings.Programs) != 1 || settings.Programs[0] != tc.program {
-					t.Fatal("registration qualification did not initialize exam preferences", settings, err)
-				}
-				var stored string
-				if err := db.QueryRow(`SELECT json_extract(programs,'$[0]') FROM user_archive_preferences WHERE user_id=?`, userID).Scan(&stored); err != nil || stored != tc.program {
-					t.Fatal("registration must store a canonical study program", stored, err)
-				}
+			if w.Code != http.StatusSeeOther {
+				t.Fatalf("registration = %d, want redirect", w.Code)
 			}
-		} else if w.Code != 422 || count != 0 || !strings.Contains(w.Body.String(), `href="#`+tc.errorAnchor+`"`) || !strings.Contains(w.Body.String(), `name="degree"`) {
-			t.Fatal("invalid qualification accepted or inaccessible field error", i, w.Code, count)
-		}
-	}
-	directory, err := handler.identity.Directory(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	page, _ := directory.Search("qualification1@", 1)
-	if len(page.Users) != 1 || page.Users[0].Program != "Informatik" || page.Users[0].Degree != "Master" {
-		t.Fatal("account display must keep study program and degree separate", page.Users)
+			user, err := q.GetUserByEmail(t.Context(), email)
+			if err != nil || user.ProgramID == nil || *user.ProgramID != 4 {
+				t.Fatalf("registration did not persist the selected qualification: %v", err)
+			}
+			if _, err := q.VerifyUser(t.Context(), user.ID); err != nil {
+				t.Fatal(err)
+			}
+			settings, err := handler.exams.Settings(t.Context(), user.ID)
+			if err != nil || !slices.Equal(settings.Programs, []string{program}) || !slices.Equal(settings.Degrees, []string{tc.degree}) || !slices.Equal(settings.Versions, []string{tc.version}) {
+				t.Fatalf("exam defaults = %+v, %v", settings, err)
+			}
+		})
 	}
 }

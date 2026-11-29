@@ -49,6 +49,13 @@ jobs:
           formatting=$(nix develop -c gofmt -l ./*.go controller internal model storage view)
           test -z "$formatting"
       - run: nix develop -c go vet ./...
+      - name: Check unreachable Go code
+        run: |
+          findings=$(nix develop -c go run golang.org/x/tools/cmd/deadcode@v0.53.0 -test ./...)
+          if [ -n "$findings" ]; then
+            printf '%s\n' "$findings"
+            exit 1
+          fi
       - run: nix develop -c go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - name: Verify generated database queries
         run: |

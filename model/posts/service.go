@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -86,45 +85,6 @@ func (s *Service) tags(ctx context.Context, t *Thread) error {
 		t.Tags = append(t.Tags, tag)
 	}
 	return rows.Err()
-}
-
-func (s *Service) Find(ctx context.Context, f Filter, viewer ...int64) ([]Post, error) {
-	rows, err := s.db.QueryContext(ctx, postSelect+` ORDER BY p.pinned DESC,p.created_at DESC,p.id DESC`, viewerID(viewer))
-	if err != nil {
-		return nil, err
-	}
-	var threads []Thread
-	for rows.Next() {
-		t, err := scanThread(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		threads = append(threads, t)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	var result []Post
-	for _, t := range threads {
-		if f.AuthorID != 0 && (t.AuthorID != f.AuthorID || !t.AuthorPublic) {
-			continue
-		}
-		if err := s.tags(ctx, &t); err != nil {
-			return nil, err
-		}
-		if f.Type != "" && t.Type != f.Type {
-			continue
-		}
-		text := strings.ToLower(t.Title + " " + " " + t.Body + " " + strings.Join(t.Tags, " "))
-		if slices.ContainsFunc(strings.Fields(strings.ToLower(f.Query)), func(term string) bool { return !strings.Contains(text, term) }) {
-			continue
-		}
-		result = append(result, t.Post)
-	}
-	return result, nil
 }
 
 func (s *Service) Lookup(ctx context.Context, post string, viewer ...int64) (Thread, error) {

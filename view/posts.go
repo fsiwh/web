@@ -48,20 +48,8 @@ func (p Post) DateISO() string {
 	}
 	return p.Created[:10]
 }
-func (p Post) DateLabel() string { return dateLabel(p.Created) }
-func (p Post) TypeLabel() string {
-	switch p.Type {
-	case "news":
-		return "Ankündigung"
-	case "event":
-		return "Veranstaltung"
-	default:
-		return "Diskussion"
-	}
-}
+func (p Post) DateLabel() string       { return dateLabel(p.Created) }
 func (c Comment) DateLabel() string    { return dateLabel(c.Created) }
-func (c Comment) UpdatedLabel() string { return dateLabel(c.Updated) }
-func (t Thread) UpdatedLabel() string  { return dateLabel(t.Updated) }
 func (t Thread) EventLabel() string    { return eventLabel(t.EventDate) }
 func (p Post) RelativeTime() string    { return relativeTime(p.Created, time.Now()) }
 func (c Comment) RelativeTime() string { return relativeTime(c.Created, time.Now()) }

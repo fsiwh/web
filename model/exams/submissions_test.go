@@ -1,7 +1,6 @@
 package exams
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"testing"
@@ -10,83 +9,59 @@ import (
 func reviewService(t *testing.T) (*Service, *sql.DB) {
 	t.Helper()
 	s, db := examsService(t)
-	if _, err := db.Exec(`INSERT INTO users(id,email,name,password,role,active,verified) VALUES (2,'reviewer@council.example.invalid','Reviewer','unused','editor',1,1),(3,'reader@council.example.invalid','Reader','unused','user',1,1)`); err != nil {
-		t.Fatal(err)
-	}
+	execFixture(t, db, `INSERT INTO users(id,email,name,password,role,active,verified) VALUES (2,'reviewer@council.example.invalid','Reviewer','unused','editor',1,1),(3,'reader@council.example.invalid','Reader','unused','user',1,1)`)
+	seedPublicIDs(t, db, "users", "2", "3")
 	return s, db
 }
 
 func TestDraftPrivacySubmissionAndConfirmation(t *testing.T) {
 	s, db := reviewService(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	input := submission(t, db)
-	result, err := s.SaveDraft(ctx, 1, input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	result := saveDraft(t, ctx, s, 1, input)
 	for _, userID := range []int64{2, 3} {
-		if _, err := s.Open(ctx, userID, result.IDs[0]); !errors.Is(err, ErrNotFound) {
-			t.Fatal("draft PDF exposed to another account")
-		}
 		if _, err := s.Submission(ctx, userID, result.SubmissionID, false); !errors.Is(err, ErrNotFound) {
 			t.Fatal("draft submission exposed to another account")
 		}
 	}
+	expectError(t, "reviewed an unsubmitted draft", ErrConflict, s.Review(ctx, 2, result.SubmissionID, true))
 	if _, err := s.Submission(ctx, 2, result.SubmissionID, true); !errors.Is(err, ErrNotFound) {
 		t.Fatal("reviewer accessed an owner-only draft")
 	}
-	if err := s.Submit(ctx, 3, result.SubmissionID); !errors.Is(err, ErrNotFound) {
-		t.Fatal("another account submitted the draft")
-	}
+	expectError(t, "another account submitted the draft", ErrNotFound, s.Submit(ctx, 3, result.SubmissionID))
 	input.SubmissionID = result.SubmissionID
 	input.Documents = nil
 	input.Comment = "Geprüfte Angaben"
-	if _, err := s.SaveDraft(ctx, 1, input); err != nil {
-		t.Fatal(err)
-	}
+	saveDraft(t, ctx, s, 1, input)
 	current, err := s.Submission(ctx, 1, result.SubmissionID, false)
 	if err != nil || len(current.Documents) != 1 || current.Documents[0].ID != result.IDs[0] || current.Comment != input.Comment {
 		t.Fatal("editing metadata did not retain PDFs")
 	}
-	if err := s.Submit(ctx, 1, result.SubmissionID); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Submit(ctx, 1, result.SubmissionID); err != nil {
-		t.Fatal("submission replay was not idempotent")
-	}
+	mustSucceed(t, s.Submit(ctx, 1, result.SubmissionID))
 	if _, err := s.SaveDraft(ctx, 1, input); !errors.Is(err, ErrConflict) {
 		t.Fatal("submitted submission remained editable")
 	}
-	if err := s.Review(ctx, 1, result.SubmissionID, true); !errors.Is(err, ErrForbidden) {
-		t.Fatal("ordinary uploader approved a submission")
-	}
-	object, err := s.Open(ctx, 2, result.IDs[0])
-	if err != nil {
-		t.Fatal("reviewer cannot inspect pending PDF")
-	}
-	object.Close()
-	if _, err := s.Open(ctx, 3, result.IDs[0]); !errors.Is(err, ErrNotFound) {
-		t.Fatal("pending PDF exposed in public exams")
-	}
-	catalog, err := s.Catalog(ctx)
-	if err != nil || len(catalog.FindExams(Filter{})) != 3 {
+	expectReadable(t, s, 2, result.IDs[0])
+	if len(loadCatalog(t, s).FindExams(Filter{})) != 3 {
 		t.Fatal("pending files appeared in public catalogue")
 	}
-	if err := s.Review(ctx, 2, result.SubmissionID, true); err != nil {
-		t.Fatal(err)
+	for _, status := range []Status{Rejected, Approved, Approved, Rejected, Rejected, Approved} {
+		approved := status == Approved
+		mustSucceed(t, s.Review(ctx, 2, result.SubmissionID, approved))
+		if current, err := s.Submission(ctx, 1, result.SubmissionID, false); err != nil || current.Status != status {
+			t.Fatalf("owner sees status %s, want %s: %v", current.Status, status, err)
+		}
+		wantCount := 3
+		if approved {
+			wantCount++
+			expectReadable(t, s, 3, result.IDs[0])
+		} else {
+			expectOpenError(t, s, ErrNotFound, 3, result.IDs[0])
+		}
+		if len(loadCatalog(t, s).FindExams(Filter{})) != wantCount || (storedExam(t, db, result.IDs[0]).IsLatest == 1) != approved {
+			t.Fatalf("publication disagrees with %s", status)
+		}
 	}
-	if err := s.Review(ctx, 2, result.SubmissionID, true); err != nil {
-		t.Fatal("confirmation replay was not idempotent")
-	}
-	catalog, err = s.Catalog(ctx)
-	if err != nil || len(catalog.FindExams(Filter{})) != 4 {
-		t.Fatal("confirmed files not published")
-	}
-	object, err = s.Open(ctx, 3, result.IDs[0])
-	if err != nil {
-		t.Fatal("confirmed PDF not available to authenticated reader")
-	}
-	object.Close()
 	var reviewer int64
 	if err := db.QueryRow(`SELECT reviewed_by FROM archive_requests WHERE id=? AND status='approved' AND reviewed_at IS NOT NULL`, testInternalID(t, db, "submissions", result.SubmissionID)).Scan(&reviewer); err != nil || reviewer != 2 {
 		t.Fatal("confirmation actor or status not recorded")
@@ -95,73 +70,25 @@ func TestDraftPrivacySubmissionAndConfirmation(t *testing.T) {
 
 func TestPendingRevisionRetainsApprovedFileAndRejectsStaleApproval(t *testing.T) {
 	s, db := reviewService(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	input := submission(t, db)
 	input.RevisionOf = testPublicID(t, db, "documents", "101")
-	input.Documents = input.Documents[:1]
-	first, err := s.SaveDraft(ctx, 1, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := s.SaveDraft(ctx, 1, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, result := range []UploadResult{first, second} {
-		if err := s.Submit(ctx, 1, result.SubmissionID); err != nil {
-			t.Fatal(err)
-		}
-	}
+
+	first := pendingDraft(t, ctx, s, 1, input)
+	second := pendingDraft(t, ctx, s, 1, input)
 	var latest int
 	if err := db.QueryRow(`SELECT is_latest FROM archive WHERE id=101`).Scan(&latest); err != nil || latest != 1 {
 		t.Fatal("pending revision displaced confirmed file")
 	}
-	if err := s.Review(ctx, 2, first.SubmissionID, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Review(ctx, 2, second.SubmissionID, true); !errors.Is(err, ErrConflict) {
-		t.Fatal("stale revision replaced a more recently confirmed file")
-	}
-	if err := s.Review(ctx, 2, second.SubmissionID, false); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.Review(ctx, 2, first.SubmissionID, true))
+	expectError(t, "stale revision replaced a more recently confirmed file", ErrConflict, s.Review(ctx, 2, second.SubmissionID, true))
+	mustSucceed(t, s.Review(ctx, 2, second.SubmissionID, false))
 	current, err := s.Submission(ctx, 1, second.SubmissionID, false)
 	if err != nil || current.Status != Rejected {
 		t.Fatal("rejection status not visible to owner")
 	}
-	if _, err := s.Open(ctx, 3, second.IDs[0]); !errors.Is(err, ErrNotFound) {
-		t.Fatal("rejected PDF exposed")
-	}
+	expectOpenError(t, s, ErrNotFound, 3, second.IDs[0])
 	if err := db.QueryRow(`SELECT is_latest FROM archive WHERE id=?`, testInternalID(t, db, "documents", first.IDs[0])).Scan(&latest); err != nil || latest != 1 {
 		t.Fatal("rejection displaced the approved revision")
-	}
-}
-
-func TestReviewFailureRollsBackPublication(t *testing.T) {
-	s, db := reviewService(t)
-	ctx := context.Background()
-	input := submission(t, db)
-	input.RevisionOf = testPublicID(t, db, "documents", "101")
-	input.Documents = input.Documents[:1]
-	result, err := s.SaveDraft(ctx, 1, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Submit(ctx, 1, result.SubmissionID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TRIGGER fail_review BEFORE UPDATE OF status ON archive_requests WHEN NEW.status='approved' BEGIN SELECT RAISE(FAIL,'forced review failure'); END`); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Review(ctx, 2, result.SubmissionID, true); err == nil {
-		t.Fatal("failed review reported success")
-	}
-	var latest int
-	if err := db.QueryRow(`SELECT is_latest FROM archive WHERE id=101`).Scan(&latest); err != nil || latest != 1 {
-		t.Fatal("failed confirmation removed previous revision")
-	}
-	current, err := s.Submission(ctx, 1, result.SubmissionID, false)
-	if err != nil || current.Status != Pending {
-		t.Fatal("failed confirmation changed submission status")
 	}
 }

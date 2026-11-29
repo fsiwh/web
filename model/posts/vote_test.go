@@ -53,7 +53,7 @@ func TestVotesPersistWithoutChangingOtherUsersAndRespectVisibility(t *testing.T)
 		if err != nil || other.UserVote != 1 || other.Replies[0].UserVote != -1 {
 			t.Fatalf("other viewer: %+v %v", other, err)
 		}
-		list, err := s.Find(ctx, Filter{}, 1)
+		list, _, err := s.FindPage(ctx, Filter{}, 1, 20, 1)
 		if err != nil {
 			t.Fatal(err)
 		}

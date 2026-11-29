@@ -1,7 +1,6 @@
 package exams
 
 import (
-	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,20 +10,16 @@ import (
 
 func TestRegulationImportPreservesAndVerifiesSnapshots(t *testing.T) {
 	s, db := examsService(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	directory := t.TempDir()
 	for _, source := range regulationSources() {
 		documents := append([]RegulationDocument{source.PO, source.Handbook}, source.Amendments...)
 		documents = append(documents, source.Additional...)
 		for _, doc := range documents {
-			if err := os.WriteFile(filepath.Join(directory, filepath.Base(doc.URL)), []byte("%PDF-test"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustSucceed(t, os.WriteFile(filepath.Join(directory, filepath.Base(doc.URL)), []byte("%PDF-test"), 0600))
 		}
 	}
-	if err := s.ImportRegulationDocuments(ctx, directory); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.ImportRegulationDocuments(ctx, directory))
 	var count int
 	db.QueryRow("SELECT count(*) FROM regulation_documents").Scan(&count)
 	if count < 16 {
@@ -59,9 +54,7 @@ func TestRegulationImportPreservesAndVerifiesSnapshots(t *testing.T) {
 	if err != nil || string(data) != "%PDF-test" {
 		t.Fatal("download corrupted")
 	}
-	if err := s.storage.(writableStorage).Delete(ctx, key); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.storage.(writableStorage).Delete(ctx, key))
 	if err := s.ImportRegulationDocuments(ctx, directory); err == nil {
 		t.Fatal("missing stored object accepted")
 	}

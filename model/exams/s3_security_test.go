@@ -1,7 +1,6 @@
 package exams
 
 import (
-	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -52,12 +51,9 @@ func TestS3DraftAuthorizationBeforeObjectAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.storage = objects
-	ctx := context.Background()
+	ctx := t.Context()
 	input := submission(t, db)
-	result, err := s.SaveDraft(ctx, 1, input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	result := saveDraft(t, ctx, s, 1, input)
 	before := requests.Load()
 	for _, user := range []int64{0, 2, 3, 999} {
 		if object, err := s.Open(ctx, user, result.IDs[0]); err == nil {
@@ -69,40 +65,27 @@ func TestS3DraftAuthorizationBeforeObjectAccess(t *testing.T) {
 	if _, err := s.SaveDraft(ctx, 3, input); err == nil {
 		t.Error("another user overwrote draft")
 	}
-	if err := s.Review(ctx, 3, result.SubmissionID, true); !errors.Is(err, ErrForbidden) {
-		t.Errorf("ordinary user gained approval privileges: %v", err)
-	}
 	if requests.Load() != before {
 		t.Fatal("unauthorized operation reached S3")
 	}
-	object, err := s.Open(ctx, 1, result.IDs[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	object.Close()
-	if err := s.Submit(ctx, 1, result.SubmissionID); err != nil {
-		t.Fatal(err)
-	}
+	expectReadable(t, s, 1, result.IDs[0])
+	mustSucceed(t, s.Submit(ctx, 1, result.SubmissionID))
 	before = requests.Load()
-	if _, err := s.Open(ctx, 3, result.IDs[0]); !errors.Is(err, ErrNotFound) || requests.Load() != before {
-		t.Fatal("pending document exposed to ordinary reader")
+	expectOpenError(t, s, ErrNotFound, 3, result.IDs[0])
+	for _, user := range []int64{1, 3} {
+		for _, approve := range []bool{true, false} {
+			expectError(t, "ordinary user changed moderation", ErrForbidden, s.Review(ctx, user, result.SubmissionID, approve))
+		}
 	}
-	if err := s.Review(ctx, 2, result.SubmissionID, true); err != nil {
-		t.Fatal(err)
+	if requests.Load() != before {
+		t.Fatal("unauthorized pending operation reached S3")
 	}
-	object, err = s.Open(ctx, 3, result.IDs[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	object.Close()
+	mustSucceed(t, s.Review(ctx, 2, result.SubmissionID, true))
+	expectReadable(t, s, 3, result.IDs[0])
 	corrupt.Store(true)
-	if _, err := s.Open(ctx, 3, result.IDs[0]); !errors.Is(err, ErrStorage) {
-		t.Fatalf("tampered S3 content bypassed checksum validation: %v", err)
-	}
+	expectOpenError(t, s, ErrStorage, 3, result.IDs[0])
 	corrupt.Store(false)
-	if _, err := db.Exec(`UPDATE users SET active=0 WHERE id=3`); err != nil {
-		t.Fatal(err)
-	}
+	execFixture(t, db, `UPDATE users SET active=0 WHERE id=3`)
 	before = requests.Load()
 	if _, err := s.Open(ctx, 3, result.IDs[0]); !errors.Is(err, ErrForbidden) || requests.Load() != before {
 		t.Fatal("deactivated reader retained S3 access")

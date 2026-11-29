@@ -59,12 +59,6 @@ type DirectoryFilter struct {
 	Status string
 }
 
-// Search applies the shared account search and page bounds. Empty results have
-// one valid, empty page. Out-of-range page numbers are rejected, not clamped.
-func (d *Directory) Search(query string, number int) (Page, bool) {
-	return d.Filter(DirectoryFilter{Query: query}, number)
-}
-
 func (d *Directory) Filter(filter DirectoryFilter, number int) (Page, bool) {
 	records := search(d.users, filter.Query)
 	records = slices.DeleteFunc(records, func(user User) bool {

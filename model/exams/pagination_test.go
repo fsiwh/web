@@ -1,14 +1,13 @@
 package exams
 
 import (
-	"context"
 	"errors"
 	"testing"
 )
 
 func TestSQLExamPagesKeepGroupsFiltersAndLatestRevisions(t *testing.T) {
 	s, db := examsService(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	catalog, total, err := s.CatalogPage(ctx, Filter{}, 1, 1)
 	modules := catalog.FindModules(Filter{})
 	if err != nil || total != 2 || len(modules) != 1 || modules[0].ID != testPublicID(t, db, "modules", "10") || len(modules[0].Exams) != 2 {

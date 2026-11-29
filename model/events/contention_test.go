@@ -68,7 +68,7 @@ func TestEventSaveRechecksAuthorizationAfterUpload(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("save did not finish")
 	}
-	if events, err := s.Find(ctx); err != nil || len(events) != 0 || objects.Len() != 0 {
+	if events, _, err := s.FindPage(ctx, time.Now(), 1, 20, false); err != nil || len(events) != 0 || objects.Len() != 0 {
 		t.Fatalf("rejected save left %d events and %d objects: %v", len(events), objects.Len(), err)
 	}
 }

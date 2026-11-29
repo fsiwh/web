@@ -47,4 +47,3 @@ func (p Publication) KindLabel() string { return kindLabel(p.Kind) }
 func (p Publication) DateLabel() string { return (Meeting{Date: p.Date}).DateLabel() }
 func (p Publication) URL() string       { return urls.Document(p.PublicID) }
 func (p Publication) EditURL() string   { return urls.AdminMeeting(p.PublicID) + "/edit" }
-func (p Publication) CheckURL() string  { return urls.AdminMeeting(p.PublicID) + "/check" }

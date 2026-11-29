@@ -74,33 +74,6 @@ func scan(row interface{ Scan(...any) error }) (Event, error) {
 	return e, err
 }
 
-func (s *Service) Find(ctx context.Context) ([]Event, error) {
-	rows, err := s.db.QueryContext(ctx, selectEvent+` ORDER BY event_date,created_at DESC,id DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var result []Event
-	for rows.Next() {
-		e, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, e)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	for i := range result {
-		if err := s.references(ctx, &result[i]); err != nil {
-			return nil, err
-		}
-	}
-	return result, nil
-}
-
 func (s *Service) Lookup(ctx context.Context, event string) (Event, error) {
 	internal, err := resolve(ctx, s.db, "events", event)
 	if err != nil {

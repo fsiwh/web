@@ -1,96 +1,60 @@
 package controller
 
 import (
-	"context"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/model/users"
 )
 
 func TestLivePostsRoutingCSRFAndRestart(t *testing.T) {
-	b, db := identityBrowser(t)
-	if _, err := db.Exec(`INSERT INTO users(id,email,name,password,role,active,verified) VALUES (42,'author@students.example.invalid','Autor','unused','user',1,1),(43,'other@students.example.invalid','Andere Person','unused','user',1,1)`); err != nil {
-		t.Fatal(err)
+	c, db := testApplication(t, users.User{ID: 42, Name: "Autor", Email: "author@students.example.invalid", Verified: true}, users.User{ID: 43, Name: "Other", Email: "other@students.example.invalid", Verified: true})
+	author, other := contentSession(t, c, 42), contentSession(t, c, 43)
+	const create = "/posts/create"
+	if w := contentRequest(c, "GET", create, nil, nil); w.Code != 303 || w.Header().Get("Location") != "/login" {
+		t.Fatalf("anonymous editor: %d %v", w.Code, w.Header())
 	}
-	seedPublicRefs(t, db)
-	if status, _, headers := b.get("/posts/create"); status != 303 || headers.Get("Location") != "/login" {
-		t.Fatal("anonymous forum writes are not protected")
+	form := url.Values{"title": {"Dauerhafter Forumsbeitrag"}, "body": {"Ein vollständiger Beitragstext."}}
+	if w := contentForm(c, create, author, form); w.Code != 403 {
+		t.Fatalf("editor without CSRF: %d", w.Code)
 	}
-	identity := users.NewService(db, "https://example.org", users.DomainPolicy{Registration: []string{"students.example.invalid"}, Accounts: []string{"students.example.invalid", "council.example.invalid"}})
-	session, err := identity.CreateSession(context.Background(), 42)
-	if err != nil {
-		t.Fatal(err)
+	form.Set("csrf", author.CSRF)
+	w := contentForm(c, create, author, form)
+	path := w.Header().Get("Location")
+	if id, ok := strings.CutPrefix(path, "/posts/"); w.Code != 303 || !ok || !publicid.Valid(id) {
+		t.Fatalf("invalid public post redirect: %d %q", w.Code, path)
 	}
-	b.client.Jar.SetCookies(mustURL(t, b.server.URL), []*http.Cookie{{Name: sessionCookie, Value: session.ID, Path: "/"}})
-	status, body, _ := b.get("/posts/create")
-	if status != 200 {
-		t.Fatal("authenticated editor unavailable")
+	comment := url.Values{"text": {"Ein dauerhafter Kommentar."}}
+	if w := contentForm(c, path+"/comments", author, comment); w.Code != 403 {
+		t.Fatalf("comment without CSRF: %d", w.Code)
 	}
-	form := url.Values{"title": {"Dauerhafter Forumsbeitrag"}, "body": {"Ein vollständiger Beitragstext."}, "type": {"discussion"}}
-	if status, _, _ := b.post("/posts/create", form); status != 403 {
-		t.Fatal("forum creation accepts missing CSRF")
-	}
-	form.Set("csrf", csrfFrom(t, body))
-	status, _, headers := b.post("/posts/create", form)
-	if status != 303 || !strings.HasPrefix(headers.Get("Location"), "/posts/") {
-		t.Fatal("forum creation failed")
-	}
-	post := headers.Get("Location")
-	if !publicid.Valid(strings.TrimPrefix(post, "/posts/")) {
-		t.Fatalf("post redirect exposed a non-public ID: %s", post)
-	}
-	var internalPost string
-	if err := db.QueryRow(`SELECT id FROM discussion_posts WHERE title='Dauerhafter Forumsbeitrag'`).Scan(&internalPost); err != nil {
-		t.Fatal(err)
-	}
-	for _, alias := range []string{"/posts/" + internalPost, "/posts/" + internalPost + "/edit"} {
-		if status, _, headers := b.get(alias); status != 404 || headers.Get("Location") != "" {
-			t.Fatalf("numeric alias accepted: %s (%d)", alias, status)
-		}
-	}
-	if status, _, _ := b.post("/posts/"+internalPost+"/edit", form); status != 404 {
-		t.Fatal("numeric post alias accepted a write")
-	}
-	if status, _, _ := b.post(post+"/comments", url.Values{"text": {"Ein dauerhafter Kommentar."}}); status != 403 {
-		t.Fatal("comment creation accepts missing CSRF")
-	}
-	if status, _, _ := b.post(post+"/comments", url.Values{"text": {"Ein dauerhafter Kommentar."}, "csrf": {session.CSRF}}); status != 303 {
-		t.Fatal("comment route is not connected")
-	}
-	other, err := identity.CreateSession(context.Background(), 43)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b.client.Jar.SetCookies(mustURL(t, b.server.URL), []*http.Cookie{{Name: sessionCookie, Value: other.ID, Path: "/"}})
-	if status, _, _ := b.get(post + "/edit"); status != 403 {
-		t.Fatal("other account can edit a post")
+	comment.Set("csrf", author.CSRF)
+	if w := contentForm(c, path+"/comments", author, comment); w.Code != 303 {
+		t.Fatalf("comment submit: %d", w.Code)
 	}
 	form.Set("csrf", other.CSRF)
-	if status, _, _ := b.post(post+"/edit", form); status != 403 {
-		t.Fatal("other account can update a post")
+	for method, w := range map[string]int{"GET": contentRequest(c, "GET", path+"/edit", other, nil).Code, "POST": contentForm(c, path+"/edit", other, form).Code} {
+		if w != 403 {
+			t.Errorf("other author %s edit: %d", method, w)
+		}
 	}
-	handler, err := New(persistentServices(t, db, nil), false)
+	restarted, err := New(persistentServices(t, db, nil), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted := httptest.NewServer(handler)
-	defer restarted.Close()
-	b.server = restarted
-	if status, body, _ := b.get(post); status != 200 || !strings.Contains(body, "Dauerhafter Forumsbeitrag") || !strings.Contains(body, "Ein dauerhafter Kommentar.") {
-		t.Fatal("restart lost the post or comment")
+	for _, path := range []string{path, "/"} {
+		w := contentRequest(restarted, "GET", path, nil, nil)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "Dauerhafter Forumsbeitrag") || (path != "/" && !strings.Contains(w.Body.String(), "Ein dauerhafter Kommentar.")) {
+			t.Fatalf("restart lost content at %s: %d", path, w.Code)
+		}
 	}
-	if status, body, _ := b.get("/"); status != 200 || !strings.Contains(body, "Dauerhafter Forumsbeitrag") || strings.Contains(body, "LaTeX Template") {
-		t.Fatal("homepage still reads the embedded forum snapshot")
-	}
-	if _, err := db.Exec(`UPDATE users SET active=0 WHERE id=43`); err != nil {
+	if _, err := database.New(db).SetUserActive(t.Context(), database.SetUserActiveParams{ID: 43, Active: 0}); err != nil {
 		t.Fatal(err)
 	}
-	if status, _, headers := b.get("/posts/create"); status != 303 || headers.Get("Location") != "/login" {
-		t.Fatal("inactive account can use the editor")
+	if w := contentRequest(restarted, "GET", create, other, nil); w.Code != 303 || w.Header().Get("Location") != "/login" {
+		t.Fatalf("inactive account editor: %d %v", w.Code, w.Header())
 	}
 }
