@@ -23,8 +23,78 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect CI inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      go: ${{ steps.detect.outputs.go }}
+      assets: ${{ steps.detect.outputs.assets }}
+      image: ${{ steps.detect.outputs.image }}
+      dependencies: ${{ steps.detect.outputs.dependencies }}
+      release: ${{ steps.detect.outputs.release }}
+      workflows: ${{ steps.detect.outputs.workflows }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - if: github.event_name == 'pull_request'
+        id: detect
+        run: |
+          # HEAD is the PR merge commit; its first parent is the base commit.
+          changed() {
+            local output=$1 files
+            shift
+            files=$(git diff --no-renames --name-only HEAD^1 HEAD -- "$@")
+            if [[ -n "$files" ]]; then
+              echo "$output=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$output=false" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          non_app=(
+            ':(exclude)README.md' ':(exclude,glob).github/**/*.md'
+            ':(exclude)apps' ':(exclude)clusters' ':(exclude)infrastructure'
+            ':(exclude).gitattributes' ':(exclude).gitignore'
+            ':(exclude).github/LICENSE' ':(exclude).github/MAINTAINERS'
+            ':(exclude).github/release' ':(exclude).github/renovate-config.json'
+            ':(exclude).github/renovate.json5'
+            ':(exclude).github/workflows/deployments.yaml' ':(exclude).github/workflows/gitops.yaml'
+            ':(exclude).github/workflows/lint.yaml' ':(exclude).github/workflows/renovate.yaml'
+          )
+          changed go . "${non_app[@]}"
+          changed image . "${non_app[@]}" \
+            ':(exclude,glob)**/*_test.go' ':(exclude,glob)**/testdata/**' \
+            ':(exclude)internal/testdb' ':(exclude)internal/testobjects'
+          changed assets flake.nix flake.lock go.mod view/styles view/assets .github/workflows/ci.yaml
+          changed dependencies go.mod go.sum tools flake.nix flake.lock \
+            .github/release/package.json .github/release/bun.lock .github/workflows/ci.yaml
+          changed release .github/release .github/workflows/ci.yaml \
+            ':(exclude,glob).github/release/**/*.md'
+          changed workflows .github/workflows
+
+  lint-workflows:
+    name: lint:workflows
+    needs: changes
+    if: needs.changes.outputs.workflows != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
   test-go:
     name: test:go
+    needs: changes
+    if: needs.changes.outputs.go != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -56,7 +126,6 @@ jobs:
             printf '%s\n' "$findings"
             exit 1
           fi
-      - run: nix develop -c go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - name: Verify generated database queries
         run: |
           nix develop -c go mod tidy
@@ -74,6 +143,8 @@ jobs:
 
   test-assets:
     name: test:assets
+    needs: changes
+    if: needs.changes.outputs.assets != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -120,7 +191,8 @@ jobs:
 
   security-dependencies:
     name: security:dependencies
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.dependencies != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -136,6 +208,8 @@ jobs:
 
   security-release:
     name: security:release
+    needs: changes
+    if: needs.changes.outputs.release != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -150,6 +224,8 @@ jobs:
 
   build-go:
     name: build:go
+    needs: changes
+    if: needs.changes.outputs.image != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -189,12 +265,14 @@ jobs:
             --ignore-unfixed --exit-code 1 --format json \
             --output /release/vulnerabilities.json
       - name: Generate image SBOM
+        if: github.event_name != 'pull_request'
         run: |
           docker run --rm -v "$RUNNER_TEMP/release:/release" \
             -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" "$TRIVY_IMAGE" \
             image --input /release/image --format spdx-json --scanners vuln \
             --output /release/web.sbom.spdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
         with:
           name: release-image
           path: ${{ runner.temp }}/release/
@@ -204,7 +282,7 @@ jobs:
   check:
     name: release:check
     if: always()
-    needs: [test-go, test-assets, codeql, security-dependencies, security-release, build-go]
+    needs: [changes, lint-workflows, test-go, test-assets, codeql, security-dependencies, security-release, build-go]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
