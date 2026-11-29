@@ -9,6 +9,8 @@
 Requires [Nix](https://nixos.org/download/) with flakes and the `nix-command`
 experimental feature enabled.
 
+For local development, follow the [Garage quick start](https://garagehq.deuxfleurs.fr/documentation/quick-start/) to run Garage with Docker.
+
 ```sh
 nix develop -c go run . -database sqlite.db
 ```
