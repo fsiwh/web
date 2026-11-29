@@ -15,7 +15,6 @@ import (
 
 	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/database"
-	"github.com/fachschaftinformatik/web/internal/form"
 	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/model/meetings"
 )
@@ -361,10 +360,4 @@ func (s *Service) SaveDraft(ctx context.Context, userID int64, submission Submis
 		log.Printf("Remove replaced draft object: %v", err)
 	}
 	return result, nil
-}
-
-type DateInput form.DateInput
-
-func (d *DateInput) Parse() (string, string) {
-	return (*form.DateInput)(d).Parse("Prüfungsdatum")
 }

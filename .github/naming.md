@@ -90,6 +90,12 @@ states instead of forcing them into the submission status vocabulary.
 
 ## Code and file migration
 
+Follow [Effective Go's naming guidance](https://go.dev/doc/effective_go#names).
+Let the package, receiver, and local scope supply context: prefer `Open`,
+`Read`, or `Close` when their contracts fit, and short locals such as `db`
+and `err`. Add a qualifier only when it distinguishes operations. Give tests
+and subtests enough detail to identify the behavior that failed.
+
 Rename the owning package, imports, files, directories, exported types, local
 variables, receiver names, methods, tests and fixtures together. Follow existing
 Go casing and filename conventions. Use the canonical concept rather than a

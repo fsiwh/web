@@ -1,18 +1,15 @@
-package form
+package controller
 
 import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/fachschaftinformatik/web/view"
 )
 
-// DateInput retains the submitted parts, including invalid values.
-type DateInput struct {
-	Day, Month, Year string
-	Invalid          map[string]bool
-}
-
-func (d *DateInput) Parse(label string) (string, string) {
+// parseDate marks invalid fields without changing the submitted parts.
+func parseDate(d *view.DateInput) (string, string) {
 	d.Invalid = map[string]bool{}
 	var missing []string
 	for _, p := range []struct{ id, label, value string }{{"day", "Tag", d.Day}, {"month", "Monat", d.Month}, {"year", "Jahr", d.Year}} {
@@ -22,10 +19,10 @@ func (d *DateInput) Parse(label string) (string, string) {
 		}
 	}
 	if len(missing) == 3 {
-		return "", "Gib das " + label + " ein."
+		return "", "Gib das Prüfungsdatum ein."
 	}
 	if len(missing) > 0 {
-		return "", "Ergänze beim " + label + ": " + strings.Join(missing, " und ") + "."
+		return "", "Ergänze beim Prüfungsdatum: " + strings.Join(missing, " und ") + "."
 	}
 	day, dayErr := strconv.Atoi(d.Day)
 	month, monthErr := strconv.Atoi(d.Month)
@@ -47,19 +44,20 @@ func (d *DateInput) Parse(label string) (string, string) {
 	}
 	if yearErr != nil || len(d.Year) != 4 || year < 1 {
 		d.Invalid["year"] = true
-		return "", "Gib beim " + label + " ein vierstelliges Jahr ein."
+		return "", "Gib beim Prüfungsdatum ein vierstelliges Jahr ein."
 	}
 	if len(d.Invalid) > 0 {
-		return "", "Gib ein gültiges " + label + " ein."
+		return "", "Gib ein gültiges Prüfungsdatum ein."
 	}
 	// Let the standard library validate the complete Gregorian calendar date.
 	// time.Date would normalise invalid dates (such as 31 February) instead.
+	// With no zone in the layout, time.Parse uses UTC.
 	date, err := time.Parse("2 1 2006", strings.Join([]string{strconv.Itoa(day), strconv.Itoa(month), d.Year}, " "))
 	if err != nil {
 		for _, part := range []string{"day", "month", "year"} {
 			d.Invalid[part] = true
 		}
-		return "", "Gib ein gültiges " + label + " ein."
+		return "", "Gib ein gültiges Prüfungsdatum ein."
 	}
 	return date.Format(time.DateOnly), ""
 }

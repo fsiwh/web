@@ -247,9 +247,7 @@ func (c *Handler) UploadExams(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost && !form.ChooseScope {
 		submission := exams.SubmissionDraft{Comment: form.Comment, RevisionOf: revisionOf, SubmissionID: submissionID}
 		var dateError string
-		date := exams.DateInput(form.DateInput)
-		submission.Date, dateError = date.Parse()
-		form.DateInput = view.DateInput(date)
+		submission.Date, dateError = parseDate(&form.DateInput)
 		if dateError != "" {
 			form.Errors["date"] = dateError
 		}
