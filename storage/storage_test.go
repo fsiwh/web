@@ -34,9 +34,6 @@ func TestRetainedObjectsAndKeys(t *testing.T) {
 	})
 	t.Run("PersistedLayouts", func(t *testing.T) {
 		for _, tt := range []struct{ name, got, want string }{
-			{"AvatarSource", storage.AvatarSourceKey("42"), "avatars/42/source"},
-			{"AvatarPreview", storage.AvatarPreviewKey("42", 200), "avatars/42/p/200.jpg"},
-			{"AlbumSource", storage.AlbumCoverSourceKey("42"), "events/42/cover/source"},
 			{"AlbumPreview", storage.AlbumCoverPreviewKey("42", 200), "events/42/cover/p/200.jpg"},
 			{"MediaSource", storage.MediaSourceKey("42"), "media/42/source"},
 			{"MediaPreview", storage.MediaPreviewKey("42", 200), "media/42/p/200.jpg"},

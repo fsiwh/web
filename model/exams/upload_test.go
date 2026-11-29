@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"io"
-	"strconv"
 	"testing"
+
+	"github.com/fachschaftinformatik/web/internal/database"
 )
 
 func submission(t *testing.T, db *sql.DB) SubmissionDraft {
@@ -14,70 +15,30 @@ func submission(t *testing.T, db *sql.DB) SubmissionDraft {
 }
 
 func TestMultiplePersistentUploadsAndAuthorizedRevision(t *testing.T) {
-	s, db := examsService(t)
-	if _, err := db.Exec(`UPDATE users SET active=1,verified=1,role='admin' WHERE id=1; INSERT INTO users(id,email,name,password,active,verified) VALUES (2,'other@council.example.invalid','Other','unused',1,1);`); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	result, err := s.SaveDraft(ctx, 1, submission(t, db))
-	if err != nil || len(result.IDs) != 1 {
-		t.Fatalf("single upload: %+v %v", result, err)
-	}
-	var groups int
-	if err := s.Submit(ctx, 1, result.SubmissionID); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Review(ctx, 1, result.SubmissionID, true); err != nil {
-		t.Fatal(err)
-	}
-	second := submission(t, db)
+	s, db := reviewService(t)
+	ctx := t.Context()
+	_, err := database.New(db).SetUserRole(ctx, database.SetUserRoleParams{ID: 1, Role: "admin"})
+	mustSucceed(t, err)
+	input := submission(t, db)
+	first := pendingDraft(t, ctx, s, 1, input)
+	mustSucceed(t, s.Review(ctx, 1, first.SubmissionID, true))
+	second := input
 	second.Documents = [][]byte{[]byte("%PDF-1.7\nsecond\n%%EOF")}
-	other, err := s.SaveDraft(ctx, 1, second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Submit(ctx, 1, other.SubmissionID); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Review(ctx, 1, other.SubmissionID, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueryRow(`SELECT COUNT(DISTINCT group_id) FROM archive WHERE exam_date='2026-02-12' AND is_latest=1`).Scan(&groups); err != nil || groups != 2 {
+	other := pendingDraft(t, ctx, s, 1, second)
+	mustSucceed(t, s.Review(ctx, 1, other.SubmissionID, true))
+	original := storedExam(t, db, first.IDs[0])
+	if distinct := storedExam(t, db, other.IDs[0]); distinct.GroupID == original.GroupID || distinct.IsLatest != 1 || original.IsLatest != 1 {
 		t.Fatal("independent PDFs were treated as revisions of one another")
 	}
-	restarted := NewService(db, s.storage)
-	for _, id := range result.IDs {
-		object, err := restarted.Open(ctx, 1, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		object.Close()
+	expectReadable(t, NewService(db, s.storage), 1, first.IDs[0])
+	input.RevisionOf = first.IDs[0]
+	if _, err := s.SaveDraft(ctx, 3, input); !errors.Is(err, ErrForbidden) {
+		t.Fatal("ordinary account revised another owner's reconstruction")
 	}
-	revision := submission(t, db)
-	revision.Documents = revision.Documents[:1]
-	revision.RevisionOf = result.IDs[0]
-	if _, err := s.SaveDraft(ctx, 2, revision); !errors.Is(err, ErrForbidden) {
-		t.Fatal("another user revised a reconstruction")
-	}
-	if _, err := db.Exec(`UPDATE users SET role='editor' WHERE id=2`); err != nil {
-		t.Fatal(err)
-	}
-	updated, err := s.SaveDraft(ctx, 2, revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var latest, version int
-	if err := s.Submit(ctx, 2, updated.SubmissionID); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Review(ctx, 1, updated.SubmissionID, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueryRow(`SELECT is_latest FROM archive WHERE id=?`, testInternalID(t, db, "documents", result.IDs[0])).Scan(&latest); err != nil || latest != 0 {
-		t.Fatal("old revision remained current")
-	}
-	if err := db.QueryRow(`SELECT edit_version FROM archive WHERE id=? AND is_latest=1`, testInternalID(t, db, "documents", updated.IDs[0])).Scan(&version); err != nil || version != 2 {
-		t.Fatal("revision sequence not retained")
+	updated := pendingDraft(t, ctx, s, 2, input)
+	mustSucceed(t, s.Review(ctx, 1, updated.SubmissionID, true))
+	if latest := storedExam(t, db, updated.IDs[0]); latest.EditVersion != 2 || latest.IsLatest != 1 || storedExam(t, db, first.IDs[0]).IsLatest != 0 {
+		t.Fatal("revision did not advance the original head")
 	}
 	if _, err := s.Revision(ctx, 1, updated.IDs[0]); err != nil {
 		t.Fatal("original owner lost revision rights after an editor upload")
@@ -107,9 +68,6 @@ func TestFailedUploadOrCommitRetainsPreviousRevision(t *testing.T) {
 	for _, mode := range []string{"storage", "database"} {
 		t.Run(mode, func(t *testing.T) {
 			s, db := examsService(t)
-			if _, err := db.Exec(`UPDATE users SET active=1,verified=1 WHERE id=1`); err != nil {
-				t.Fatal(err)
-			}
 			storage := &failingStorage{writableStorage: s.storage.(writableStorage)}
 			s.storage = storage
 			input := submission(t, db)
@@ -117,12 +75,10 @@ func TestFailedUploadOrCommitRetainsPreviousRevision(t *testing.T) {
 				storage.failAt = 1
 			} else {
 				input.RevisionOf = testPublicID(t, db, "documents", "101")
-				input.Documents = input.Documents[:1]
-				if _, err := db.Exec(`CREATE TRIGGER fail_archive BEFORE INSERT ON archive BEGIN SELECT RAISE(FAIL,'forced write failure'); END`); err != nil {
-					t.Fatal(err)
-				}
+
+				execFixture(t, db, `CREATE TRIGGER fail_archive BEFORE INSERT ON archive BEGIN SELECT RAISE(FAIL,'forced write failure'); END`)
 			}
-			if _, err := s.SaveDraft(context.Background(), 1, input); err == nil {
+			if _, err := s.SaveDraft(t.Context(), 1, input); err == nil {
 				t.Fatal("failure not reported")
 			}
 			var count, latest int
@@ -136,7 +92,7 @@ func TestFailedUploadOrCommitRetainsPreviousRevision(t *testing.T) {
 				t.Fatal("uncommitted objects not cleaned up")
 			}
 			for _, key := range storage.deleted {
-				if object, err := storage.GetObject(context.Background(), key); err == nil {
+				if object, err := storage.GetObject(t.Context(), key); err == nil {
 					object.Close()
 					t.Fatal("orphaned upload remains")
 				}
@@ -147,9 +103,6 @@ func TestFailedUploadOrCommitRetainsPreviousRevision(t *testing.T) {
 
 func TestUploadValidationDoesNotWriteObjects(t *testing.T) {
 	s, db := examsService(t)
-	if _, err := db.Exec(`UPDATE users SET active=1,verified=1 WHERE id=1`); err != nil {
-		t.Fatal(err)
-	}
 	storage := &failingStorage{writableStorage: s.storage.(writableStorage)}
 	s.storage = storage
 	for index, change := range []func(*SubmissionDraft){
@@ -162,10 +115,10 @@ func TestUploadValidationDoesNotWriteObjects(t *testing.T) {
 	} {
 		input := submission(t, db)
 		change(&input)
-		_, err := s.SaveDraft(context.Background(), 1, input)
+		_, err := s.SaveDraft(t.Context(), 1, input)
 		var fields ValidationErrors
 		if !errors.As(err, &fields) || storage.calls != 0 {
-			t.Fatalf("invalid input %s wrote storage: %v", strconv.Itoa(index), err)
+			t.Fatalf("invalid input %d wrote storage: %v", index, err)
 		}
 	}
 }

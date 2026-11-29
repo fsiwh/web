@@ -76,17 +76,8 @@ func TestSlowExamStorageAllowsDatabaseWorkAndRechecksState(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			input := submission(t, db)
-			saved, err := s.SaveDraft(ctx, 1, input)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := s.Submit(ctx, 1, saved.SubmissionID); err != nil {
-				t.Fatal(err)
-			}
-			current, err := s.Submission(ctx, 2, saved.SubmissionID, true)
-			if err != nil {
-				t.Fatal(err)
-			}
+			saved := pendingDraft(t, ctx, s, 1, input)
+			current := reviewedSubmission(t, ctx, s, saved.SubmissionID)
 			base := s.storage.(writableStorage)
 			paused := &pausedExamStorage{writableStorage: base, started: make(chan struct{}), release: make(chan struct{})}
 			s.storage = paused
@@ -95,9 +86,7 @@ func TestSlowExamStorageAllowsDatabaseWorkAndRechecksState(t *testing.T) {
 				input.Documents = [][]byte{[]byte("%PDF-1.7\nreplacement\n%%EOF")}
 			} else if operation == "cleanup" {
 				paused.stage = "delete"
-				if _, err := db.Exec("INSERT INTO archive_blob_cleanup(blob_key) VALUES('obsolete')"); err != nil {
-					t.Fatal(err)
-				}
+				execFixture(t, db, "INSERT INTO archive_blob_cleanup(blob_key) VALUES('obsolete')")
 			} else {
 				paused.stage = "read"
 			}
@@ -139,22 +128,16 @@ func TestSlowExamStorageAllowsDatabaseWorkAndRechecksState(t *testing.T) {
 			want := ErrForbidden
 			switch operation {
 			case "save", "open":
-				if _, err := db.ExecContext(ctx, "UPDATE users SET active=0 WHERE id=1"); err != nil {
-					t.Fatal(err)
-				}
+				must(t)(db.ExecContext(ctx, "UPDATE users SET active=0 WHERE id=1"))
 			case "edit":
-				if err := NewService(db, base).Review(ctx, 2, saved.SubmissionID, true); err != nil {
-					t.Fatal(err)
-				}
+				mustSucceed(t, NewService(db, base).Review(ctx, 2, saved.SubmissionID, true))
 				want = ErrConflict
 			case "reuse":
 				// Retire the very key the paused operation has already verified.
 				replacement := submission(t, db)
 				replacement.SubmissionID = saved.SubmissionID
 				replacement.Documents = [][]byte{[]byte("%PDF-1.7\nnew target\n%%EOF")}
-				if _, err := NewService(db, base).EditSubmission(ctx, 2, replacement, current.EditToken); err != nil {
-					t.Fatal(err)
-				}
+				must(t)(NewService(db, base).EditSubmission(ctx, 2, replacement, current.EditToken))
 				want = ErrConflict
 			case "cleanup":
 				cancel()

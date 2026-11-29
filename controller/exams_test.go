@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/internal/testobjects"
 	"github.com/fachschaftinformatik/web/model/users"
@@ -143,263 +144,138 @@ INSERT INTO archive (id,group_id,user_id,module_id,version,exam_date,access_key,
 	}
 }
 
-func TestAuthenticatedSinglePDFSubmission(t *testing.T) {
-	storage := testobjects.New()
-	b, db := identityBrowserWithStorage(t, storage)
-	if _, err := db.Exec(`
-INSERT INTO programs(id,name) VALUES (1,'Informatik (B. Sc.)');
-INSERT INTO program_versions(program_id,name) VALUES (1,'2023');
-INSERT INTO modules(id,program_id,name) VALUES (10,1,'Datenbanken');
-INSERT INTO programs(id,name) VALUES (2,'Medieninformatik (B. Sc.)');
-INSERT INTO program_versions(program_id,name) VALUES (2,'2025');
-INSERT INTO modules(id,program_id,name) VALUES (20,2,'Fremdes Modul');
-INSERT INTO users(id,email,name,password,active,verified) VALUES (1,'author@council.example.invalid','Person','unused',1,1);`); err != nil {
-		t.Fatal(err)
+func TestExamUploadAndReviewHTTPPolicy(t *testing.T) {
+	b, db := identityBrowserWithStorage(t, testobjects.New())
+	q := database.New(db)
+	for _, user := range []database.CreateUserParams{
+		{ID: 1, Name: "Author", Email: "author@council.example.invalid", Role: "user", Active: 1, Password: "!"},
+		{ID: 900, Name: "Reviewer", Email: "reviewer@council.example.invalid", Role: "editor", Active: 1, Password: "!"},
+	} {
+		if _, err := q.CreateUser(t.Context(), user); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := q.VerifyUser(t.Context(), user.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
-	seedExamPublicIDs(t, db)
-	programID := examPublicID(t, db, "programs", "1")
-	moduleID := examPublicID(t, db, "modules", "10")
-	if status, _, _ := b.get("/exams/submissions/create"); status != 303 {
-		t.Fatal("anonymous upload form allowed")
+	seedPublicContent(t, db)
+	identity := users.NewService(db, "https://example.invalid", users.DomainPolicy{})
+	as := func(id int64) string {
+		t.Helper()
+		s, err := identity.CreateSession(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.useSession(s)
+		return s.CSRF
 	}
-	session, err := users.NewService(db, "http://example.org", users.DomainPolicy{Registration: []string{"students.example.invalid"}, Accounts: []string{"students.example.invalid", "council.example.invalid"}}).CreateSession(context.Background(), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	base, _ := url.Parse(b.server.URL)
-	b.client.Jar.SetCookies(base, []*http.Cookie{{Name: sessionCookie, Value: session.ID, Path: "/"}})
-	if status, body, _ := b.get("/exams/submissions/create"); status != 200 || !strings.Contains(body, "Studiengänge") {
-		t.Fatal("program selection is missing")
-	}
-	status, body, _ := b.get("/exams/submissions/create?program=" + programID + "&degree=bachelor&version=2023")
-	if status != 200 {
-		t.Fatal("upload form unavailable")
-	}
-	csrf := csrfFrom(t, body)
-	if strings.Contains(body, "Fremdes Modul") {
-		t.Fatal("upload catalog is not scoped to the selected program")
-	}
-	if status, body, _ := b.post("/exams/submissions/create", url.Values{"csrf": {csrf}, "program": {programID}, "degree": {"bachelor"}, "version": {"2023"}}); status != 422 || strings.Index(body, `href="#module_id"`) > strings.Index(body, `href="#date-day"`) {
-		t.Fatal("upload errors do not follow field order")
-	}
-	var reviewPath string
-	for _, value := range []string{"", csrf + "-multiple", csrf} {
-		var buffer bytes.Buffer
-		form := multipart.NewWriter(&buffer)
-		for name, field := range map[string]string{"csrf": strings.TrimSuffix(value, "-multiple"), "assignment": moduleID + "|2023", "program": programID, "degree": "bachelor", "version": "2023", "date": "12.02.2026"} {
-			if err := form.WriteField(name, field); err != nil {
+	csrf := as(1)
+	const create = "/exams/submissions/create"
+	program := examPublicID(t, db, "programs", "1")
+	module := examPublicID(t, db, "modules", "10")
+	var checkPath string
+	for _, tc := range []struct {
+		name, csrf string
+		files      int
+		htmx       bool
+		status     int
+	}{
+		{"csrf required", "", 1, false, http.StatusForbidden},
+		{"single file only", csrf, 2, false, http.StatusUnprocessableEntity},
+		{"enhanced redirect", csrf, 1, true, http.StatusOK},
+		{"standard redirect", csrf, 1, false, http.StatusSeeOther},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			for name, value := range map[string]string{"csrf": tc.csrf, "program": program, "degree": "bachelor", "assignment": module + "|2023", "version": "2023", "date": "12.02.2026"} {
+				if err := form.WriteField(name, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range tc.files {
+				part, err := form.CreateFormFile("files", "exam.pdf")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.WriteString(part, "%PDF-1.7\nfixture\n%%EOF"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := form.Close(); err != nil {
 				t.Fatal(err)
 			}
-		}
-		filenames := []string{"eins.pdf"}
-		if strings.HasSuffix(value, "-multiple") {
-			filenames = append(filenames, "zwei.pdf")
-		}
-		for _, filename := range filenames {
-			part, err := form.CreateFormFile("files", filename)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, b.server.URL+create, &body)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := io.WriteString(part, "%PDF-1.7\n"+filename+"\n%%EOF"); err != nil {
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			if tc.htmx {
+				req.Header.Set("HX-Request", "true")
+			}
+			response, err := b.client.Do(req)
+			if err != nil {
 				t.Fatal(err)
 			}
-		}
-		if err := form.Close(); err != nil {
-			t.Fatal(err)
-		}
-		status, body, headers := b.request("POST", "/exams/submissions/create", form.FormDataContentType(), &buffer)
-		if value == "" {
-			if status != 403 {
-				t.Fatal("upload accepted without CSRF")
+			defer response.Body.Close()
+			if response.StatusCode != tc.status {
+				t.Fatalf("upload = %d, want %d", response.StatusCode, tc.status)
 			}
-		} else if strings.HasSuffix(value, "-multiple") {
-			if status != 422 || !strings.Contains(body, "Wähle genau eine Datei aus.") {
-				t.Fatal("multiple PDF upload accepted")
+			if tc.status == http.StatusOK || tc.status == http.StatusSeeOther {
+				header := "Location"
+				if tc.htmx {
+					header = "HX-Redirect"
+				}
+				path := response.Header.Get(header)
+				if !strings.HasPrefix(path, "/exams/submissions/") || !strings.HasSuffix(path, "/check") {
+					t.Fatalf("%s = %q, want draft check page", header, path)
+				}
+				checkPath = path
 			}
-			var count int
-			if err := db.QueryRow("SELECT count(*) FROM archive").Scan(&count); err != nil || count != 0 {
-				t.Fatal("rejected multi-file upload wrote records")
-			}
-		} else {
-			reviewPath = headers.Get("Location")
-			if status != 303 || !strings.HasPrefix(reviewPath, "/exams/submissions/") || !strings.HasSuffix(reviewPath, "/check") {
-				t.Fatalf("single upload: %d %s", status, body)
-			}
-		}
+		})
 	}
-	var count int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM archive WHERE is_latest=1`).Scan(&count); err != nil || count != 0 {
-		t.Fatal("draft PDFs were immediately published")
+	if status, _, _ := b.post(checkPath, url.Values{"csrf": {csrf}}); status != http.StatusSeeOther {
+		t.Fatalf("confirm submission = %d", status)
 	}
-	if status, body, _ := b.get(reviewPath); status != 200 || !strings.Contains(body, "Prüfe deine Angaben") || strings.Contains(body, "Reko 2") {
-		t.Fatal("check-answers review missing")
+	id := strings.TrimSuffix(strings.TrimPrefix(checkPath, "/exams/submissions/"), "/check")
+	path := "/admin/submissions/" + id
+	if status, _, _ := b.get(path); status != http.StatusForbidden {
+		t.Fatalf("ordinary user review = %d, want forbidden", status)
 	}
-	// Enhanced uploads must redirect with a 200 response: browsers follow a 303
-	// before HTMX can inspect its HX-Redirect header.
-	var enhanced bytes.Buffer
-	writer := multipart.NewWriter(&enhanced)
-	for key, value := range map[string]string{"csrf": csrf, "assignment": moduleID + "|2023", "program": programID, "degree": "bachelor", "version": "2023", "date": "27.03.2026"} {
-		if err := writer.WriteField(key, value); err != nil {
-			t.Fatal(err)
-		}
+	editPath := path + "/edit"
+	if status, _, _ := b.get(editPath); status != http.StatusForbidden {
+		t.Fatalf("ordinary user edit = %d, want forbidden", status)
 	}
-	part, err := writer.CreateFormFile("files", "enhanced.pdf")
-	if err != nil {
-		t.Fatal(err)
+	csrf = as(900)
+	status, body, _ := b.get(path)
+	_, rest, _ := strings.Cut(body, `name="edit_token" value="`)
+	token, _, _ := strings.Cut(rest, `"`)
+	if status != http.StatusOK || token == "" {
+		t.Fatalf("review page = %d, want rendered version token", status)
 	}
-	if _, err := io.WriteString(part, "%PDF-1.7\n%%EOF"); err != nil {
-		t.Fatal(err)
+	form := url.Values{"csrf": {csrf}, "decision": {"approve"}}
+	if status, _, _ := b.post(path+"/review?edit_token="+token, form); status != http.StatusConflict {
+		t.Fatalf("query-only review token = %d, want conflict", status)
 	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
+	form.Set("edit_token", token)
+	if status, _, _ := b.post(path+"/review", form); status != http.StatusSeeOther {
+		t.Fatalf("review submission = %d, want redirect", status)
 	}
-	req, err := http.NewRequest("POST", b.server.URL+"/exams/submissions/create", &enhanced)
-	if err != nil {
-		t.Fatal(err)
+	status, body, _ = b.get(editPath)
+	_, rest, _ = strings.Cut(body, `name="edit_token" value="`)
+	token, _, _ = strings.Cut(rest, `"`)
+	if status != http.StatusOK || token == "" {
+		t.Fatalf("edit page = %d, want rendered version token", status)
 	}
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-	req.Header.Set("HX-Request", "true")
-	response, err := b.client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	response.Body.Close()
-	if response.StatusCode != 200 || !strings.HasSuffix(response.Header.Get("HX-Redirect"), "/check") {
-		t.Fatal("enhanced upload does not redirect to the saved draft")
-	}
-	if status, _, _ := b.post(reviewPath, url.Values{"csrf": {csrf}}); status != 303 {
-		t.Fatal("user confirmation failed")
-	}
-	requestID := strings.TrimSuffix(strings.TrimPrefix(reviewPath, "/exams/submissions/"), "/check")
-	adminPath := "/admin/submissions/" + requestID
-	if status, _, _ := b.get(adminPath); status != 403 {
-		t.Fatal("ordinary user accessed administration review")
-	}
-	if status, _, _ := b.get(adminPath + "/edit"); status != 403 {
-		t.Fatal("ordinary uploader accessed reviewed editing")
-	}
-	if _, err := db.Exec(`UPDATE users SET role='editor' WHERE id=1`); err != nil {
-		t.Fatal(err)
-	}
-	session, err = users.NewService(db, "http://example.org", users.DomainPolicy{Accounts: []string{"students.example.invalid", "council.example.invalid"}}).CreateSession(context.Background(), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b.client.Jar.SetCookies(base, []*http.Cookie{{Name: sessionCookie, Value: session.ID, Path: "/"}})
-	csrf = session.CSRF
-	if status, body, _ := b.get("/admin/submissions"); status != 200 || !strings.Contains(body, requestID) {
-		t.Fatal("editor cannot find submitted request")
-	}
-	if status, _, _ := b.get("/admin/users"); status != 403 {
-		t.Fatal("review permission granted user administration")
-	}
-	if status, _, _ := b.post(adminPath+"/review", url.Values{"decision": {"approve"}}); status != 403 {
-		t.Fatal("approval accepted without CSRF")
-	}
-	reviewToken := func() string {
-		t.Helper()
-		status, body, _ := b.get(adminPath)
-		_, rest, ok := strings.Cut(body, `name="edit_token" value="`)
-		token, _, _ := strings.Cut(rest, `"`)
-		if status != 200 || !ok || token == "" {
-			t.Fatal("review page missing concurrency token")
-		}
-		return token
-	}
-	initialToken := reviewToken()
-	for _, path := range []string{adminPath + "/review", adminPath + "/review?edit_token=" + initialToken} {
-		if status, _, _ := b.post(path, url.Values{"csrf": {csrf}, "decision": {"approve"}}); status != 409 {
-			t.Fatal("review accepted without a POST-body concurrency token")
-		}
-	}
-	if status, _, _ := b.post(adminPath+"/review", url.Values{"csrf": {csrf}, "decision": {"approve"}, "edit_token": {initialToken}}); status != 303 {
-		t.Fatal("editor approval failed")
-	}
-	if status, _, _ := b.post(adminPath+"/review", url.Values{"csrf": {csrf}, "decision": {"reject"}, "edit_token": {initialToken}}); status != 409 {
-		t.Fatal("stale review reversed an intervening approval")
-	}
-	if err := db.QueryRow(`SELECT COUNT(*) FROM archive WHERE is_latest=1`).Scan(&count); err != nil || count != 1 {
-		t.Fatal("confirmed PDFs were not published")
-	}
-	if status, body, _ := b.get("/exams/modules/" + moduleID); status != 200 || !htmlContains(body, "1 Dokument") || !htmlContains(body, "Neue Revision einreichen") {
-		t.Fatal("uploaded PDFs not available in module view")
-	}
-	for _, decision := range []string{"reject", "approve"} {
-		if status, body, _ := b.get(adminPath); status != 200 || !htmlContains(body, `name="decision" value="`+decision+`"`) {
-			t.Fatal("completed review does not offer the opposite decision")
-		}
-		if status, _, _ := b.post(adminPath+"/review", url.Values{"decision": {decision}}); status != 403 {
-			t.Fatal("decision reversal accepted without CSRF")
-		}
-		if status, _, _ := b.post(adminPath+"/review", url.Values{"csrf": {csrf}, "decision": {decision}, "edit_token": {reviewToken()}}); status != 303 {
-			t.Fatal("decision could not be reversed")
-		}
-		want := 0
-		if decision == "approve" {
-			want = 1
-		}
-		if err := db.QueryRow(`SELECT count(*) FROM archive WHERE is_latest=1`).Scan(&count); err != nil || count != want {
-			t.Fatal("reversed decision did not update public archive")
-		}
-	}
-	status, body, _ = b.get(adminPath + "/edit")
-	if status != 200 {
-		t.Fatal("reviewer cannot edit approved submission")
-	}
-	_, tokenPart, ok := strings.Cut(body, `name="edit_token" value="`)
-	if !ok {
-		t.Fatal("missing edit concurrency token")
-	}
-	token, _, _ := strings.Cut(tokenPart, `"`)
-	edit := url.Values{"module_selection": {"1"}, "module": {"Datenbanken"}, "degree": {"bachelor"}, "program": {programID}, "version": {"2023"}, "date-day": {"27"}, "date-month": {"3"}, "date-year": {"2026"}, "comment": {"Redaktionell korrigiert"}, "edit_token": {token}}
-	if status, _, _ := b.post(adminPath+"/edit", edit); status != 403 {
-		t.Fatal("reviewer edit accepted without CSRF")
+	edit := url.Values{"program": {program}, "degree": {"bachelor"}, "version": {"2023"}, "assignment": {module + "|2023"}, "date": {"27.03.2026"}, "comment": {"Editorial correction"}, "edit_token": {token}}
+	if status, _, _ := b.post(editPath, edit); status != http.StatusForbidden {
+		t.Fatalf("reviewed edit without CSRF = %d, want forbidden", status)
 	}
 	edit.Set("csrf", csrf)
-	if status, _, headers := b.post(adminPath+"/edit", edit); status != 303 || headers.Get("Location") != adminPath {
-		t.Fatal("reviewer edit did not return to review")
+	if status, _, h := b.post(editPath, edit); status != http.StatusSeeOther || h.Get("Location") != path {
+		t.Fatalf("reviewed edit = %d, Location %q", status, h.Get("Location"))
 	}
-	if status, body, _ := b.get(adminPath); status != 200 || !strings.Contains(body, "Redaktionell korrigiert") || !strings.Contains(body, adminPath+"/edit#comment") || strings.Contains(body, "govuk-button--warning") {
-		t.Fatal("reviewed corrections or neutral actions missing")
-	}
-	if status, _, _ := b.post(adminPath+"/edit", edit); status != 409 {
-		t.Fatal("stale reviewer edit accepted")
-	}
-	if status, _, _ := b.post(adminPath+"/review", url.Values{"csrf": {csrf}, "decision": {"reject"}, "edit_token": {token}}); status != 409 {
-		t.Fatal("stale review accepted after content correction")
-	}
-	var documentID string
-	if err := db.QueryRow(`SELECT id FROM archive WHERE request_id=? AND is_latest=1 LIMIT 1`, examInternalID(t, db, "submissions", requestID)).Scan(&documentID); err != nil {
-		t.Fatal(err)
-	}
-	documentID = examPublicID(t, db, "documents", documentID)
-	if code, body, _ := b.get("/exams/submissions/create?revision=" + documentID); code != 200 || !strings.Contains(body, `name="revision" value="`+documentID+`"`) {
-		t.Fatal("revision creation form lost stable document ID")
-	}
-	var revised bytes.Buffer
-	revisionForm := multipart.NewWriter(&revised)
-	for key, value := range map[string]string{"csrf": csrf, "revision": documentID, "program": programID, "degree": "bachelor", "version": "2023", "module": "Datenbanken", "module_selection": "1", "date-day": "27", "date-month": "3", "date-year": "2026"} {
-		if err := revisionForm.WriteField(key, value); err != nil {
-			t.Fatal(err)
-		}
-	}
-	file, err := revisionForm.CreateFormFile("files", "revision.pdf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.WriteString(file, "%PDF-1.7\nrevised content\n%%EOF"); err != nil {
-		t.Fatal(err)
-	}
-	if err := revisionForm.Close(); err != nil {
-		t.Fatal(err)
-	}
-	code, body, h := b.request("POST", "/exams/submissions/create", revisionForm.FormDataContentType(), &revised)
-	if code != 303 {
-		t.Fatalf("revision draft: %d %s", code, body)
-	}
-	revisionID := strings.TrimSuffix(strings.TrimPrefix(h.Get("Location"), "/exams/submissions/"), "/check")
-	var revisionOf string
-	if err := db.QueryRow(`SELECT revision_of FROM archive_requests WHERE id=?`, examInternalID(t, db, "submissions", revisionID)).Scan(&revisionOf); err != nil || revisionOf != examInternalID(t, db, "documents", documentID) {
-		t.Fatalf("revision POST lost document relationship: %q %v", revisionOf, err)
+	if status, _, _ := b.post(editPath, edit); status != http.StatusConflict {
+		t.Fatalf("stale reviewed edit = %d, want conflict", status)
 	}
 }

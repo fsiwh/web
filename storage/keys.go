@@ -20,19 +20,6 @@ func ValidObjectToken(value string) bool {
 	return true
 }
 
-func AvatarSourceKey(userID string) string {
-	return fmt.Sprintf("avatars/%s/source", userID)
-}
-
-func AvatarPreviewKey(userID string, size int) string {
-	return fmt.Sprintf("avatars/%s/p/%d.jpg", userID, size)
-}
-
-// AlbumCoverSourceKey retains the original object layout for media albums.
-func AlbumCoverSourceKey(albumID string) string {
-	return fmt.Sprintf("events/%s/cover/source", albumID)
-}
-
 func AlbumCoverPreviewKey(albumID string, size int) string {
 	return fmt.Sprintf("events/%s/cover/p/%d.jpg", albumID, size)
 }

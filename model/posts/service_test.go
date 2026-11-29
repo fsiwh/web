@@ -148,7 +148,7 @@ func TestPersistentPosts(t *testing.T) {
 	if len(thread.Replies) != 1 || thread.Comments != 1 || thread.Replies[0].ID != comment || thread.Replies[0].Author != "Anonym" || thread.Replies[0].Text != "Bearbeiteter Kommentar." {
 		t.Fatalf("persisted comments: %+v", thread.Replies)
 	}
-	list, err := s.Find(ctx, Filter{Query: "Treffen Studium", Type: "discussion"})
+	list, _, err := s.FindPage(ctx, Filter{Query: "Treffen Studium", Type: "discussion"}, 1, 20)
 	if err != nil || len(list) != 1 || list[0].ID != post {
 		t.Fatalf("filtered posts: %+v %v", list, err)
 	}

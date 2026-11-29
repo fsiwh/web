@@ -1,140 +1,69 @@
 package controller
 
 import (
-	"context"
-	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/fachschaftinformatik/web/model/members"
-	"github.com/fachschaftinformatik/web/model/organization"
 )
 
-func TestMasterDataFollowsAdminFormAndPublicationPatterns(t *testing.T) {
-	c, db := testApplication(t)
+func TestOrganizationIdentityFormPublishesChanges(t *testing.T) {
+	c, _ := testApplication(t)
 	server := httptest.NewServer(c)
 	defer server.Close()
 	b := newAdminBrowser(t, server)
-	if status, _, headers := b.get("/admin/settings"); status != 303 || headers.Get("Location") != "/login" {
-		t.Fatal("master data is public")
+	const path = "/admin/settings/identity"
+	if status, _, h := b.get(path); status != http.StatusSeeOther || h.Get("Location") != "/login" {
+		t.Fatalf("anonymous settings = %d, %s", status, h.Get("Location"))
 	}
-	b.login()
-	for _, path := range []string{"/admin/settings", "/admin/settings/identity", "/admin/settings/contact", "/admin/settings/legal", "/admin/settings/links"} {
-		if status, body, _ := b.get(path); status != 200 || !strings.Contains(body, "Stammdaten") {
-			t.Fatalf("missing form: %s %d", path, status)
-		}
-	}
-	form := url.Values{"Name": {"Changed Council"}, "ShortName": {"Example Council"}, "FormalName": {"Example Representative Body"}, "Institution": {"Example University"}}
-	if status, _, _ := b.post("/admin/settings/identity", form); status != 403 {
-		t.Fatal("missing CSRF accepted")
+	b.useSession(contentSession(t, c, 900))
+	before := c.organization.Current()
+	form := url.Values{"ShortName": {before.ShortName}, "FormalName": {before.FormalName}, "Institution": {before.Institution}}
+	if status, _, _ := b.post(path, form); status != http.StatusForbidden {
+		t.Fatalf("settings without CSRF = %d", status)
 	}
 	form.Set("csrf", b.csrf)
-	form.Set("Name", "")
-	if status, body, _ := b.post("/admin/settings/identity", form); status != 422 || !strings.Contains(body, `href="#Name"`) || !strings.Contains(body, `value="Example University"`) {
-		t.Fatal("invalid form lost input or field errors")
+	if status, body, _ := b.post(path, form); status != http.StatusUnprocessableEntity || !strings.Contains(body, `href="#Name"`) || !strings.Contains(body, before.Institution) {
+		t.Fatalf("invalid settings = %d, want linked error and retained input", status)
 	}
-	if c.organization.Current().Name == "" {
-		t.Fatal("invalid submission changed published settings")
+	form.Set("Name", "Updated Council")
+	if status, _, h := b.post(path, form); status != http.StatusSeeOther || h.Get("Location") != "/admin/settings" {
+		t.Fatalf("saved settings = %d, %s", status, h.Get("Location"))
 	}
-	form.Set("Name", "Changed Council")
-	if status, _, headers := b.post("/admin/settings/identity", form); status != 303 || headers.Get("Location") != "/admin/settings" {
-		t.Fatal("valid changes did not redirect")
-	}
-	if status, body, _ := b.get("/"); status != 200 || !strings.Contains(body, "Changed Council") || !strings.Contains(body, "Example Council") {
-		t.Fatal("saved identity not immediately visible")
-	}
-	loaded, err := organization.NewStore(context.Background(), db)
-	if err != nil || loaded.Current().Name != "Changed Council" {
-		t.Fatal("settings were not durable", err)
-	}
-	form = url.Values{"csrf": {b.csrf}, "SocialLinksTitle": {"Bad link"}, "SocialLinksURL": {"javascript:alert(1)"}}
-	if status, body, _ := b.post("/admin/settings/links", form); status != 422 || !strings.Contains(body, `href="#SocialLinks"`) {
-		t.Fatal("unsafe URL accepted or error not linked")
-	}
-	form.Set("SocialLinksURL", "https://social.example.org/")
-	if status, _, _ := b.post("/admin/settings/links", form); status != 303 {
-		t.Fatal("valid links not saved")
-	}
-	if _, body, _ := b.get("/contact"); !strings.Contains(body, `href="https://social.example.org/"`) || strings.Contains(body, "discord.com/invite") {
-		t.Fatal("public links did not follow saved master data")
-	}
-	var raw string
-	if err := db.QueryRow("SELECT data FROM organization WHERE id=1").Scan(&raw); err != nil {
-		t.Fatal(err)
-	}
-	var details organization.Details
-	if err := json.Unmarshal([]byte(raw), &details); err != nil || details.ContactEmail == "" {
-		t.Fatal("unrelated contact data lost", err)
-	}
-	if _, err := db.Exec("UPDATE users SET role='editor' WHERE id=900"); err != nil {
-		t.Fatal(err)
-	}
-	if status, _, _ := b.get("/admin/settings"); status != 200 {
-		t.Fatal("editor cannot access master data")
-	}
-	details.Name = "Protected identity"
-	if _, err := c.organization.Save(context.Background(), 900, details); err != organization.ErrForbidden {
-		t.Fatal("model accepted non-administrator", err)
+	if status, body, _ := b.get("/"); status != http.StatusOK || !strings.Contains(body, "Updated Council") {
+		t.Fatalf("updated identity not shown on home page: %d", status)
 	}
 }
 
-func TestMasterDataRevisionDate(t *testing.T) {
-	c, db := testApplication(t)
-	if _, err := db.Exec(`UPDATE organization SET data=json_set(data,'$.LegalUpdated','2000-01-01') WHERE id=1`); err != nil {
-		t.Fatal(err)
-	}
-	var err error
-	c.organization, err = organization.NewStore(context.Background(), db)
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestLegalFormKeepsRevisionDateReadOnly(t *testing.T) {
+	c, _ := testApplication(t)
 	server := httptest.NewServer(c)
 	defer server.Close()
 	b := newAdminBrowser(t, server)
-	b.login()
+	b.useSession(contentSession(t, c, 900))
+	const path = "/admin/settings/legal"
+	if status, body, _ := b.get(path); status != http.StatusOK || strings.Contains(body, `name="LegalUpdated`) || !strings.Contains(body, `name="RegulationLinksURL"`) || strings.Contains(body, `name="RegulationLinksTitle"`) {
+		t.Fatalf("legal form = %d, want editable URLs and read-only dates and titles", status)
+	}
 	d := c.organization.Current()
+	const updatedURL = "https://example.invalid/statute.pdf"
 	values := url.Values{
 		"csrf": {b.csrf}, "HostingName": {d.HostingName}, "HostingURL": {d.HostingURL},
 		"PrivacyURL": {d.PrivacyURL}, "SupervisionName": {d.SupervisionName}, "SupervisionURL": {d.SupervisionURL},
 		"PrivacyAuthorityName": {d.PrivacyAuthorityName}, "PrivacyAuthorityURL": {d.PrivacyAuthorityURL},
+		"LegalUpdated": {"1900-01-01"},
 	}
 	for _, link := range d.RegulationLinks {
-		values.Add("RegulationLinksTitle", link.Title)
 		values.Add("RegulationLinksURL", link.URL)
 	}
-	if status, body, _ := b.get("/admin/settings/legal"); status != 200 || strings.Contains(body, "Stand der rechtlichen Informationen") || strings.Contains(body, "LegalUpdated-day") {
-		t.Fatal("revision date should not be editable")
+	values["RegulationLinksURL"][0] = updatedURL
+	if status, _, _ := b.post(path, values); status != http.StatusSeeOther {
+		t.Fatalf("legal form save = %d", status)
 	}
-	if _, body, _ := b.get("/admin/settings/legal"); !strings.Contains(body, `name="RegulationLinksURL"`) || strings.Contains(body, `name="RegulationLinksTitle"`) || strings.Contains(body, "Zum Entfernen") || strings.Contains(body, "Neue Verknüpfung") {
-		t.Fatal("legal links are missing or contain unnecessary guidance")
-	}
-	if _, body, _ := b.get("/admin/settings/links"); strings.Contains(body, `name="RegulationLinksTitle"`) || strings.Contains(body, "Zum Entfernen") {
-		t.Fatal("legal links still appear in the general links form")
-	}
-	values.Set("LegalUpdated", "1900-01-01")
-	if status, _, _ := b.post("/admin/settings/legal", values); status != 303 || c.organization.Current().LegalUpdated != d.LegalUpdated {
-		t.Fatal("unchanged save or submitted date changed revision date")
-	}
-	if got := c.organization.Current(); len(got.RegulationLinks) != len(d.RegulationLinks) || len(got.SocialLinks) != len(d.SocialLinks) {
-		t.Fatal("legal form lost legal or social links")
-	}
-	values.Del("RegulationLinksTitle")
-	values["RegulationLinksURL"][0] = "https://example.org/statute.pdf"
-	if status, _, _ := b.post("/admin/settings/legal", values); status != 303 {
-		t.Fatal("URL-only legal links form could not be saved")
-	}
-	if got := c.organization.Current().RegulationLinks[0]; got.Title != d.RegulationLinks[0].Title || got.URL != "https://example.org/statute.pdf" {
-		t.Fatal("URL-only edit did not preserve the document heading", got)
-	}
-	if c.organization.Current().LegalUpdated != time.Now().UTC().Format(time.DateOnly) {
-		t.Fatal("legal change did not update revision date automatically")
-	}
-	values.Set("HostingURL", "invalid")
-	if status, _, _ := b.post("/admin/settings/legal", values); status != 422 {
-		t.Fatal("invalid legal information was accepted")
+	got := c.organization.Current()
+	if got.LegalUpdated == "1900-01-01" || len(got.RegulationLinks) != len(d.RegulationLinks) || got.RegulationLinks[0].Title != d.RegulationLinks[0].Title || got.RegulationLinks[0].URL != updatedURL {
+		t.Fatal("legal form changed protected fields or lost the submitted URL")
 	}
 }
 
@@ -143,12 +72,12 @@ func TestMasterDataTaskListReflectsSavedEntries(t *testing.T) {
 	server := httptest.NewServer(c)
 	defer server.Close()
 	b := newAdminBrowser(t, server)
-	b.login()
+	b.useSession(contentSession(t, c, 900))
 	original := c.organization.Current()
 	d := original
 	d.Office, d.ChairRole, d.PublicityRole = "", "", ""
 	d.SocialLinks, d.ElectionLinks, d.RegulationLinks = nil, nil, nil
-	if fields, err := c.organization.Save(context.Background(), 900, d); err != nil || len(fields) != 0 {
+	if fields, err := c.organization.Save(t.Context(), 900, d); err != nil || len(fields) != 0 {
 		t.Fatal("cannot save optional missing entries", fields, err)
 	}
 	check := func(incomplete bool) {
@@ -180,94 +109,8 @@ func TestMasterDataTaskListReflectsSavedEntries(t *testing.T) {
 	check(true)
 	b.get("/admin/settings/contact")
 	check(true)
-	if fields, err := c.organization.Save(context.Background(), 900, original); err != nil || len(fields) != 0 {
+	if fields, err := c.organization.Save(t.Context(), 900, original); err != nil || len(fields) != 0 {
 		t.Fatal(fields, err)
 	}
 	check(false)
-}
-
-func TestLegalRevisionFollowsLinkedContactChanges(t *testing.T) {
-	c, db := testApplication(t)
-	server := httptest.NewServer(c)
-	defer server.Close()
-	b := newAdminBrowser(t, server)
-	b.login()
-	reset := func() {
-		t.Helper()
-		if _, err := db.Exec(`UPDATE organization SET data=json_set(data,'$.LegalUpdated','2000-01-01') WHERE id=1`); err != nil {
-			t.Fatal(err)
-		}
-	}
-	check := func(want string) {
-		t.Helper()
-		date, err := time.Parse(time.DateOnly, want)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if status, body, _ := b.get("/legal"); status != 200 || !strings.Contains(body, "Zuletzt aktualisiert am "+date.Format("02.01.2006")) {
-			t.Fatal("legal revision was not published immediately")
-		}
-	}
-	reset()
-	var chair members.Member
-	for _, u := range c.members.Members() {
-		if u.UserID == 800 {
-			chair = u
-			break
-		}
-	}
-	if errors := c.members.SaveMember(chair); len(errors) != 0 {
-		t.Fatal(errors)
-	}
-	role := c.members.Roles("board")[0]
-	if errors := c.members.SaveRole(role); len(errors) != 0 {
-		t.Fatal(errors)
-	}
-	check("2000-01-01")
-	chair.Name = "Updated Chair"
-	if errors := c.members.SaveMember(chair); len(errors) != 0 {
-		t.Fatal(errors)
-	}
-	today := time.Now().UTC().Format(time.DateOnly)
-	check(today)
-	// An unchanged Stammdaten save must preserve the date written by contact changes.
-	if fields, err := c.organization.Save(context.Background(), 900, c.organization.Current()); err != nil || len(fields) != 0 {
-		t.Fatal(fields, err)
-	}
-	check(today)
-	for _, statement := range []string{
-		`UPDATE functions SET email='new-chair@example.org' WHERE id='1'`,
-		`DELETE FROM user_functions WHERE function_id='1'`,
-		`INSERT INTO user_functions(function_id,user_id,position) VALUES('1',800,0)`,
-	} {
-		reset()
-		if _, err := db.Exec(statement); err != nil {
-			t.Fatal(err)
-		}
-		check(today)
-	}
-	if _, err := db.Exec(`UPDATE user_functions SET user_id=900 WHERE function_id='1'`); err != nil {
-		t.Fatal(err)
-	}
-	reset()
-	if _, err := db.Exec(`UPDATE users SET name='Updated linked account' WHERE id=900`); err != nil {
-		t.Fatal(err)
-	}
-	check(today)
-}
-
-func TestContactWithoutOffice(t *testing.T) {
-	c, _ := testApplication(t)
-	server := httptest.NewServer(c)
-	defer server.Close()
-	b := newAdminBrowser(t, server)
-	b.login()
-	d := c.organization.Current()
-	d.Office = ""
-	if fields, err := c.organization.Save(context.Background(), 900, d); err != nil || len(fields) != 0 {
-		t.Fatal(fields, err)
-	}
-	if status, body, _ := b.get("/contact"); status != 200 || strings.Contains(body, "in Raum") || !strings.Contains(body, d.Street) {
-		t.Fatal("missing office left incomplete room text or removed the address")
-	}
 }

@@ -1,7 +1,6 @@
 package exams
 
 import (
-	"context"
 	"errors"
 	"testing"
 )
@@ -10,20 +9,11 @@ func TestReviewVersionRejectsEditedContent(t *testing.T) {
 	for _, edit := range []string{"PDF", "metadata"} {
 		t.Run(edit, func(t *testing.T) {
 			s, db := reviewService(t)
-			ctx := context.Background()
+			ctx := t.Context()
 			input := submission(t, db)
 			input.RevisionOf = testPublicID(t, db, "documents", "101")
-			saved, err := s.SaveDraft(ctx, 1, input)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := s.Submit(ctx, 1, saved.SubmissionID); err != nil {
-				t.Fatal(err)
-			}
-			viewed, err := s.Submission(ctx, 2, saved.SubmissionID, true)
-			if err != nil {
-				t.Fatal(err)
-			}
+			saved := pendingDraft(t, ctx, s, 1, input)
+			viewed := reviewedSubmission(t, ctx, s, saved.SubmissionID)
 			input.SubmissionID = saved.SubmissionID
 			input.Documents = nil
 			if edit == "PDF" {
@@ -31,18 +21,11 @@ func TestReviewVersionRejectsEditedContent(t *testing.T) {
 			} else {
 				input.Comment = "Corrected metadata"
 			}
-			if _, err := s.EditSubmission(ctx, 2, input, viewed.EditToken); err != nil {
-				t.Fatal(err)
-			}
-			updated, err := s.Submission(ctx, 2, saved.SubmissionID, true)
-			if err != nil {
-				t.Fatal(err)
-			}
+			must(t)(s.EditSubmission(ctx, 2, input, viewed.EditToken))
+			updated := reviewedSubmission(t, ctx, s, saved.SubmissionID)
 			for _, token := range []string{"", viewed.EditToken} {
 				for _, approve := range []bool{true, false} {
-					if err := s.ReviewVersion(ctx, 2, saved.SubmissionID, approve, token); !errors.Is(err, ErrConflict) {
-						t.Fatalf("stale review: %v", err)
-					}
+					expectError(t, "stale review", ErrConflict, s.ReviewVersion(ctx, 2, saved.SubmissionID, approve, token))
 				}
 			}
 			current, err := s.Submission(ctx, 2, saved.SubmissionID, true)
@@ -53,9 +36,7 @@ func TestReviewVersionRejectsEditedContent(t *testing.T) {
 			if err := db.QueryRow("SELECT is_latest FROM archive WHERE id=101").Scan(&latest); err != nil || latest != 1 {
 				t.Fatal("stale review displaced the published revision")
 			}
-			if _, err := s.Open(ctx, 3, saved.IDs[0]); !errors.Is(err, ErrNotFound) {
-				t.Fatal("stale review published replacement content")
-			}
+			expectOpenError(t, s, ErrNotFound, 3, saved.IDs[0])
 			if err := s.ReviewVersion(ctx, 2, saved.SubmissionID, true, updated.EditToken); err != nil {
 				t.Fatal("freshly inspected content could not be approved:", err)
 			}
@@ -67,37 +48,20 @@ func TestReviewVersionRejectsInterveningDecision(t *testing.T) {
 	for _, approve := range []bool{true, false} {
 		t.Run(map[bool]string{true: "approved", false: "rejected"}[approve], func(t *testing.T) {
 			s, db := reviewService(t)
-			ctx := context.Background()
-			saved, err := s.SaveDraft(ctx, 1, submission(t, db))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := s.Submit(ctx, 1, saved.SubmissionID); err != nil {
-				t.Fatal(err)
-			}
-			viewed, err := s.Submission(ctx, 2, saved.SubmissionID, true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := s.ReviewVersion(ctx, 2, saved.SubmissionID, approve, viewed.EditToken); err != nil {
-				t.Fatal(err)
-			}
-			decided, err := s.Submission(ctx, 2, saved.SubmissionID, true)
-			if err != nil {
-				t.Fatal(err)
-			}
+			ctx := t.Context()
+			saved := pendingDraft(t, ctx, s, 1, submission(t, db))
+			viewed := reviewedSubmission(t, ctx, s, saved.SubmissionID)
+			mustSucceed(t, s.ReviewVersion(ctx, 2, saved.SubmissionID, approve, viewed.EditToken))
+			decided := reviewedSubmission(t, ctx, s, saved.SubmissionID)
 			// Both a stale reversal and a replay must validate the viewed version.
 			for _, decision := range []bool{!approve, approve} {
-				if err := s.ReviewVersion(ctx, 2, saved.SubmissionID, decision, viewed.EditToken); !errors.Is(err, ErrConflict) {
-					t.Fatalf("stale decision: %v", err)
-				}
+				expectError(t, "stale decision", ErrConflict, s.ReviewVersion(ctx, 2, saved.SubmissionID, decision, viewed.EditToken))
 			}
 			current, err := s.Submission(ctx, 2, saved.SubmissionID, true)
 			if err != nil || current.EditToken != decided.EditToken {
 				t.Fatal("stale decision changed moderation or publication state")
 			}
-			var latest bool
-			if err := db.QueryRow("SELECT is_latest FROM archive WHERE id=?", testInternalID(t, db, "documents", saved.IDs[0])).Scan(&latest); err != nil || latest != approve {
+			if (storedExam(t, db, saved.IDs[0]).IsLatest == 1) != approve {
 				t.Fatal("stale decision changed public availability")
 			}
 			if err := s.ReviewVersion(ctx, 2, saved.SubmissionID, !approve, decided.EditToken); err != nil {
@@ -109,18 +73,9 @@ func TestReviewVersionRejectsInterveningDecision(t *testing.T) {
 
 func TestReviewVersionConcurrentDecisions(t *testing.T) {
 	s, db := reviewService(t)
-	ctx := context.Background()
-	saved, err := s.SaveDraft(ctx, 1, submission(t, db))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Submit(ctx, 1, saved.SubmissionID); err != nil {
-		t.Fatal(err)
-	}
-	viewed, err := s.Submission(ctx, 2, saved.SubmissionID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ctx := t.Context()
+	saved := pendingDraft(t, ctx, s, 1, submission(t, db))
+	viewed := reviewedSubmission(t, ctx, s, saved.SubmissionID)
 	type result struct {
 		approve bool
 		err     error
@@ -141,10 +96,7 @@ func TestReviewVersionConcurrentDecisions(t *testing.T) {
 	if first.err != nil || !errors.Is(second.err, ErrConflict) {
 		t.Fatalf("expected one successful decision and one conflict, got %v and %v", first.err, second.err)
 	}
-	current, err := s.Submission(ctx, 2, saved.SubmissionID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	current := reviewedSubmission(t, ctx, s, saved.SubmissionID)
 	want := Rejected
 	if first.approve {
 		want = Approved
@@ -152,8 +104,7 @@ func TestReviewVersionConcurrentDecisions(t *testing.T) {
 	if current.Status != want {
 		t.Fatal("losing concurrent decision overwrote the winning decision")
 	}
-	var latest bool
-	if err := db.QueryRow("SELECT is_latest FROM archive WHERE id=?", testInternalID(t, db, "documents", saved.IDs[0])).Scan(&latest); err != nil || latest != first.approve {
+	if (storedExam(t, db, saved.IDs[0]).IsLatest == 1) != first.approve {
 		t.Fatal("losing concurrent decision changed publication state")
 	}
 }

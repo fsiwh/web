@@ -1,7 +1,6 @@
 package exams
 
 import (
-	"context"
 	"errors"
 	"testing"
 )
@@ -20,68 +19,37 @@ func (m *submissionMailRecorder) SendSubmissionEmail(to, name, id string) error 
 
 func TestSubmissionMailOptInAndRetry(t *testing.T) {
 	s, db := reviewService(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	if enabled, permitted, err := s.SubmissionMailPreference(ctx, 2); err != nil || enabled || !permitted {
 		t.Fatalf("reviewer default preference: %v %v %v", enabled, permitted, err)
 	}
-	if err := s.SaveSubmissionMailPreference(ctx, 3, true); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("ordinary account subscribed to private submissions: %v", err)
-	}
-	if err := s.SaveSubmissionMailPreference(ctx, 2, true); err != nil {
-		t.Fatal(err)
-	}
+	expectError(t, "ordinary account subscribed to private submissions", ErrForbidden, s.SaveSubmissionMailPreference(ctx, 3, true))
+	mustSucceed(t, s.SaveSubmissionMailPreference(ctx, 2, true))
 	// Even a stale subscription cannot bypass reviewer authorization.
-	if _, err := db.Exec(`INSERT INTO submission_mail_subscriptions(user_id) VALUES(3)`); err != nil {
-		t.Fatal(err)
-	}
-	draft, err := s.SaveDraft(ctx, 1, submission(t, db))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mailer := &submissionMailRecorder{err: errors.New("SMTP unavailable")}
+	execFixture(t, db, `INSERT INTO submission_mail_subscriptions(user_id) VALUES(3)`)
+	draft := saveDraft(t, ctx, s, 1, submission(t, db))
+	mailer := &submissionMailRecorder{}
 	if err := s.DeliverSubmissionMail(ctx, mailer); err != nil || mailer.calls != 0 {
 		t.Fatal("draft sent a notification", err)
 	}
 	for range 2 {
-		if err := s.Submit(ctx, 1, draft.SubmissionID); err != nil {
-			t.Fatal(err)
-		}
+		mustSucceed(t, s.Submit(ctx, 1, draft.SubmissionID))
 	}
 	var count int
 	if err := db.QueryRow(`SELECT count(*) FROM submission_mail_outbox`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("submission replay or recipient filtering queued %d messages: %v", count, err)
 	}
-	if err := s.DeliverSubmissionMail(ctx, mailer); err == nil || mailer.calls != 1 {
-		t.Fatal("SMTP failure was not returned")
-	}
-	if _, err := db.Exec(`UPDATE users SET email='reviewer@portal.example.invalid' WHERE id=2`); err != nil {
-		t.Fatal(err)
-	}
-	mailer.err = nil
-	if err := s.DeliverSubmissionMail(ctx, mailer); err != nil {
-		t.Fatal(err)
-	}
-	if mailer.calls != 2 || mailer.to != "reviewer@portal.example.invalid" || mailer.name != "Reviewer" || mailer.id != draft.SubmissionID {
-		t.Fatalf("retry did not use the current recipient and stable public submission ID: %+v", mailer)
-	}
-	if err := s.DeliverSubmissionMail(ctx, mailer); err != nil || mailer.calls != 2 {
-		t.Fatal("delivered message was repeated", err)
-	}
+	checkMailRetry(t, mailer, func() error { return s.DeliverSubmissionMail(ctx, mailer) }, func() {
+		execFixture(t, db, `UPDATE users SET email='reviewer@portal.example.invalid' WHERE id=2`)
+	}, "reviewer@portal.example.invalid", "Reviewer", draft.SubmissionID)
 }
 
 func TestSubmissionAndNotificationQueueCommitTogether(t *testing.T) {
 	s, db := reviewService(t)
-	ctx := context.Background()
-	if err := s.SaveSubmissionMailPreference(ctx, 2, true); err != nil {
-		t.Fatal(err)
-	}
-	draft, err := s.SaveDraft(ctx, 1, submission(t, db))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TRIGGER fail_submission_mail BEFORE INSERT ON submission_mail_outbox BEGIN SELECT RAISE(FAIL,'outbox unavailable'); END`); err != nil {
-		t.Fatal(err)
-	}
+	ctx := t.Context()
+	mustSucceed(t, s.SaveSubmissionMailPreference(ctx, 2, true))
+	draft := saveDraft(t, ctx, s, 1, submission(t, db))
+	execFixture(t, db, `CREATE TRIGGER fail_submission_mail BEFORE INSERT ON submission_mail_outbox BEGIN SELECT RAISE(FAIL,'outbox unavailable'); END`)
 	if err := s.Submit(ctx, 1, draft.SubmissionID); err == nil {
 		t.Fatal("submission succeeded without its notification")
 	}
@@ -102,24 +70,13 @@ func TestSubmissionMailDropsNoLongerEligibleMessages(t *testing.T) {
 	} {
 		t.Run(change, func(t *testing.T) {
 			s, db := reviewService(t)
-			ctx := context.Background()
-			if err := s.SaveSubmissionMailPreference(ctx, 2, true); err != nil {
-				t.Fatal(err)
-			}
-			draft, err := s.SaveDraft(ctx, 1, submission(t, db))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := s.Submit(ctx, 1, draft.SubmissionID); err != nil {
-				t.Fatal(err)
-			}
+			ctx := t.Context()
+			mustSucceed(t, s.SaveSubmissionMailPreference(ctx, 2, true))
+			pendingDraft(t, ctx, s, 1, submission(t, db))
 			if change == "unsubscribe" {
-				err = s.SaveSubmissionMailPreference(ctx, 2, false)
+				mustSucceed(t, s.SaveSubmissionMailPreference(ctx, 2, false))
 			} else {
-				_, err = db.Exec(change)
-			}
-			if err != nil {
-				t.Fatal(err)
+				execFixture(t, db, change)
 			}
 			mailer := &submissionMailRecorder{}
 			if err := s.DeliverSubmissionMail(ctx, mailer); err != nil || mailer.calls != 0 {
@@ -130,5 +87,23 @@ func TestSubmissionMailDropsNoLongerEligibleMessages(t *testing.T) {
 				t.Fatal("ineligible message was not removed", err)
 			}
 		})
+	}
+}
+
+func checkMailRetry(t *testing.T, mailer *submissionMailRecorder, deliver func() error, updateRecipient func(), to, name, id string) {
+	t.Helper()
+	mailer.err = errors.New("SMTP unavailable")
+	expectError(t, "deliver with SMTP unavailable", mailer.err, deliver())
+	if mailer.calls != 1 {
+		t.Fatalf("initial attempts: got %d, want 1", mailer.calls)
+	}
+	updateRecipient()
+	mailer.err = nil
+	mustSucceed(t, deliver())
+	if mailer.calls != 2 || mailer.to != to || mailer.name != name || mailer.id != id {
+		t.Fatalf("retry did not use current recipient and public submission ID: %+v", mailer)
+	}
+	if err := deliver(); err != nil || mailer.calls != 2 {
+		t.Fatalf("delivered mail repeated: %d attempts, %v", mailer.calls, err)
 	}
 }

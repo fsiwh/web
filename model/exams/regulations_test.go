@@ -1,19 +1,18 @@
 package exams
 
 import (
-	"context"
 	"strings"
 	"testing"
 )
 
 func TestRegulationSourcesRespectQualificationAndArchiveYear(t *testing.T) {
 	s, db := examsService(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := db.Exec(`INSERT INTO programs(id,name) VALUES(3,'Informatik und Design (B. Sc.)');
 		INSERT INTO program_versions(program_id,name) VALUES(3,'2023')`); err != nil {
 		t.Fatal(err)
 	}
-	seedPublicIDs(t, db)
+	seedPublicIDs(t, db, "programs", "3")
 	directory, err := s.Regulations(ctx)
 	if err != nil {
 		t.Fatal(err)

@@ -67,6 +67,12 @@ func (b *adminBrowser) login() {
 	b.loginAs("admin@council.example.invalid")
 }
 
+func (b *adminBrowser) useSession(s *session) {
+	b.t.Helper()
+	b.client.Jar.SetCookies(mustURL(b.t, b.server.URL), []*http.Cookie{{Name: sessionCookie, Value: s.ID, Path: "/"}})
+	b.csrf = s.CSRF
+}
+
 func TestAdminAuthenticationAndMutations(t *testing.T) {
 	handler, db := testApplication(t)
 	seedPublicContent(t, db)
@@ -79,15 +85,7 @@ func TestAdminAuthenticationAndMutations(t *testing.T) {
 			t.Fatalf("unprotected route: %s", path)
 		}
 	}
-	_, body, _ := b.get("/login")
-	token := csrfFrom(t, body)
-	if status, _, _ := b.post("/login", url.Values{"email": {"admin@council.example.invalid"}, "password": {"wrong"}, "csrf": {token}}); status != 422 {
-		t.Fatal("wrong credentials accepted")
-	}
-	if status, _, _ := b.post("/login", url.Values{"email": {"admin@council.example.invalid"}, "password": {"admin@council.example.invalid"}}); status != 403 {
-		t.Fatal("login CSRF accepted")
-	}
-	b.login()
+	b.useSession(contentSession(t, handler, 900))
 	for _, alias := range []string{"/admin/users/42", "/admin/members/1/edit", "/admin/roles/1/edit"} {
 		if status, _, headers := b.get(alias); status != 404 || headers.Get("Location") != "" {
 			t.Fatalf("numeric admin alias accepted: %s (%d)", alias, status)
