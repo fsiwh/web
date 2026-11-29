@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "enabledManagers": ["bun", "gomod", "dockerfile", "docker-compose", "github-actions", "nix", "custom.regex"],
+  "enabledManagers": ["bun", "gomod", "github-actions", "nix", "custom.regex"],
   "nix": { "enabled": true },
   "timezone": "Europe/Berlin",
   "dependencyDashboard": false,
@@ -54,7 +54,7 @@
   ],
   "packageRules": [
     {
-      "matchManagers": ["bun", "gomod", "dockerfile", "docker-compose", "github-actions", "nix", "custom.regex"],
+      "matchManagers": ["bun", "gomod", "github-actions", "nix", "custom.regex"],
       "commitMessageTopic": "{{{replace '^.*/' '' (replace '/v[0-9]+$' '' depName)}}}"
     },
     {
@@ -78,7 +78,7 @@
         "commands": ["node .github/renovate/update-locks.mjs --go"],
         "installTools": { "nix": {}, "golang": {} },
         "executionMode": "branch",
-        "fileFilters": ["flake.nix", "flake.lock", "go.mod", "go.sum", "tools/go.mod", "tools/go.sum", "Dockerfile", "internal/database/**", ".github/release/bun.lock"]
+        "fileFilters": ["flake.nix", "flake.lock", "go.mod", "go.sum", "tools/go.mod", "tools/go.sum", "internal/database/**", ".github/release/bun.lock"]
       }
     },
     {
@@ -89,7 +89,7 @@
       "matchFileNames": ["go.mod"]
     },
     {
-      "matchDepNames": ["go", "golang", "nixpkgs"],
+      "matchDepNames": ["go", "nixpkgs"],
       "groupName": "go toolchain"
     },
     {
@@ -105,10 +105,6 @@
       "matchManagers": ["nix"],
       "lockFileMaintenance": { "enabled": true },
       "semanticCommitScope": "deps"
-    },
-    {
-      "matchManagers": ["dockerfile", "docker-compose"],
-      "pinDigests": true
     },
     {
       "matchManagers": ["bun"],
@@ -139,16 +135,16 @@
         "commands": ["node .github/renovate/update-locks.mjs --go"],
         "installTools": { "nix": {}, "golang": {} },
         "executionMode": "branch",
-        "fileFilters": ["flake.nix", "go.mod", "go.sum", "tools/go.mod", "tools/go.sum", "Dockerfile", "**/*.go"]
+        "fileFilters": ["flake.nix", "go.mod", "go.sum", "tools/go.mod", "tools/go.sum", "**/*.go"]
       }
     },
     {
-      "matchDepNames": ["nixpkgs", "golang"],
+      "matchDepNames": ["nixpkgs"],
       "postUpgradeTasks": {
         "commands": ["node .github/renovate/update-locks.mjs --go"],
         "installTools": { "nix": {}, "golang": {} },
         "executionMode": "branch",
-        "fileFilters": ["flake.nix", "go.mod", "go.sum", "tools/go.mod", "tools/go.sum", "Dockerfile"]
+        "fileFilters": ["flake.nix", "go.mod", "go.sum", "tools/go.mod", "tools/go.sum"]
       }
     },
     {
