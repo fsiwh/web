@@ -44,16 +44,6 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 	return i, err
 }
 
-const deleteExpiredSessions = `-- name: DeleteExpiredSessions :exec
-DELETE FROM sessions
-WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%SZ','now')
-`
-
-func (q *Queries) DeleteExpiredSessions(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, deleteExpiredSessions)
-	return err
-}
-
 const deleteSession = `-- name: DeleteSession :exec
 DELETE FROM sessions WHERE id = ?1
 `
@@ -70,55 +60,6 @@ DELETE FROM sessions WHERE user_id = ?1
 func (q *Queries) DeleteUserSessions(ctx context.Context, userID int64) error {
 	_, err := q.db.ExecContext(ctx, deleteUserSessions, userID)
 	return err
-}
-
-const getSession = `-- name: GetSession :one
-SELECT id, user_id, user_agent, ip_address, created_at, last_seen, expires_at FROM sessions
-WHERE id = ?1
-LIMIT 1
-`
-
-func (q *Queries) GetSession(ctx context.Context, id string) (Session, error) {
-	row := q.db.QueryRowContext(ctx, getSession, id)
-	var i Session
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.UserAgent,
-		&i.IpAddress,
-		&i.CreatedAt,
-		&i.LastSeen,
-		&i.ExpiresAt,
-	)
-	return i, err
-}
-
-const slideSession = `-- name: SlideSession :one
-UPDATE sessions
-SET last_seen = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
-    expires_at = ?1
-WHERE id = ?2
-RETURNING id, user_id, user_agent, ip_address, created_at, last_seen, expires_at
-`
-
-type SlideSessionParams struct {
-	ExpiresAt string `json:"expires_at"`
-	ID        string `json:"id"`
-}
-
-func (q *Queries) SlideSession(ctx context.Context, arg SlideSessionParams) (Session, error) {
-	row := q.db.QueryRowContext(ctx, slideSession, arg.ExpiresAt, arg.ID)
-	var i Session
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.UserAgent,
-		&i.IpAddress,
-		&i.CreatedAt,
-		&i.LastSeen,
-		&i.ExpiresAt,
-	)
-	return i, err
 }
 
 const touchSession = `-- name: TouchSession :one

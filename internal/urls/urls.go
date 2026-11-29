@@ -132,6 +132,5 @@ func AdminMember(id string) string      { return AdminMembersPath + "/" + segmen
 func AdminRole(id string) string        { return AdminRolesPath + "/" + segment(id) }
 func AdminMeeting(id string) string     { return AdminMeetingsPath + "/" + segment(id) }
 func EditAdminUser(id string) string    { return AdminUser(id) + "/reset" }
-func EditAdminMember(id string) string  { return AdminMember(id) + "/edit" }
 func EditAdminRole(id string) string    { return AdminRole(id) + "/edit" }
 func EditAdminMeeting(id string) string { return AdminMeeting(id) + "/edit" }

@@ -234,17 +234,6 @@ func (u UploadPage) DateAnchor() string {
 	return "date-day"
 }
 
-func (p *ExamsPage) paginate(raw string) {
-	p.Total = len(p.Modules)
-	p.Pages = max(1, (p.Total+ExamsPageSize-1)/ExamsPageSize)
-	p.Page, _ = strconv.Atoi(raw)
-	if p.Page < 1 || p.Page > p.Pages {
-		p.Page = 1
-	}
-	start := (p.Page - 1) * ExamsPageSize
-	p.Modules = p.Modules[start:min(start+ExamsPageSize, p.Total)]
-}
-
 func (p ExamsPage) PageURL(page int) string {
 	q, _ := url.ParseQuery(strings.TrimPrefix(p.querySuffix(), "?"))
 	if page > 1 {

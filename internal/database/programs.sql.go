@@ -31,20 +31,6 @@ func (q *Queries) CreateProgram(ctx context.Context, arg CreateProgramParams) (P
 	return i, err
 }
 
-const createProgramVersion = `-- name: CreateProgramVersion :exec
-INSERT INTO program_versions (program_id, name) VALUES (?1, ?2)
-`
-
-type CreateProgramVersionParams struct {
-	ProgramID int64  `json:"program_id"`
-	Name      string `json:"name"`
-}
-
-func (q *Queries) CreateProgramVersion(ctx context.Context, arg CreateProgramVersionParams) error {
-	_, err := q.db.ExecContext(ctx, createProgramVersion, arg.ProgramID, arg.Name)
-	return err
-}
-
 const getProgram = `-- name: GetProgram :one
 SELECT id, name, created_at, updated_at, deleted_at FROM programs WHERE id = ?1 AND deleted_at IS NULL
 `
@@ -60,43 +46,6 @@ func (q *Queries) GetProgram(ctx context.Context, id int64) (Program, error) {
 		&i.DeletedAt,
 	)
 	return i, err
-}
-
-const getProgramWithVersions = `-- name: GetProgramWithVersions :many
-SELECT p.id, p.name, pv.name as version
-FROM programs p
-JOIN program_versions pv ON p.id = pv.program_id
-WHERE p.id = ?1 AND p.deleted_at IS NULL
-ORDER BY pv.name DESC
-`
-
-type GetProgramWithVersionsRow struct {
-	ID      int64  `json:"id"`
-	Name    string `json:"name"`
-	Version string `json:"version"`
-}
-
-func (q *Queries) GetProgramWithVersions(ctx context.Context, id int64) ([]GetProgramWithVersionsRow, error) {
-	rows, err := q.db.QueryContext(ctx, getProgramWithVersions, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []GetProgramWithVersionsRow
-	for rows.Next() {
-		var i GetProgramWithVersionsRow
-		if err := rows.Scan(&i.ID, &i.Name, &i.Version); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listProgramVersions = `-- name: ListProgramVersions :many
@@ -115,76 +64,6 @@ func (q *Queries) ListProgramVersions(ctx context.Context) ([]ProgramVersion, er
 	for rows.Next() {
 		var i ProgramVersion
 		if err := rows.Scan(&i.ProgramID, &i.Name); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listPrograms = `-- name: ListPrograms :many
-SELECT id, name, created_at, updated_at, deleted_at FROM programs WHERE deleted_at IS NULL ORDER BY name, id
-`
-
-func (q *Queries) ListPrograms(ctx context.Context) ([]Program, error) {
-	rows, err := q.db.QueryContext(ctx, listPrograms)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Program
-	for rows.Next() {
-		var i Program
-		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.DeletedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listProgramsWithVersions = `-- name: ListProgramsWithVersions :many
-SELECT p.id, p.name, pv.name as version
-FROM programs p
-JOIN program_versions pv ON p.id = pv.program_id
-WHERE p.deleted_at IS NULL
-ORDER BY p.name, pv.name DESC
-`
-
-type ListProgramsWithVersionsRow struct {
-	ID      int64  `json:"id"`
-	Name    string `json:"name"`
-	Version string `json:"version"`
-}
-
-func (q *Queries) ListProgramsWithVersions(ctx context.Context) ([]ListProgramsWithVersionsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listProgramsWithVersions)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListProgramsWithVersionsRow
-	for rows.Next() {
-		var i ListProgramsWithVersionsRow
-		if err := rows.Scan(&i.ID, &i.Name, &i.Version); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

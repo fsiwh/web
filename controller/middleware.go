@@ -1,10 +1,8 @@
 package controller
 
 import (
-	"crypto/rand"
 	"crypto/subtle"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -27,14 +25,6 @@ type routePolicy struct {
 	passive                                                bool
 	static                                                 bool
 	bodyLimit                                              int64
-}
-
-func randomToken() string {
-	var value [32]byte
-	if _, err := rand.Read(value[:]); err != nil {
-		panic(err)
-	}
-	return hex.EncodeToString(value[:])
 }
 
 type sessionResponse struct {
