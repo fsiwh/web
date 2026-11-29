@@ -44,7 +44,6 @@ func run(ctx context.Context, args []string) error {
 	migrate := flags.Bool("migrate-only", false, "Apply database schema migrations and exit without loading site settings")
 	backup := flags.String("backup-to", "", "Save a verified SQLite snapshot to a new file and exit")
 	backupTimeout := flags.Duration("backup-timeout", 5*time.Minute, "Maximum time for SQLite snapshot and verification")
-	importRegulations := flags.String("import-regulations", "", "Import reviewed regulation PDFs from a directory into configured file storage and exit")
 	version := flags.Bool("version", false, "Print application version")
 	health := flags.String("check-health", "", "Check a running application's health URL and exit")
 	if err := flags.Parse(args); err != nil {
@@ -57,7 +56,7 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("unexpected arguments: %v", flags.Args())
 	}
 	if *backup != "" {
-		if *migrate || *importRegulations != "" || *version || *health != "" {
+		if *migrate || *version || *health != "" {
 			return errors.New("-backup-to cannot be combined with another command mode")
 		}
 		if *backupTimeout <= 0 {
@@ -91,9 +90,6 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	defer app.Close()
-	if *importRegulations != "" {
-		return app.exams.ImportRegulationDocuments(ctx, *importRegulations)
-	}
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return err

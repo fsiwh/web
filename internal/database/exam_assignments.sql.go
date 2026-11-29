@@ -10,10 +10,12 @@ import (
 )
 
 const examAccountQualification = `-- name: ExamAccountQualification :one
-SELECT p.id,COALESCE(sp.name,p.name) AS program,COALESCE(pq.degree,'') AS degree
-FROM users u JOIN programs p ON p.id=u.program_id AND p.deleted_at IS NULL
-LEFT JOIN program_qualifications pq ON pq.legacy_program_id=p.id
-LEFT JOIN study_programs sp ON sp.id=pq.study_program_id WHERE u.id=?1
+SELECT p.id, COALESCE(sp.name, p.name) AS program, COALESCE(pq.degree, '') AS degree
+FROM users AS u
+JOIN programs AS p ON p.id = u.program_id AND p.deleted_at IS NULL
+LEFT JOIN program_qualifications AS pq ON pq.legacy_program_id = p.id
+LEFT JOIN study_programs AS sp ON sp.id = pq.study_program_id
+WHERE u.id = ?1
 `
 
 type ExamAccountQualificationRow struct {
@@ -30,8 +32,8 @@ func (q *Queries) ExamAccountQualification(ctx context.Context, userID int64) (E
 }
 
 const examAddAssignment = `-- name: ExamAddAssignment :exec
-INSERT OR IGNORE INTO exam_modules(archive_id,module_id,version)
-VALUES(?1,?2,?3)
+INSERT OR IGNORE INTO exam_modules (archive_id, module_id, version)
+VALUES (?1, ?2, ?3)
 `
 
 type ExamAddAssignmentParams struct {
@@ -46,11 +48,15 @@ func (q *Queries) ExamAddAssignment(ctx context.Context, arg ExamAddAssignmentPa
 }
 
 const examAssignments = `-- name: ExamAssignments :many
-SELECT b.module_id,p.id AS program_id,b.version,m.name AS title,COALESCE(sp.name,p.name) AS program,COALESCE(pq.degree,'') AS degree
-FROM archive_placements b JOIN modules m ON m.id=b.module_id JOIN programs p ON p.id=m.program_id
-LEFT JOIN program_qualifications pq ON pq.legacy_program_id=p.id LEFT JOIN study_programs sp ON sp.id=pq.study_program_id
-WHERE b.archive_id=COALESCE((SELECT canonical_id FROM exam_aliases WHERE legacy_id=?1),?1)
-ORDER BY m.name,p.name,b.version
+SELECT b.module_id, p.id AS program_id, b.version, m.name AS title,
+       COALESCE(sp.name, p.name) AS program, COALESCE(pq.degree, '') AS degree
+FROM archive_placements AS b
+JOIN modules AS m ON m.id = b.module_id
+JOIN programs AS p ON p.id = m.program_id
+LEFT JOIN program_qualifications AS pq ON pq.legacy_program_id = p.id
+LEFT JOIN study_programs AS sp ON sp.id = pq.study_program_id
+WHERE b.archive_id = ?1
+ORDER BY m.name, p.name, b.version
 `
 
 type ExamAssignmentsRow struct {
@@ -92,21 +98,12 @@ func (q *Queries) ExamAssignments(ctx context.Context, entryID int64) ([]ExamAss
 	return items, nil
 }
 
-const examCanonicalEntryID = `-- name: ExamCanonicalEntryID :one
-SELECT CAST(COALESCE((SELECT canonical_id FROM exam_aliases WHERE legacy_id=?1),?1) AS INTEGER)
-`
-
-func (q *Queries) ExamCanonicalEntryID(ctx context.Context, entryID int64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, examCanonicalEntryID, entryID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const examCheckPlacement = `-- name: ExamCheckPlacement :one
-SELECT CAST(1 AS INTEGER) FROM modules m JOIN programs p ON p.id=m.program_id AND p.deleted_at IS NULL
-JOIN versions v ON v.program_id=p.id AND v.name=?1
-WHERE m.id=?2 AND m.deleted_at IS NULL
+SELECT CAST(1 AS INTEGER)
+FROM modules AS m
+JOIN programs AS p ON p.id = m.program_id AND p.deleted_at IS NULL
+JOIN versions AS v ON v.program_id = p.id AND v.name = ?1
+WHERE m.id = ?2 AND m.deleted_at IS NULL
 `
 
 type ExamCheckPlacementParams struct {
@@ -122,7 +119,7 @@ func (q *Queries) ExamCheckPlacement(ctx context.Context, arg ExamCheckPlacement
 }
 
 const examDeleteAssignments = `-- name: ExamDeleteAssignments :exec
-DELETE FROM exam_modules WHERE archive_id=?1
+DELETE FROM exam_modules WHERE archive_id = ?1
 `
 
 func (q *Queries) ExamDeleteAssignments(ctx context.Context, entryID int64) error {
@@ -131,7 +128,7 @@ func (q *Queries) ExamDeleteAssignments(ctx context.Context, entryID int64) erro
 }
 
 const examPreferences = `-- name: ExamPreferences :one
-SELECT programs,degrees,versions FROM exam_prefs WHERE user_id=?1
+SELECT programs, degrees, versions FROM exam_prefs WHERE user_id = ?1
 `
 
 type ExamPreferencesRow struct {
@@ -148,9 +145,9 @@ func (q *Queries) ExamPreferences(ctx context.Context, userID int64) (ExamPrefer
 }
 
 const examSavePreferences = `-- name: ExamSavePreferences :exec
-INSERT INTO exam_prefs(user_id,programs,degrees,versions)
-VALUES(?1,?2,?3,?4)
-ON CONFLICT(user_id) DO UPDATE SET programs=excluded.programs,degrees=excluded.degrees,versions=excluded.versions
+INSERT INTO exam_prefs (user_id, programs, degrees, versions)
+VALUES (?1, ?2, ?3, ?4)
+ON CONFLICT(user_id) DO UPDATE SET programs = excluded.programs, degrees = excluded.degrees, versions = excluded.versions
 `
 
 type ExamSavePreferencesParams struct {

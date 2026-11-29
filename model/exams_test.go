@@ -74,14 +74,6 @@ func TestPersistentDownloadsRetainHistoricalKeysAndCheckMetadata(t *testing.T) {
 	}
 }
 
-func mustValue[T any](value T, err error) func(*testing.T) T {
-	return func(t *testing.T) T {
-		t.Helper()
-		mustSucceed(t, err)
-		return value
-	}
-}
-
 func must(t *testing.T) func(any, error) {
 	t.Helper()
 	return func(_ any, err error) {
@@ -111,13 +103,6 @@ func reviewedSubmission(t *testing.T, ctx context.Context, s *Exams, id string) 
 	return current
 }
 
-func loadCatalog(t *testing.T, s *Exams) Catalog {
-	t.Helper()
-	catalog, _, err := s.CatalogPage(t.Context(), ExamFilter{}, 1, 100)
-	mustSucceed(t, err)
-	return catalog
-}
-
 func expectReadable(t *testing.T, s *Exams, reader int64, id string) {
 	t.Helper()
 	object, err := s.Open(t.Context(), reader, id)
@@ -132,13 +117,6 @@ func storedExam(t *testing.T, db *sql.DB, id string) database.Exam {
 	entry, err := database.New(db).GetExam(t.Context(), internal)
 	mustSucceed(t, err)
 	return entry
-}
-
-func revisionHead(t *testing.T, db *sql.DB, groupID int64) int64 {
-	t.Helper()
-	entry, err := database.New(db).GetLatestExamByGroup(t.Context(), groupID)
-	mustSucceed(t, err)
-	return entry.ID
 }
 
 func downloadedExam(t *testing.T, s *Exams, reader int64, id string) string {
@@ -187,18 +165,6 @@ func TestMultiplePersistentUploadsAndAuthorizedRevision(t *testing.T) {
 		t.Fatal("independent PDFs were treated as revisions of one another")
 	}
 	expectReadable(t, NewExams(db, s.storage), 1, first.IDs[0])
-	input.RevisionOf = first.IDs[0]
-	if _, err := s.SaveDraft(ctx, 3, input); !errors.Is(err, ErrForbidden) {
-		t.Fatal("ordinary account revised another owner's reconstruction")
-	}
-	updated := pendingDraft(t, ctx, s, 2, input)
-	mustSucceed(t, s.Review(ctx, 1, updated.SubmissionID, true))
-	if latest := storedExam(t, db, updated.IDs[0]); latest.EditVersion != 2 || latest.IsLatest != 1 || storedExam(t, db, first.IDs[0]).IsLatest != 0 {
-		t.Fatal("revision did not advance the original head")
-	}
-	if _, err := s.Revision(ctx, 1, updated.IDs[0]); err != nil {
-		t.Fatal("original owner lost revision rights after an editor upload")
-	}
 }
 
 type failingStorage struct {
@@ -224,7 +190,6 @@ func TestFailedUploadOrCommitRetainsPreviousRevision(t *testing.T) {
 	s, db := examsService(t)
 	base := s.storage.(writableStorage)
 	input := submission(t, db)
-	input.RevisionOf = testPublicID(t, db, "documents", "101")
 	for _, mode := range []string{"storage", "database"} {
 		t.Run(mode, func(t *testing.T) {
 			storage := &failingStorage{writableStorage: base}
@@ -285,7 +250,6 @@ func TestReviewVersionRejectsEditedContent(t *testing.T) {
 			s, db := reviewService(t)
 			ctx := t.Context()
 			input := submission(t, db)
-			input.RevisionOf = testPublicID(t, db, "documents", "101")
 			saved := pendingDraft(t, ctx, s, 1, input)
 			viewed := reviewedSubmission(t, ctx, s, saved.SubmissionID)
 			input.SubmissionID = saved.SubmissionID
@@ -382,54 +346,6 @@ func TestReviewVersionConcurrentDecisions(t *testing.T) {
 	}
 }
 
-func TestReversedRevisionRestoresPredecessorAndProtectsNewerHead(t *testing.T) {
-	s, db := reviewService(t)
-	ctx := t.Context()
-	input := submission(t, db)
-	input.RevisionOf = testPublicID(t, db, "documents", "101")
-	first := pendingDraft(t, ctx, s, 1, input)
-	stale := pendingDraft(t, ctx, s, 1, input)
-	if revisionHead(t, db, 100) != 101 {
-		t.Fatal("pending revisions displaced the published head")
-	}
-	mustSucceed(t, s.Review(ctx, 2, first.SubmissionID, true))
-	expectError(t, "stale sibling approval", ErrConflict, s.Review(ctx, 2, stale.SubmissionID, true))
-	mustSucceed(t, s.Review(ctx, 2, stale.SubmissionID, false))
-	if got := mustValue(s.Submission(ctx, 1, stale.SubmissionID, false))(t); got.Status != Rejected || revisionHead(t, db, 100) != storedExam(t, db, first.IDs[0]).ID {
-		t.Fatal("rejecting a stale sibling changed the published head or hid owner status")
-	}
-	expectOpenError(t, s, ErrNotFound, 3, stale.IDs[0])
-	for _, approve := range []bool{false, true} {
-		mustSucceed(t, s.Review(ctx, 2, first.SubmissionID, approve))
-		head, want := revisionHead(t, db, 100), int64(101)
-		if approve {
-			want = storedExam(t, db, first.IDs[0]).ID
-		}
-		if head != want {
-			t.Fatalf("head %d, want %d", head, want)
-		}
-	}
-	input.RevisionOf = first.IDs[0]
-	input.Documents = [][]byte{[]byte("%PDF-1.7\nnewer revision\n%%EOF")}
-	second := pendingDraft(t, ctx, s, 1, input)
-	mustSucceed(t, s.Review(ctx, 2, second.SubmissionID, true))
-	historical := input
-	historical.SubmissionID, historical.Documents = first.SubmissionID, nil
-	current := reviewedSubmission(t, ctx, s, first.SubmissionID)
-	if _, err := s.EditSubmission(ctx, 2, historical, current.EditToken); !errors.Is(err, ErrConflict) {
-		t.Fatalf("edited superseded revision with current token: %v", err)
-	}
-	mustSucceed(t, s.Review(ctx, 2, first.SubmissionID, false))
-	expectError(t, "old approval displaced newer revision", ErrConflict, s.Review(ctx, 2, first.SubmissionID, true))
-	if storedExam(t, db, second.IDs[0]).IsLatest != 1 {
-		t.Fatal("reversal of historical review displaced current revision")
-	}
-	mustSucceed(t, s.Review(ctx, 2, second.SubmissionID, false))
-	if revisionHead(t, db, 100) != 101 {
-		t.Fatal("rejection restored an unapproved predecessor")
-	}
-}
-
 func TestReviewFailureRollsBackPublication(t *testing.T) {
 	for _, tc := range []struct {
 		name, trigger string
@@ -443,9 +359,7 @@ func TestReviewFailureRollsBackPublication(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, db := reviewService(t)
 			ctx := t.Context()
-			input := submission(t, db)
-			input.RevisionOf = testPublicID(t, db, "documents", "101")
-			saved := pendingDraft(t, ctx, s, 1, input)
+			saved := pendingDraft(t, ctx, s, 1, submission(t, db))
 			if tc.before == Approved {
 				mustSucceed(t, s.Review(ctx, 2, saved.SubmissionID, true))
 			}
@@ -456,42 +370,10 @@ func TestReviewFailureRollsBackPublication(t *testing.T) {
 			if current := reviewedSubmission(t, ctx, s, saved.SubmissionID); current.Status != tc.before {
 				t.Fatalf("failed review changed status to %s, want %s", current.Status, tc.before)
 			}
-			if old, revision := storedExam(t, db, input.RevisionOf), storedExam(t, db, saved.IDs[0]); (old.IsLatest == 1) != tc.approve || (revision.IsLatest == 1) == tc.approve {
-				t.Fatalf("failed review changed publication: previous=%d revision=%d", old.IsLatest, revision.IsLatest)
+			if got := storedExam(t, db, saved.IDs[0]).IsLatest == 1; got != (tc.before == Approved) {
+				t.Fatalf("failed review changed publication: is_latest=%v", got)
 			}
 		})
-	}
-}
-
-func TestMergedApplicabilityCanBeRejectedAndConfirmedAgain(t *testing.T) {
-	s, db := reviewService(t)
-	ctx := t.Context()
-	input := submission(t, db)
-	first := pendingDraft(t, ctx, s, 1, input)
-	mustSucceed(t, s.Review(ctx, 2, first.SubmissionID, true))
-	input.Assignments = []Assignment{{ModuleID: testPublicID(t, db, "modules", "11"), Version: "2023"}}
-	second := pendingDraft(t, ctx, s, 1, input)
-	before := len(loadCatalog(t, s).Documents())
-	for _, approve := range []bool{true, false, true} {
-		mustSucceed(t, s.Review(ctx, 2, second.SubmissionID, approve))
-		base := storedExam(t, db, first.IDs[0])
-		head, want := revisionHead(t, db, base.GroupID), base.ID
-		if approve {
-			want = storedExam(t, db, second.IDs[0]).ID
-		}
-		if head != want {
-			t.Fatalf("merged head %d, want %d", head, want)
-		}
-	}
-	if current := reviewedSubmission(t, ctx, s, second.SubmissionID); len(current.Assignments) != 2 || len(loadCatalog(t, s).Documents()) != before {
-		t.Fatal("merge lost existing applicability or duplicated a logical document")
-	}
-	var cycles int
-	if storedExam(t, db, second.IDs[0]).EditVersion != 2 {
-		t.Fatal("review reversals changed revision numbering")
-	}
-	if err := db.QueryRow("SELECT count(*) FROM exam_group_aliases WHERE group_id=canonical_group_id").Scan(&cycles); err != nil || cycles != 0 {
-		t.Fatal("reapproval created a cyclic alias")
 	}
 }
 

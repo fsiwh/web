@@ -39,43 +39,10 @@ FROM users u JOIN mail_subs p ON p.user_id = u.id
 WHERE u.active = 1 AND u.verified = 1 AND u.deleted_at IS NULL AND u.role IN ('admin', 'editor');
 
 -- name: ExamReviewState :one
-SELECT status,revision_of FROM submissions WHERE id=sqlc.arg(id);
-
--- name: ExamHasNewerHead :one
-SELECT CAST(EXISTS(SELECT 1 FROM exams WHERE group_id=sqlc.arg(group_id) AND is_latest=1 AND deleted_at IS NULL AND edit_version>sqlc.arg(edit_version)) AS INTEGER);
-
--- name: ExamMatchingDocument :one
-SELECT a.id,a.group_id,CAST((SELECT MAX(edit_version)+1 FROM exams h WHERE h.group_id=a.group_id) AS INTEGER) AS next_version
-FROM exams a LEFT JOIN submissions r ON r.id=a.request_id
-WHERE a.id!=sqlc.arg(id) AND a.checksum=sqlc.arg(checksum) AND a.nbytes=sqlc.arg(nbytes)
-AND (SELECT original.user_id FROM exams original WHERE original.group_id=a.group_id ORDER BY original.edit_version,original.id LIMIT 1)=CAST(sqlc.arg(owner_id) AS INTEGER)
-AND a.exam_date=sqlc.arg(exam_date) AND COALESCE(a.comment,'')=COALESCE(CAST(sqlc.narg(comment) AS TEXT),'')
-AND a.is_latest=1 AND a.deleted_at IS NULL AND (r.id IS NULL OR r.status='approved')
-AND NOT EXISTS(SELECT 1 FROM exam_aliases x WHERE x.legacy_id=a.id AND x.canonical_id!=a.id) ORDER BY a.id LIMIT 1;
-
--- name: ExamCopyAssignments :exec
-INSERT OR IGNORE INTO exam_modules(archive_id,module_id,version)
-SELECT CAST(sqlc.arg(entry_id) AS INTEGER),p.module_id,p.version FROM archive_placements p WHERE p.archive_id=sqlc.arg(source_id);
-
--- name: ExamAliasGroup :exec
-INSERT OR REPLACE INTO exam_group_aliases(group_id,canonical_group_id) VALUES(sqlc.arg(group_id),sqlc.arg(canonical_group_id));
-
--- name: ExamMoveEntryToGroup :exec
-UPDATE exams SET group_id=sqlc.arg(group_id),edit_version=sqlc.arg(edit_version) WHERE id=sqlc.arg(id);
-
--- name: ExamClearAliasHeads :exec
-UPDATE exams SET is_latest=0 WHERE group_id IN (SELECT group_id FROM exam_group_aliases WHERE canonical_group_id=sqlc.arg(group_id));
+SELECT status FROM submissions WHERE id = sqlc.arg(id);
 
 -- name: ExamSetEntryLatest :exec
-UPDATE exams SET is_latest=sqlc.arg(is_latest) WHERE id=sqlc.arg(id);
-
--- name: ExamRestorePriorHead :exec
-UPDATE exams SET is_latest=1 WHERE id=(
- SELECT a.id FROM exams a LEFT JOIN submissions r ON r.id=a.request_id
- WHERE a.group_id=sqlc.arg(group_id) AND a.deleted_at IS NULL AND a.edit_version<sqlc.arg(edit_version)
- AND (r.id IS NULL OR r.status='approved') AND (a.request_id IS NULL OR a.request_id!=CAST(sqlc.arg(submission_id) AS TEXT))
- AND NOT EXISTS(SELECT 1 FROM exam_aliases x WHERE x.legacy_id=a.id AND x.canonical_id!=a.id)
- ORDER BY a.edit_version DESC,a.id DESC LIMIT 1);
+UPDATE exams SET is_latest = sqlc.arg(is_latest) WHERE id = sqlc.arg(id);
 
 -- name: ExamSetDecision :exec
 UPDATE submissions SET status=sqlc.arg(status),reviewed_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'),reviewed_by=sqlc.arg(user_id) WHERE id=sqlc.arg(id);

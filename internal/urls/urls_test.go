@@ -41,7 +41,6 @@ func TestApplicationRouteBuilders(t *testing.T) {
 		{"admin user password reset", AdminUserPattern + "/reset", EditAdminUser(id), map[string]string{"id": id}, nil},
 		{"admin member detail", AdminMemberPattern, AdminMember(id), map[string]string{"id": id}, nil},
 		{"admin meeting detail", AdminMeetingPattern, AdminMeeting(id), map[string]string{"id": id}, nil},
-		{"admin regulation version", AdminRegulationPattern, AdminRegulation(id, version), map[string]string{"program": id}, url.Values{"version": {version}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			link, err := url.Parse(tc.link)

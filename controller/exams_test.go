@@ -84,7 +84,7 @@ func TestExamUploadAndReviewHTTPPolicy(t *testing.T) {
 	b.signInAs(1)
 	csrf := b.csrf
 	const create = "/exams/submissions/create"
-	program := publicRef(t, db, "programs", "1")
+	program := publicRef(t, db, "study_programs", "1")
 	module := publicRef(t, db, "modules", "10")
 	var checkPath string
 	for _, tc := range []struct {

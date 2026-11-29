@@ -14,9 +14,6 @@ import (
 	"io"
 	"log"
 	"log/slog"
-	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,15 +25,7 @@ import (
 	"github.com/fachschaftinformatik/web/storage"
 )
 
-const (
-	MaxUploadBytes       = 32 << 20
-	RegulationsPerPage   = 20
-	ModulesPerPage       = 20
-	StudyProgramsPerPage = 20
-	regulationsChecked   = "2026-10-25"
-	whsInfo              = "https://www.w-hs.de/informatik/info-center/"
-	whsFiles             = "https://www.w-hs.de/fileadmin/Oeffentlich/"
-)
+const MaxUploadBytes = 32 << 20
 
 type Status string
 
@@ -85,13 +74,9 @@ type Exam struct {
 	programs, degrees, versions                []string
 }
 
-func (e Exam) CanRevise(userID int64, role string) bool {
-	return e.ID != "" && userID != 0 && (e.OwnerID == userID || isEditorial(role))
-}
-
 type ExamFilter struct {
-	Query                                       string
-	Programs, Versions, Degrees, legacyPrograms []string
+	Query                       string
+	Programs, Versions, Degrees []string
 }
 
 type Module struct {
@@ -114,22 +99,22 @@ type Assignment struct {
 func (a Assignment) Key() string { return a.ModuleID + "|" + a.Version }
 
 type Submission struct {
-	ID, Name, Title, Program, ModuleID, Version, Date, Comment, RevisionOf string
-	UserID                                                                 int64
-	UserPublicID, CreatedAt, EditToken                                     string
-	Status                                                                 Status
-	SubmittedAt, ReviewedAt                                                *string
-	Documents                                                              []Exam
-	Count, ModuleCount                                                     int
-	Assignments                                                            []Assignment
-	SharedAssignments                                                      bool
+	ID, Name, Title, Program, ModuleID, Version, Date, Comment string
+	UserID                                                     int64
+	UserPublicID, CreatedAt, EditToken                         string
+	Status                                                     Status
+	SubmittedAt, ReviewedAt                                    *string
+	Documents                                                  []Exam
+	Count, ModuleCount                                         int
+	Assignments                                                []Assignment
+	SharedAssignments                                          bool
 }
 
 type SubmissionDraft struct {
-	ModuleID, Version, Date, Comment, RevisionOf string
-	SubmissionID                                 string `json:"RequestID"`
-	Documents                                    [][]byte
-	Assignments                                  []Assignment
+	ModuleID, Version, Date, Comment string
+	SubmissionID                     string `json:"RequestID"`
+	Documents                        [][]byte
+	Assignments                      []Assignment
 }
 
 func (s SubmissionDraft) comment() *string {
@@ -178,9 +163,6 @@ func (s SubmissionDraft) Validate() ValidationErrors {
 	if total > MaxUploadBytes || len(s.Documents) > 1 {
 		res["files"] = "Wähle genau eine Datei aus."
 	}
-	if s.RevisionOf != "" && len(s.Documents) != 1 && !(s.SubmissionID != "" && len(s.Documents) == 0) {
-		res["files"] = "Wähle genau eine Datei für die neue Revision aus."
-	}
 	return res
 }
 
@@ -190,7 +172,7 @@ type UploadResult struct {
 	IDs          []string
 }
 
-type qualification struct{ program, legacy, degree string }
+type qualification struct{ program, degree string }
 
 type Catalog struct {
 	exams                       []Exam
@@ -300,20 +282,6 @@ func (c Catalog) ExamModules() []Module {
 	return modules
 }
 
-func (c Catalog) Documents() []Exam {
-	var result []Exam
-	indices := map[string]int{}
-	for _, exam := range c.exams {
-		if i, ok := indices[exam.ID]; exam.ID != "" && ok {
-			mergeExam(&result[i], exam)
-			continue
-		}
-		indices[exam.ID] = len(result)
-		result = append(result, exam)
-	}
-	return result
-}
-
 func (c Catalog) sortFilters() {
 	slices.SortFunc(c.programs, func(a, b string) int {
 		return cmp.Or(strings.Compare(strings.ToLower(c.ProgramLabel(a)), strings.ToLower(c.ProgramLabel(b))), strings.Compare(a, b))
@@ -323,45 +291,51 @@ func (c Catalog) sortFilters() {
 	slices.Reverse(c.versions)
 }
 
-func (s *Exams) loadCatalog(ctx context.Context, withVersions bool) (Catalog, error) {
+func (s *Exams) CatalogOptions(ctx context.Context) (Catalog, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return Catalog{}, err
 	}
 	defer tx.Rollback()
+	q := database.New(tx)
 	result := Catalog{modules: []Module{}}
 	if err := result.loadPrograms(ctx, tx); err != nil {
 		return Catalog{}, err
 	}
-	var qualVersions map[int64][]string
-	if withVersions {
-		q := database.New(tx)
-		versions, err := q.ListProgramVersions(ctx)
-		if err != nil {
-			return Catalog{}, err
-		}
-		qualVersions = map[int64][]string{}
-		for _, v := range versions {
-			result.versions = appendUnique(result.versions, v.Name)
-			qualVersions[v.ProgramID] = appendUnique(qualVersions[v.ProgramID], v.Name)
-		}
-		published, err := q.ListPublishedExamVersions(ctx)
-		if err != nil {
-			return Catalog{}, err
-		}
-		for _, v := range published {
-			result.versions = appendUnique(result.versions, v)
-		}
-	}
-	if err := result.loadModules(ctx, tx, qualVersions); err != nil {
+	versions, err := q.ListProgramVersions(ctx)
+	if err != nil {
 		return Catalog{}, err
+	}
+	qualVersions := map[int64][]string{}
+	for _, v := range versions {
+		result.versions = appendUnique(result.versions, v.Name)
+		qualVersions[v.ProgramID] = appendUnique(qualVersions[v.ProgramID], v.Name)
+	}
+	published, err := q.ListPublishedExamVersions(ctx)
+	if err != nil {
+		return Catalog{}, err
+	}
+	for _, v := range published {
+		result.versions = appendUnique(result.versions, v)
+	}
+	records, err := q.ListExamModules(ctx)
+	if err != nil {
+		return Catalog{}, err
+	}
+	for _, r := range records {
+		id, err := lookupID(ctx, tx, "modules", r.ID)
+		if err != nil {
+			return Catalog{}, err
+		}
+		m := Module{ID: id, ProgramID: result.qualifications[r.ProgramID].program, Title: r.Name, Program: r.ProgramName, StudyProgram: r.StudyProgram, Degree: r.Degree, versions: qualVersions[r.ProgramID]}
+		result.modules = append(result.modules, m)
+		_, degree := m.Qualification()
+		result.programs = appendUnique(result.programs, m.ProgramID)
+		result.degrees = appendUnique(result.degrees, strings.ToLower(degree))
 	}
 	result.sortFilters()
 	return result, tx.Commit()
 }
-
-func (s *Exams) CatalogOptions(ctx context.Context) (Catalog, error) { return s.loadCatalog(ctx, true) }
-func (s *Exams) ModuleCatalog(ctx context.Context) (Catalog, error)  { return s.loadCatalog(ctx, false) }
 
 func parseExamDate(value string) (time.Time, error) {
 	for _, layout := range []string{"2006-01-02", time.RFC3339, "02.01.2006"} {
@@ -488,11 +462,6 @@ func (s *Exams) Submission(ctx context.Context, userID int64, value string, revi
 	if (reviewer && res.Status == Draft) || (!reviewer && res.UserID != userID) {
 		return Submission{}, ErrNotFound
 	}
-	if header.RevisionOf != nil {
-		if res.RevisionOf, err = lookupID(ctx, s.db, "documents", *header.RevisionOf); err != nil {
-			return Submission{}, err
-		}
-	}
 	rows, err := s.q.ExamSubmissionDocuments(ctx, &value)
 	if err != nil {
 		return Submission{}, err
@@ -518,8 +487,6 @@ func (s *Exams) Submission(ctx context.Context, userID int64, value string, revi
 		res.Documents = append(res.Documents, Exam{ID: docPub, ModuleID: modPub, Title: row.Title, Date: row.ExamDate, Bytes: row.Nbytes, Number: i + 1, Assignments: selected})
 		if i == 0 {
 			res.Assignments = selected
-		} else if !slices.EqualFunc(res.Assignments, selected, func(a, b Assignment) bool { return a.ModuleID == b.ModuleID && a.Version == b.Version }) {
-			res.SharedAssignments = false
 		}
 	}
 	var titles []string
@@ -627,7 +594,7 @@ func (s *Exams) review(ctx context.Context, userID int64, value string, approve 
 		if err := lockForReview(ctx, tx, userID, value); err != nil {
 			return err
 		}
-		state, err := q.ExamReviewState(ctx, value)
+		rawStatus, err := q.ExamReviewState(ctx, value)
 		if err != nil {
 			return notFound(err)
 		}
@@ -636,7 +603,7 @@ func (s *Exams) review(ctx context.Context, userID int64, value string, approve 
 				return err
 			}
 		}
-		prevStatus = Status(state.Status)
+		prevStatus = Status(rawStatus)
 		if prevStatus == target {
 			return nil
 		}
@@ -650,25 +617,32 @@ func (s *Exams) review(ctx context.Context, userID int64, value string, approve 
 		if len(ids) == 0 {
 			return ErrNotFound
 		}
-		if approve {
-			for _, id := range ids {
-				if err := approveEntry(ctx, q, id, state.RevisionOf); err != nil {
-					return err
-				}
-			}
-		} else if prevStatus == Approved {
-			for _, id := range ids {
+		for _, id := range ids {
+			if approve {
 				entry, err := q.GetExam(ctx, id)
 				if err != nil {
 					return err
 				}
-				if entry.IsLatest == 0 {
-					continue
+				if _, err := q.ExamModuleTitle(ctx, entry.ModuleID); err != nil {
+					return mapNoRows(err, ErrConflict)
 				}
-				if err := q.ExamSetEntryLatest(ctx, database.ExamSetEntryLatestParams{ID: id, IsLatest: 0}); err != nil {
+				rows, err := q.ExamAssignments(ctx, id)
+				if err != nil {
 					return err
 				}
-				if err := q.ExamRestorePriorHead(ctx, database.ExamRestorePriorHeadParams{GroupID: entry.GroupID, EditVersion: entry.EditVersion, SubmissionID: value}); err != nil {
+				if len(rows) == 0 {
+					return ErrConflict
+				}
+				for _, a := range rows {
+					if _, err := q.ExamCheckPlacement(ctx, database.ExamCheckPlacementParams{ModuleID: a.ModuleID, Version: a.Version}); err != nil {
+						return mapNoRows(err, ErrConflict)
+					}
+				}
+				if err := q.ExamSetEntryLatest(ctx, database.ExamSetEntryLatestParams{ID: id, IsLatest: 1}); err != nil {
+					return err
+				}
+			} else if prevStatus == Approved {
+				if err := q.ExamSetEntryLatest(ctx, database.ExamSetEntryLatestParams{ID: id, IsLatest: 0}); err != nil {
 					return err
 				}
 			}
@@ -688,69 +662,6 @@ func (s *Exams) review(ctx context.Context, userID int64, value string, approve 
 		audit.Audit(ctx, "submission.reviewed", "success", userID, slog.String("submission_id", publicID), slog.String("previous_status", string(prevStatus)), slog.String("status", string(target)))
 	}
 	return nil
-}
-
-func approveEntry(ctx context.Context, q *database.Queries, id int64, base *int64) error {
-	entry, err := q.GetExam(ctx, id)
-	if err != nil {
-		return err
-	}
-	if newer, err := q.ExamHasNewerHead(ctx, database.ExamHasNewerHeadParams{GroupID: entry.GroupID, EditVersion: entry.EditVersion}); err != nil {
-		return err
-	} else if newer != 0 {
-		return ErrConflict
-	}
-	if base == nil && entry.GroupID == entry.ID {
-		existing, err := q.ExamMatchingDocument(ctx, database.ExamMatchingDocumentParams{
-			ID: entry.ID, OwnerID: entry.UserID, Checksum: entry.Checksum, Nbytes: entry.Nbytes, ExamDate: entry.ExamDate, Comment: entry.Comment,
-		})
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if err == nil {
-			if err := q.ExamCopyAssignments(ctx, database.ExamCopyAssignmentsParams{EntryID: id, SourceID: existing.ID}); err != nil {
-				return err
-			}
-			if err := q.ExamAliasGroup(ctx, database.ExamAliasGroupParams{GroupID: entry.GroupID, CanonicalGroupID: existing.GroupID}); err != nil {
-				return err
-			}
-			if err := q.ExamMoveEntryToGroup(ctx, database.ExamMoveEntryToGroupParams{GroupID: existing.GroupID, EditVersion: existing.NextVersion, ID: id}); err != nil {
-				return err
-			}
-			entry.GroupID = existing.GroupID
-		}
-	}
-	if base != nil {
-		latest, err := q.GetLatestExamByGroup(ctx, entry.GroupID)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && latest.ID != *base) {
-			return ErrConflict
-		}
-		if err != nil {
-			return err
-		}
-	}
-	if _, err := q.ExamModuleTitle(ctx, entry.ModuleID); err != nil {
-		return mapNoRows(err, ErrConflict)
-	}
-	rows, err := q.ExamAssignments(ctx, id)
-	if err != nil {
-		return err
-	}
-	if len(rows) == 0 {
-		return ErrConflict
-	}
-	for _, a := range rows {
-		if _, err := q.ExamCheckPlacement(ctx, database.ExamCheckPlacementParams{ModuleID: a.ModuleID, Version: a.Version}); err != nil {
-			return mapNoRows(err, ErrConflict)
-		}
-	}
-	if err := q.ClearLatestExamByGroup(ctx, entry.GroupID); err != nil {
-		return err
-	}
-	if err := q.ExamClearAliasHeads(ctx, entry.GroupID); err != nil {
-		return err
-	}
-	return q.ExamSetEntryLatest(ctx, database.ExamSetEntryLatestParams{ID: id, IsLatest: 1})
 }
 
 func submissionEditToken(ctx context.Context, db database.DBTX, submissionID string) (string, error) {
@@ -824,7 +735,6 @@ func (s *Exams) EditSubmission(ctx context.Context, userID int64, submission Sub
 	if submission.SubmissionID == "" {
 		return UploadResult{}, ErrNotFound
 	}
-	submission.RevisionOf = ""
 	if fields := submission.Validate(); len(fields) > 0 {
 		return UploadResult{}, fields
 	}
@@ -874,7 +784,7 @@ func (s *Exams) EditSubmission(ctx context.Context, userID int64, submission Sub
 		if err := checkEditToken(ctx, tx, submission.SubmissionID, expected); err != nil {
 			return UploadResult{}, err
 		}
-		metadata, err := prepare(ctx, tx, userID, submission)
+		moduleID, err := prepare(ctx, tx, userID, submission)
 		if err != nil {
 			return UploadResult{}, err
 		}
@@ -889,7 +799,7 @@ func (s *Exams) EditSubmission(ctx context.Context, userID int64, submission Sub
 			}
 		}
 		if err := q.ExamUpdateEntry(ctx, database.ExamUpdateEntryParams{
-			ModuleID: metadata.moduleID, Version: placements[0].Version, ExamDate: submission.Date, Comment: submission.comment(), ID: entryID,
+			ModuleID: moduleID, Version: placements[0].Version, ExamDate: submission.Date, Comment: submission.comment(), ID: entryID,
 		}); err != nil {
 			return UploadResult{}, err
 		}
@@ -912,64 +822,27 @@ func (s *Exams) EditSubmission(ctx context.Context, userID int64, submission Sub
 	return res, nil
 }
 
-type prepared struct{ moduleID, groupID, editVersion, baseID int64 }
-
-func prepare(ctx context.Context, db database.DBTX, userID int64, submission SubmissionDraft) (prepared, error) {
-	role, err := accountRole(ctx, db, userID)
-	if err != nil {
-		return prepared{}, err
+func prepare(ctx context.Context, db database.DBTX, userID int64, submission SubmissionDraft) (int64, error) {
+	if _, err := accountRole(ctx, db, userID); err != nil {
+		return 0, err
 	}
 	q := database.New(db)
-	res := prepared{editVersion: 1}
+	var firstModuleID int64
 	for i, a := range submission.placements() {
 		moduleID, err := resolveIntID(ctx, db, "modules", a.ModuleID)
 		if err != nil {
-			return prepared{}, ValidationErrors{"module_id": "Wähle ein gültiges Modul aus."}
+			return 0, ValidationErrors{"module_id": "Wähle ein gültiges Modul aus."}
 		}
 		if _, err := q.ExamCheckPlacement(ctx, database.ExamCheckPlacementParams{ModuleID: moduleID, Version: a.Version}); errors.Is(err, sql.ErrNoRows) {
-			return prepared{}, ValidationErrors{"module_id": "Wähle gültige Module und dazugehörige Prüfungsordnungen aus."}
+			return 0, ValidationErrors{"module_id": "Wähle gültige Module und dazugehörige Prüfungsordnungen aus."}
 		} else if err != nil {
-			return prepared{}, err
+			return 0, err
 		}
 		if i == 0 {
-			res.moduleID = moduleID
+			firstModuleID = moduleID
 		}
 	}
-	if submission.RevisionOf == "" {
-		return res, nil
-	}
-	parentID, err := resolveIntID(ctx, db, "documents", submission.RevisionOf)
-	if err != nil {
-		return prepared{}, ErrNotFound
-	}
-	parent, err := canonicalEntry(ctx, db, parentID)
-	if err != nil {
-		return prepared{}, notFound(err)
-	}
-	status, err := q.ExamParentStatus(ctx, parent.ID)
-	if err != nil {
-		return prepared{}, err
-	}
-	if status != "approved" {
-		return prepared{}, ErrNotFound
-	}
-	ownerID, err := q.ExamOriginalOwner(ctx, parent.GroupID)
-	if err != nil {
-		return prepared{}, err
-	}
-	if !isEditorial(role) && userID != ownerID {
-		return prepared{}, ErrForbidden
-	}
-	latestVersion, err := q.ExamMaxEditVersion(ctx, parent.GroupID)
-	if err != nil {
-		return prepared{}, err
-	}
-	latest, err := q.GetLatestExamByGroup(ctx, parent.GroupID)
-	if err != nil {
-		return prepared{}, err
-	}
-	res.groupID, res.editVersion, res.baseID = parent.GroupID, latestVersion+1, latest.ID
-	return res, nil
+	return firstModuleID, nil
 }
 
 func (s *Exams) SaveDraft(ctx context.Context, userID int64, submission SubmissionDraft) (UploadResult, error) {
@@ -986,7 +859,7 @@ func (s *Exams) SaveDraft(ctx context.Context, userID int64, submission Submissi
 		if err != nil {
 			return UploadResult{}, err
 		}
-		if current.Status != Draft || current.RevisionOf != submission.RevisionOf {
+		if current.Status != Draft {
 			return UploadResult{}, ErrConflict
 		}
 	}
@@ -1006,18 +879,14 @@ func (s *Exams) SaveDraft(ctx context.Context, userID int64, submission Submissi
 		if err := q.ExamLockSubmission(ctx, submission.SubmissionID); err != nil {
 			return result, err
 		}
-		metadata, err := prepare(ctx, tx, userID, submission)
+		moduleID, err := prepare(ctx, tx, userID, submission)
 		if err != nil {
 			return result, err
 		}
 		subID := submission.SubmissionID
 		if subID == "" {
 			subID = publicid.New()
-			var base *int64
-			if metadata.baseID != 0 {
-				base = &metadata.baseID
-			}
-			if err := q.ExamInsertSubmission(ctx, database.ExamInsertSubmissionParams{ID: subID, UserID: userID, RevisionOf: base}); err != nil {
+			if err := q.ExamInsertSubmission(ctx, database.ExamInsertSubmissionParams{ID: subID, UserID: userID}); err != nil {
 				return result, err
 			}
 		} else {
@@ -1037,7 +906,7 @@ func (s *Exams) SaveDraft(ctx context.Context, userID int64, submission Submissi
 		placements := submission.placements()
 		if len(doc) == 0 {
 			if err := q.ExamUpdateDraftDocuments(ctx, database.ExamUpdateDraftDocumentsParams{
-				ModuleID: metadata.moduleID, Version: placements[0].Version, ExamDate: submission.Date, Comment: submission.comment(), SubmissionID: &subID,
+				ModuleID: moduleID, Version: placements[0].Version, ExamDate: submission.Date, Comment: submission.comment(), SubmissionID: &subID,
 			}); err != nil {
 				return result, err
 			}
@@ -1050,13 +919,9 @@ func (s *Exams) SaveDraft(ctx context.Context, userID int64, submission Submissi
 			if err != nil {
 				return result, err
 			}
-			groupID := metadata.groupID
-			if groupID == 0 {
-				groupID = entryID
-			}
 			if err := q.ExamInsertDraftDocument(ctx, database.ExamInsertDraftDocumentParams{
-				ID: entryID, GroupID: groupID, UserID: userID, ModuleID: metadata.moduleID, Version: placements[0].Version, ExamDate: submission.Date,
-				Comment: submission.comment(), EditVersion: metadata.editVersion, AccessKey: rand.Text(), Nbytes: object.size, Checksum: checksum, SubmissionID: &subID,
+				ID: entryID, GroupID: entryID, UserID: userID, ModuleID: moduleID, Version: placements[0].Version, ExamDate: submission.Date,
+				Comment: submission.comment(), EditVersion: 1, AccessKey: rand.Text(), Nbytes: object.size, Checksum: checksum, SubmissionID: &subID,
 			}); err != nil {
 				return result, err
 			}
@@ -1111,9 +976,6 @@ func (c Catalog) Assignments(scope ExamFilter) []Assignment {
 	var result []Assignment
 	for _, m := range c.modules {
 		program, degree := m.Qualification()
-		if !c.matchesLegacyProgram(scope, m.ProgramID, degree) {
-			continue
-		}
 		if !slices.Contains(scope.Programs, "all") && !slices.Contains(scope.Programs, m.ProgramID) || !slices.Contains(scope.Degrees, strings.ToLower(degree)) {
 			continue
 		}
@@ -1161,15 +1023,6 @@ func assignments(ctx context.Context, db database.DBTX, entryID int64) ([]Assign
 		result = append(result, Assignment{ModuleID: modID, ProgramID: progID, Title: row.Title, Version: row.Version, Program: program, Degree: degree})
 	}
 	return result, nil
-}
-
-func canonicalEntry(ctx context.Context, db database.DBTX, entryID int64) (database.Exam, error) {
-	q := database.New(db)
-	canonical, err := q.ExamCanonicalEntryID(ctx, entryID)
-	if err != nil {
-		return database.Exam{}, err
-	}
-	return q.GetExam(ctx, canonical)
 }
 
 func writeAssignments(ctx context.Context, tx *sql.Tx, entryID int64, values []Assignment) error {
@@ -1399,11 +1252,16 @@ func (s *Exams) catalogPage(ctx context.Context, f ExamFilter, page, size int, m
 		params.ByDocument = 1
 	}
 	if len(f.Programs) > 0 && !slices.Contains(f.Programs, "all") {
-		legacyIDs := result.legacyPrograms(f)
-		if len(legacyIDs) == 0 {
-			legacyIDs = []string{"-1"}
+		var programIDs []string
+		for id, qual := range result.qualifications {
+			if slices.Contains(f.Programs, qual.program) {
+				programIDs = append(programIDs, strconv.FormatInt(id, 10))
+			}
 		}
-		params.ProgramIds = filterJSON(legacyIDs)
+		if len(programIDs) == 0 {
+			programIDs = []string{"-1"}
+		}
+		params.ProgramIds = filterJSON(programIDs)
 	}
 	rows, err := q.ExamCatalogPage(ctx, params)
 	if err != nil {
@@ -1456,61 +1314,28 @@ func (c *Catalog) loadPrograms(ctx context.Context, db database.DBTX) error {
 	c.qualifications = make(map[int64]qualification, len(records))
 	c.programLabels = make(map[string]string, len(records))
 	for _, r := range records {
-		legacy, err := lookupID(ctx, db, "programs", r.ID)
+		program, err := lookupID(ctx, db, "programs", r.ID)
 		if err != nil {
 			return err
 		}
-		program := legacy
 		if r.StudyProgramID != nil {
 			if program, err = lookupID(ctx, db, "study_programs", *r.StudyProgramID); err != nil {
 				return err
 			}
 		}
 		_, degree := splitQualification(r.Name, r.Degree)
-		c.qualifications[r.ID] = qualification{program: program, legacy: legacy, degree: strings.ToLower(degree)}
+		c.qualifications[r.ID] = qualification{program: program, degree: strings.ToLower(degree)}
 		c.programLabels[program] = r.Label
 	}
 	return nil
 }
 
 func (c Catalog) NormalizeFilter(f ExamFilter) ExamFilter {
-	var programs, inferred []string
-	infer := len(f.Programs) > 0
+	var programs []string
 	for _, value := range f.Programs {
-		matched := false
-		for _, q := range c.qualifications {
-			if value == q.legacy && q.legacy != q.program {
-				if f.legacyPrograms == nil {
-					f.legacyPrograms = slices.Clone(f.Programs)
-				}
-				programs = appendUnique(programs, q.program)
-				inferred = appendUnique(inferred, q.degree)
-				infer = infer && q.degree != ""
-				matched = true
-				break
-			}
-		}
-		if matched {
-			continue
-		}
-		name, degree := ProgramName(value)
-		for id, label := range c.programLabels {
-			base, _ := ProgramName(label)
-			if value == label || name == base {
-				programs = appendUnique(programs, id)
-				matched = true
-			}
-		}
-		if !matched {
-			programs = appendUnique(programs, value)
-		}
-		infer = infer && matched && degree != ""
-		inferred = appendUnique(inferred, strings.ToLower(degree))
+		programs = appendUnique(programs, value)
 	}
 	f.Programs = programs
-	if len(f.Degrees) == 0 && infer {
-		f.Degrees = inferred
-	}
 	f.Degrees = slices.Clone(f.Degrees)
 	for i := range f.Degrees {
 		f.Degrees[i] = strings.ToLower(f.Degrees[i])
@@ -1527,28 +1352,6 @@ func studyProgramID(ctx context.Context, db database.DBTX, legacy int64) (string
 		return "", err
 	}
 	return lookupID(ctx, db, "study_programs", id)
-}
-
-func (c Catalog) legacyPrograms(f ExamFilter) []string {
-	var ids []string
-	for id, q := range c.qualifications {
-		if slices.Contains(f.Programs, q.program) && c.matchesLegacyProgram(f, q.program, q.degree) {
-			ids = append(ids, strconv.FormatInt(id, 10))
-		}
-	}
-	return ids
-}
-
-func (c Catalog) matchesLegacyProgram(f ExamFilter, program, degree string) bool {
-	if len(f.legacyPrograms) == 0 || slices.Contains(f.legacyPrograms, "all") || slices.Contains(f.legacyPrograms, program) {
-		return true
-	}
-	for _, q := range c.qualifications {
-		if q.program == program && q.degree == strings.ToLower(degree) && slices.Contains(f.legacyPrograms, q.legacy) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Exams) SubmissionMailPreference(ctx context.Context, userID int64) (enabled, permitted bool, err error) {
@@ -1640,374 +1443,6 @@ func (s *Exams) deliverMail(ctx context.Context, event, label string, pending []
 		audit.Audit(ctx, event, "smtp_accepted", m.userID, slog.String("submission_id", id))
 	}
 	return errors.Join(failures...)
-}
-
-type Regulation struct {
-	ProgramID, Program, Degree, Version string
-	Source                              *RegulationSource
-}
-
-type RegulationDirectory struct{ records []Regulation }
-type RegulationFilter struct{ Query, Program, Degree string }
-type RegulationPage struct {
-	Records      []Regulation
-	Total, Pages int
-}
-
-type RegulationDocument struct{ Title, URL, Date string }
-
-type RegulationSource struct {
-	Program, Degree, Version                   string
-	PO, Handbook                               RegulationDocument
-	Amendments, Additional                     []RegulationDocument
-	SourceURL, HandbookSourceURL, FrameworkURL string
-	Note                                       string
-}
-
-func (s RegulationSource) CheckedAt() string { return regulationsChecked }
-
-func (s *RegulationSource) eachDoc(fn func(*RegulationDocument)) {
-	fn(&s.PO)
-	fn(&s.Handbook)
-	for i := range s.Amendments {
-		fn(&s.Amendments[i])
-	}
-	for i := range s.Additional {
-		fn(&s.Additional[i])
-	}
-}
-
-func (s *Exams) Regulations(ctx context.Context) (RegulationDirectory, error) {
-	rows, err := s.q.ExamRegulations(ctx)
-	if err != nil {
-		return RegulationDirectory{}, err
-	}
-	sources, err := s.storedRegulationSources(ctx)
-	if err != nil {
-		return RegulationDirectory{}, err
-	}
-	var result RegulationDirectory
-	for _, row := range rows {
-		program, degree := splitQualification(row.Program, row.Degree)
-		progID, err := lookupID(ctx, s.db, "programs", row.ProgramID)
-		if err != nil {
-			return RegulationDirectory{}, err
-		}
-		r := Regulation{ProgramID: progID, Program: program, Degree: degree, Version: row.Version}
-		for j := range sources {
-			src := &sources[j]
-			if (src.Program == r.Program || src.Program == "Internet-Sicherheit" && r.Program == "Internetsicherheit") && src.Degree == r.Degree && src.Version == r.Version {
-				r.Source = src
-				break
-			}
-		}
-		result.records = append(result.records, r)
-	}
-	return result, nil
-}
-
-func (d RegulationDirectory) Get(program, version string) (Regulation, bool) {
-	if i := slices.IndexFunc(d.records, func(r Regulation) bool { return r.ProgramID == program && r.Version == version }); i >= 0 {
-		return d.records[i], true
-	}
-	return Regulation{}, false
-}
-
-func (d RegulationDirectory) Programs() []string {
-	var values []string
-	for _, r := range d.records {
-		values = appendUnique(values, r.Program)
-	}
-	slices.Sort(values)
-	return values
-}
-
-func (d RegulationDirectory) Filter(f RegulationFilter, number int) (RegulationPage, bool) {
-	query := normalizeEmail(f.Query)
-	var records []Regulation
-	for _, r := range d.records {
-		if !strings.Contains(strings.ToLower(r.Program+" "+r.Version), query) ||
-			f.Program != "" && f.Program != r.Program || f.Degree != "" && f.Degree != strings.ToLower(r.Degree) {
-			continue
-		}
-		records = append(records, r)
-	}
-	slice, pages, ok := paginateSlice(records, number, RegulationsPerPage)
-	return RegulationPage{Records: slice, Total: len(records), Pages: pages}, ok
-}
-
-func (s *Exams) ImportRegulationDocuments(ctx context.Context, directory string) error {
-	provider, ok := s.storage.(writableStorage)
-	if !ok {
-		return ErrStorage
-	}
-	docs := map[string]bool{}
-	for _, src := range regulationSources() {
-		src.eachDoc(func(d *RegulationDocument) { docs[d.URL] = true })
-	}
-	for source := range docs {
-		u, err := url.Parse(source)
-		if err != nil {
-			return err
-		}
-		filename := filepath.Base(u.Path)
-		data, err := os.ReadFile(filepath.Join(directory, filename))
-		if err != nil {
-			return err
-		}
-		if len(data) > MaxPDFBytes || !bytes.HasPrefix(data, []byte("%PDF-")) {
-			return fmt.Errorf("invalid PDF: %s", filename)
-		}
-		checksum := sha256Hex(data)
-		snapshot, err := s.q.ExamRegulationSnapshot(ctx, source)
-		if err == nil {
-			if snapshot.Sha256 != checksum {
-				return fmt.Errorf("snapshot differs: %s", filename)
-			}
-			if err := verifyStoredObject(ctx, s.storage, snapshot.BlobKey, checksum, snapshot.Nbytes); err != nil {
-				return err
-			}
-			continue
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		key := "regulations/" + storage.NewObjectToken() + "/" + filename
-		if err := provider.Upload(ctx, key, bytes.NewReader(data), int64(len(data)), "application/pdf"); err != nil {
-			_ = provider.Delete(ctx, key)
-			return err
-		}
-		if err := s.q.ExamInsertRegulationDocument(ctx, database.ExamInsertRegulationDocumentParams{
-			ID: publicid.New(), SourceUrl: source, Filename: filename, BlobKey: key, Sha256: checksum, Nbytes: int64(len(data)),
-		}); err != nil {
-			return errors.Join(err, provider.Delete(ctx, key))
-		}
-	}
-	return nil
-}
-
-func (s *Exams) RegulationDocument(ctx context.Context, id string) (*storage.Object, string, error) {
-	doc, err := s.q.ExamRegulationDocument(ctx, id)
-	if err != nil {
-		return nil, "", err
-	}
-	obj, err := s.storage.GetObject(ctx, doc.BlobKey)
-	return obj, doc.Filename, err
-}
-
-func (s *Exams) storedRegulationSources(ctx context.Context) ([]RegulationSource, error) {
-	rows, err := s.q.ExamRegulationLinks(ctx)
-	if err != nil {
-		return nil, err
-	}
-	links := make(map[string]string, len(rows))
-	for _, r := range rows {
-		links[r.SourceUrl] = "/admin/regulation-documents/" + r.ID
-	}
-	sources := regulationSources()
-	for i := range sources {
-		sources[i].eachDoc(func(d *RegulationDocument) {
-			if link := links[d.URL]; link != "" {
-				d.URL = link
-			}
-		})
-	}
-	return sources, nil
-}
-
-func officialNotice(year, filename string) string {
-	return whsFiles + "Praesidium/Amtsblatt/Amtliche_Mitteilung_" + year + "/" + filename
-}
-
-func regulationSources() []RegulationSource {
-	amOct23 := officialNotice("2023", "Amtsblatt_2023_Nr_27_vom_04-10-2023.pdf")
-	am2024 := officialNotice("2024", "Amtsblatt_2024_Nr_34_vom_171224.pdf")
-	amMar25 := officialNotice("2025", "AM_2025_04_vom_18032025.pdf")
-	amJul25 := officialNotice("2025", "AM_2025_35_vom_160725.pdf")
-	amFeb26 := officialNotice("2026", "AM_2026_05_vom_24022026.pdf")
-	amJun26 := officialNotice("2026", "AM_2026_13_vom_01062026.pdf")
-	amJul26 := officialNotice("2026", "AM_2026_17_vom_27072026.pdf")
-	amSep26 := officialNotice("2026", "AM_2026_24_vom_16092026.pdf")
-	base := whsFiles + "Fachbereich-3/informatik/studiengaenge/"
-	var result []RegulationSource
-	for _, row := range []struct {
-		program, degree, code, handbookDate string
-		amendments                          []string
-	}{
-		{"Informatik", "Bachelor", "IN", "2026-10-09", []string{am2024, amMar25, amJul25, amFeb26, amSep26}},
-		{"Wirtschaftsinformatik", "Bachelor", "WI", "2026-10-09", []string{am2024, amMar25, amJul25, amFeb26, amJun26, amJul26, amSep26}},
-		{"Informatik", "Master", "IN", "2026-09-22", []string{am2024, amMar25, amJun26, amSep26}},
-		{"Internet-Sicherheit", "Master", "IS", "2026-09-22", []string{amOct23, am2024, amMar25, amJul25, amJun26, amSep26}},
-		{"Medieninformatik", "Master", "MI", "2026-09-22", []string{amJun26, amSep26}},
-		{"Wirtschaftsinformatik", "Master", "WI", "2026-09-22", []string{amMar25, amJun26, amSep26}},
-	} {
-		prefix, suffix, section, framework := "BPO", "BA", "bachelor", "studium-2023/bachelor-rpo/"
-		if row.degree == "Master" {
-			prefix, suffix, section, framework = "MPO", "MA", "master", "studium-2023/master/rpo/"
-		}
-		src := RegulationSource{
-			Program: row.program, Degree: row.degree, Version: "2023",
-			PO:        RegulationDocument{Title: "Prüfungsordnung", URL: base + "pruefungsordnungen/PO_2023/" + prefix + "_" + row.code + "_2023.pdf", Date: "2023-05-03"},
-			Handbook:  RegulationDocument{Title: "Modulhandbuch", URL: base + "modulhandbuecher/PO_2023/MHB_2023_" + row.code + "_" + suffix + ".pdf", Date: row.handbookDate},
-			SourceURL: whsInfo + "studium-2023/" + section + "-pos/", HandbookSourceURL: whsInfo + "studium-2023/studienverlauf-" + section + "/", FrameworkURL: whsInfo + framework,
-		}
-		for _, u := range row.amendments {
-			src.Amendments = append(src.Amendments, RegulationDocument{Title: "Änderungssatzung", URL: u})
-		}
-		result = append(result, src)
-	}
-	result = append(result, RegulationSource{
-		Program: "Informatik und Design", Degree: "Bachelor", Version: "2023",
-		PO:         RegulationDocument{Title: "Prüfungsordnung", URL: officialNotice("2025", "AM_2025_17_vom_170625.pdf"), Date: "2025-01-08"},
-		Handbook:   RegulationDocument{Title: "Modulhandbuch", URL: base + "modulhandbuecher/PO_2023/MHB_2023_ID_BA.pdf", Date: "2026-09-22"},
-		Amendments: []RegulationDocument{{Title: "Änderungssatzung", URL: amJul25}},
-		SourceURL:  whsInfo + "studium-2023/bachelor-pos/", HandbookSourceURL: whsInfo + "studium-2023/studienverlauf-bachelor/", FrameworkURL: whsInfo + "studium-2023/bachelor-rpo/",
-		Note: "Die WHS führt diesen Studiengang unter PO 2023. Die verlinkte Prüfungsordnung ist vom 08.01.2025; das Modulhandbuch bezeichnet sich weiterhin als PO 2023.",
-	})
-	legacy := RegulationSource{
-		Program: "Medieninformatik", Degree: "Bachelor", Version: "2016",
-		PO:        RegulationDocument{Title: "Prüfungsordnung", URL: base + "pruefungsordnungen/PO_2016/BPO_Medieninformatik_2016.pdf"},
-		Handbook:  RegulationDocument{Title: "Modulhandbuch", URL: base + "modulhandbuecher/PO_2016/2016_MHB_MI_BA.pdf", Date: "2025-09-17"},
-		SourceURL: whsInfo + "studium-2016/bpo/", HandbookSourceURL: whsInfo + "studium-2016/studienverlauf-bachelor/", FrameworkURL: whsInfo + "studium-2023/bachelor-rpo/",
-		Note:       "Für Medieninformatik Bachelor veröffentlicht die WHS eine Auslaufordnung. Die darin genannten Fristen sind zu beachten.",
-		Additional: []RegulationDocument{{Title: "Auslaufordnung", URL: officialNotice("2025", "AM_2025_10_vom_170425.pdf"), Date: "2025-04-17"}},
-	}
-	for _, item := range [][2]string{
-		{"2018", "AM_2018_Nr.3_vom_07-03-2018.pdf"}, {"2019", "AM_2019_Nr._2_vom_18.01.2019.pdf"},
-		{"2019", "AM_Nr._8_vom_22.03.2019.pdf"}, {"2020", "AM_2020_Nr._6_vom_13-03-2020.pdf"},
-		{"2020", "Am_2020_Nr-19_vom_14-05-2020.pdf"}, {"2021", "Amtsblatt_2021_Nr._1_vom_21-01-2021.pdf"},
-		{"2021", "Amtsblatt_2021_Nr_28_vom_18-08-2021.pdf"}, {"2025", "AM_2025_22_vom_300625.pdf"},
-	} {
-		legacy.Amendments = append(legacy.Amendments, RegulationDocument{Title: "Änderungssatzung", URL: officialNotice(item[0], item[1])})
-	}
-	return append(result, legacy)
-}
-
-type ModuleFilter struct{ Query, Program, Degree string }
-type ModulePage struct {
-	Modules      []Module
-	Total, Pages int
-}
-
-func (c *Catalog) loadModules(ctx context.Context, db database.DBTX, versions map[int64][]string) error {
-	records, err := database.New(db).ListExamModules(ctx)
-	if err != nil {
-		return err
-	}
-	for _, r := range records {
-		id, err := lookupID(ctx, db, "modules", r.ID)
-		if err != nil {
-			return err
-		}
-		m := Module{ID: id, ProgramID: c.qualifications[r.ProgramID].program, Title: r.Name, Program: r.ProgramName, StudyProgram: r.StudyProgram, Degree: r.Degree, versions: versions[r.ProgramID]}
-		c.modules = append(c.modules, m)
-		_, degree := m.Qualification()
-		c.programs = appendUnique(c.programs, m.ProgramID)
-		c.degrees = appendUnique(c.degrees, strings.ToLower(degree))
-	}
-	return nil
-}
-
-func (c Catalog) ModulePage(filter ModuleFilter, number int) (ModulePage, bool) {
-	query := normalizeEmail(filter.Query)
-	var records []Module
-	for _, m := range c.modules {
-		_, degree := m.Qualification()
-		if !strings.Contains(strings.ToLower(m.Title), query) ||
-			filter.Program != "" && m.ProgramID != filter.Program ||
-			filter.Degree != "" && strings.ToLower(degree) != filter.Degree {
-			continue
-		}
-		records = append(records, m)
-	}
-	slices.SortFunc(records, func(a, b Module) int {
-		return cmp.Or(
-			strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)),
-			strings.Compare(strings.ToLower(a.StudyProgram), strings.ToLower(b.StudyProgram)),
-			strings.Compare(strings.ToLower(a.Degree), strings.ToLower(b.Degree)),
-			strings.Compare(strings.ToLower(a.ID), strings.ToLower(b.ID)),
-		)
-	})
-	slice, pages, ok := paginateSlice(records, number, ModulesPerPage)
-	return ModulePage{Modules: slice, Total: len(records), Pages: pages}, ok
-}
-
-type StudyProgram struct {
-	Name    string
-	Degrees []string
-	Modules int
-}
-
-type StudyProgramDirectory struct{ programs []StudyProgram }
-type StudyProgramPage struct {
-	Programs     []StudyProgram
-	Total, Pages int
-}
-
-func (s *Exams) StudyPrograms(ctx context.Context) (StudyProgramDirectory, error) {
-	rows, err := s.q.ExamStudyPrograms(ctx)
-	if err != nil {
-		return StudyProgramDirectory{}, err
-	}
-	var result StudyProgramDirectory
-	indices := map[int64]int{}
-	for _, row := range rows {
-		idx, ok := indices[row.ID]
-		if !ok {
-			idx = len(result.programs)
-			indices[row.ID] = idx
-			result.programs = append(result.programs, StudyProgram{Name: row.Name})
-		}
-		result.programs[idx].Degrees = appendUnique(result.programs[idx].Degrees, strings.ToLower(row.Degree))
-		result.programs[idx].Modules += int(row.ModuleCount)
-	}
-	return result, nil
-}
-
-func (d StudyProgramDirectory) Filter(query, degree string, number int) (StudyProgramPage, bool) {
-	query = normalizeEmail(query)
-	var records []StudyProgram
-	for _, p := range d.programs {
-		if strings.Contains(strings.ToLower(p.Name), query) && (degree == "" || slices.Contains(p.Degrees, degree)) {
-			records = append(records, p)
-		}
-	}
-	slice, pages, ok := paginateSlice(records, number, StudyProgramsPerPage)
-	return StudyProgramPage{Programs: slice, Total: len(records), Pages: pages}, ok
-}
-
-func (s *Exams) Revision(ctx context.Context, userID int64, value string) (SubmissionDraft, error) {
-	entryID, err := resolveIntID(ctx, s.db, "documents", value)
-	if err != nil {
-		return SubmissionDraft{}, ErrNotFound
-	}
-	entry, err := canonicalEntry(ctx, s.db, entryID)
-	if err != nil {
-		return SubmissionDraft{}, notFound(err)
-	}
-	latest, err := s.q.GetLatestExamByGroup(ctx, entry.GroupID)
-	if err != nil {
-		return SubmissionDraft{}, notFound(err)
-	}
-	moduleID, err := lookupID(ctx, s.db, "modules", latest.ModuleID)
-	if err != nil {
-		return SubmissionDraft{}, err
-	}
-	docID, err := lookupID(ctx, s.db, "documents", latest.ID)
-	if err != nil {
-		return SubmissionDraft{}, err
-	}
-	sub := SubmissionDraft{ModuleID: moduleID, Version: latest.Version, Date: latest.ExamDate, RevisionOf: docID}
-	if sub.Assignments, err = assignments(ctx, s.db, latest.ID); err != nil {
-		return SubmissionDraft{}, err
-	}
-	if latest.Comment != nil {
-		sub.Comment = *latest.Comment
-	}
-	if _, err := prepare(ctx, s.db, userID, sub); err != nil {
-		return SubmissionDraft{}, err
-	}
-	return sub, nil
 }
 
 func verifyStoredObject(ctx context.Context, store Storage, key, checksum string, size int64) error {

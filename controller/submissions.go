@@ -108,11 +108,7 @@ func (c *Handler) UploadExams(w http.ResponseWriter, r *http.Request) {
 		page.Title, page.Active = "Einreichung bearbeiten", "admin"
 		page.Admin = &view.AdminPage{Section: "submissions", SectionTitle: "Einreichungen", View: "review", ReviewerOnly: !w.(*sessionResponse).session.CanAdmin()}
 	}
-	userID := w.(*sessionResponse).session.UserID
-	revisionOf, submissionID := r.URL.Query().Get("revision"), r.PathValue("submission")
-	if r.Method == http.MethodPost {
-		revisionOf = r.PostForm.Get("revision")
-	}
+	userID, submissionID := w.(*sessionResponse).session.UserID, r.PathValue("submission")
 	var selected []model.Assignment
 	if submissionID != "" {
 		submission, err := c.exams.Submission(r.Context(), userID, submissionID, form.ReviewEditing)
@@ -127,22 +123,8 @@ func (c *Handler) UploadExams(w http.ResponseWriter, r *http.Request) {
 		form.SubmissionID, form.Existing = submission.ID, mapRecords(submission.Documents, examView)
 		form.EditToken = submission.EditToken
 		form.Date, form.Comment = submissionView(submission).DateLabel(), submission.Comment
-		selected, revisionOf = submission.Assignments, submission.RevisionOf
-	} else if revisionOf != "" {
-		base, err := c.exams.Revision(r.Context(), userID, revisionOf)
-		if err != nil {
-			c.handleError(w, r, err)
-			return
-		}
-		selected = base.Assignments
-		form.Comment = base.Comment
-		if date, err := time.Parse("2006-01-02", base.Date); err == nil {
-			form.Date = date.Format("02.01.2006")
-		}
-		page.Title = "Neue Revision einreichen"
+		selected = submission.Assignments
 	}
-	form.Revision = revisionOf != ""
-	form.RevisionID = revisionOf
 	scope := model.Scope(selected)
 	if len(selected) == 0 {
 		preferred, err := c.exams.Settings(r.Context(), userID)
@@ -229,7 +211,7 @@ func (c *Handler) UploadExams(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodPost && !form.ChooseScope {
-		submission := model.SubmissionDraft{Comment: form.Comment, RevisionOf: revisionOf, SubmissionID: submissionID}
+		submission := model.SubmissionDraft{Comment: form.Comment, SubmissionID: submissionID}
 		var dateError string
 		submission.Date, dateError = parseDate(&form.DateInput)
 		if dateError != "" {
