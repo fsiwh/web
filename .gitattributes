@@ -1,1 +1,20 @@
 *.sql linguist-language=SQL linguist-detectable
+
+# sqlc output
+*.sql.go linguist-generated
+/internal/database/db.go linguist-generated
+/internal/database/models.go linguist-generated
+/internal/database/querier.go linguist-generated
+/internal/testdb/fixture/*.go linguist-generated
+
+# Bundled browser assets and third-party icons
+/view/assets/*.css linguist-generated
+/view/assets/*.js linguist-generated
+/view/assets/community/** linguist-vendored
+/view/assets/fonts/** linguist-vendored
+/view/assets/icons/** linguist-vendored
+/view/assets/tinymce/** linguist-vendored
+/view/assets/discord.svg linguist-vendored
+/view/assets/instagram.svg linguist-vendored
+/view/assets/whatsapp.svg linguist-vendored
+/vendor/** linguist-vendored
