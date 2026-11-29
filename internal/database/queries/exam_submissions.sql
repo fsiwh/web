@@ -1,41 +1,50 @@
 -- name: ExamAccountRole :one
-SELECT role FROM users WHERE id=sqlc.arg(id) AND active=1 AND verified=1 AND deleted_at IS NULL;
+SELECT role FROM users WHERE id = sqlc.arg(id) AND active = 1 AND verified = 1 AND deleted_at IS NULL;
 
 -- name: ExamLockSubmission :exec
-UPDATE submissions SET id=id WHERE id=sqlc.arg(id);
+UPDATE submissions SET id = id WHERE id = sqlc.arg(id);
 
 -- name: ExamSubmissionEntries :many
-SELECT id FROM exams WHERE request_id=sqlc.arg(submission_id) AND deleted_at IS NULL ORDER BY id;
+SELECT id FROM exams WHERE request_id = sqlc.arg(submission_id) AND deleted_at IS NULL ORDER BY id;
 
 -- name: ExamSubmissionHeader :one
-SELECT r.id,r.user_id,r.status,r.revision_of,r.created_at,r.submitted_at,r.reviewed_at,u.name
-FROM submissions r JOIN users u ON u.id=r.user_id WHERE r.id=sqlc.arg(id);
+SELECT r.id, r.user_id, r.status, r.created_at, r.submitted_at, r.reviewed_at, u.name
+FROM submissions AS r
+JOIN users AS u ON u.id = r.user_id
+WHERE r.id = sqlc.arg(id);
 
 -- name: ExamSubmissionDocuments :many
-SELECT a.id,a.module_id,m.name AS title,p.name AS program,a.version,a.exam_date,COALESCE(a.comment,'') AS comment,a.nbytes
-FROM exams a JOIN modules m ON m.id=a.module_id JOIN programs p ON p.id=m.program_id
-WHERE a.request_id=sqlc.arg(submission_id) AND a.deleted_at IS NULL ORDER BY a.id;
+SELECT a.id, a.module_id, m.name AS title, a.version, a.exam_date, COALESCE(a.comment, '') AS comment, a.nbytes
+FROM exams AS a
+JOIN modules AS m ON m.id = a.module_id
+WHERE a.request_id = sqlc.arg(submission_id) AND a.deleted_at IS NULL
+ORDER BY a.id;
 
 -- name: ExamSubmissions :many
-SELECT r.id,r.user_id,r.status,r.created_at,r.submitted_at,u.name,CAST(MIN(m.name) AS TEXT) AS title,
- COUNT(DISTINCT a.id) AS document_count,COUNT(DISTINCT m.name) AS module_count
-FROM submissions r JOIN users u ON u.id=r.user_id JOIN exams a ON a.request_id=r.id AND a.deleted_at IS NULL
-JOIN archive_placements b ON b.archive_id=a.id JOIN modules m ON m.id=b.module_id
-WHERE (CAST(sqlc.arg(reviewer) AS INTEGER) AND r.status!='draft') OR (NOT CAST(sqlc.arg(reviewer) AS INTEGER) AND r.user_id=sqlc.arg(user_id))
-GROUP BY r.id ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END,r.created_at DESC,r.id DESC;
+SELECT r.id, r.user_id, r.status, r.created_at, r.submitted_at, u.name, CAST(MIN(m.name) AS TEXT) AS title,
+       COUNT(DISTINCT a.id) AS document_count, COUNT(DISTINCT m.id) AS module_count
+FROM submissions AS r
+JOIN users AS u ON u.id = r.user_id
+JOIN exams AS a ON a.request_id = r.id AND a.deleted_at IS NULL
+JOIN modules AS m ON m.id = a.module_id
+WHERE (CAST(sqlc.arg(reviewer) AS INTEGER) AND r.status != 'draft')
+   OR (NOT CAST(sqlc.arg(reviewer) AS INTEGER) AND r.user_id = sqlc.arg(user_id))
+GROUP BY r.id
+ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END, r.created_at DESC, r.id DESC;
 
 -- name: ExamOwnedSubmissionStatus :one
-SELECT status FROM submissions WHERE id=sqlc.arg(id) AND user_id=sqlc.arg(user_id);
+SELECT status FROM submissions WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
 
 -- name: ExamMarkPending :exec
-UPDATE submissions SET status='pending',submitted_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=sqlc.arg(id);
+UPDATE submissions SET status = 'pending', submitted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = sqlc.arg(id);
 
 -- name: ExamQueueReviewerMail :exec
 INSERT OR IGNORE INTO jobs (kind, dedupe_key, payload)
 SELECT 'mail',
        'mail:exam_review:' || CAST(sqlc.arg(submission_id) AS TEXT) || ':' || u.id,
        json_object('type', 'exam_review', 'submission_id', CAST(sqlc.arg(submission_id) AS TEXT), 'user_id', u.id)
-FROM users u JOIN mail_subs p ON p.user_id = u.id
+FROM users AS u
+JOIN mail_subs AS p ON p.user_id = u.id
 WHERE u.active = 1 AND u.verified = 1 AND u.deleted_at IS NULL AND u.role IN ('admin', 'editor');
 
 -- name: ExamReviewState :one
@@ -45,7 +54,7 @@ SELECT status FROM submissions WHERE id = sqlc.arg(id);
 UPDATE exams SET is_latest = sqlc.arg(is_latest) WHERE id = sqlc.arg(id);
 
 -- name: ExamSetDecision :exec
-UPDATE submissions SET status=sqlc.arg(status),reviewed_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'),reviewed_by=sqlc.arg(user_id) WHERE id=sqlc.arg(id);
+UPDATE submissions SET status = sqlc.arg(status), reviewed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), reviewed_by = sqlc.arg(user_id) WHERE id = sqlc.arg(id);
 
 -- name: ExamQueueDecisionMail :exec
 INSERT INTO jobs (kind, dedupe_key, payload)
@@ -55,39 +64,42 @@ VALUES ('mail',
 ON CONFLICT(dedupe_key) DO UPDATE SET payload = excluded.payload, status = 'pending', attempts = 0;
 
 -- name: ExamEditTokenRows :many
-SELECT r.status,CAST(COALESCE(r.revision_of,'') AS TEXT) AS revision_of,COALESCE(r.reviewed_at,'') AS reviewed_at,
- CAST(COALESCE(r.reviewed_by,'') AS TEXT) AS reviewed_by,a.id,a.group_id,a.edit_version,a.is_latest,a.module_id,a.version,
- a.exam_date,COALESCE(a.comment,'') AS comment,a.checksum,a.nbytes,a.updated_at,p.module_id AS placement_module_id,p.version AS placement_version
-FROM submissions r JOIN exams a ON a.request_id=r.id AND a.deleted_at IS NULL JOIN archive_placements p ON p.archive_id=a.id
-WHERE r.id=sqlc.arg(id) ORDER BY a.id,p.module_id,p.version;
+SELECT r.status, COALESCE(r.reviewed_at, '') AS reviewed_at,
+       CAST(COALESCE(r.reviewed_by, '') AS TEXT) AS reviewed_by, a.id, a.group_id, a.edit_version, a.is_latest,
+       a.module_id, a.version, a.exam_date, COALESCE(a.comment, '') AS comment, a.checksum, a.nbytes, a.updated_at
+FROM submissions AS r
+JOIN exams AS a ON a.request_id = r.id AND a.deleted_at IS NULL
+WHERE r.id = sqlc.arg(id)
+ORDER BY a.id;
 
 -- name: ExamSubmissionStatus :one
-SELECT status FROM submissions WHERE id=sqlc.arg(id);
+SELECT status FROM submissions WHERE id = sqlc.arg(id);
 
 -- name: ExamEditableEntries :many
-SELECT id,is_latest FROM exams WHERE request_id=sqlc.arg(submission_id) AND deleted_at IS NULL ORDER BY id;
+SELECT id, is_latest FROM exams WHERE request_id = sqlc.arg(submission_id) AND deleted_at IS NULL ORDER BY id;
 
 -- name: ExamReplaceEntryPDF :exec
-UPDATE exams SET checksum=sqlc.arg(checksum),nbytes=sqlc.arg(nbytes),mime_type='application/pdf' WHERE id=sqlc.arg(id);
+UPDATE exams SET checksum = sqlc.arg(checksum), nbytes = sqlc.arg(nbytes), mime_type = 'application/pdf' WHERE id = sqlc.arg(id);
 
 -- name: ExamUpdateEntry :exec
-UPDATE exams SET module_id=sqlc.arg(module_id),version=sqlc.arg(version),exam_date=sqlc.arg(exam_date),comment=sqlc.narg(comment),
- updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=sqlc.arg(id);
+UPDATE exams SET module_id = sqlc.arg(module_id), version = sqlc.arg(version), exam_date = sqlc.arg(exam_date),
+                 comment = sqlc.narg(comment), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+WHERE id = sqlc.arg(id);
 
 -- name: ExamInsertSubmission :exec
-INSERT INTO submissions (id,user_id,revision_of) VALUES(sqlc.arg(id),sqlc.arg(user_id),sqlc.narg(revision_of));
+INSERT INTO submissions (id, user_id) VALUES (sqlc.arg(id), sqlc.arg(user_id));
 
 -- name: ExamSubmissionOwner :one
-SELECT user_id,status FROM submissions WHERE id=sqlc.arg(id);
+SELECT user_id, status FROM submissions WHERE id = sqlc.arg(id);
 
 -- name: ExamDeleteDraftDocuments :exec
-UPDATE exams SET deleted_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE request_id=sqlc.arg(submission_id) AND deleted_at IS NULL;
+UPDATE exams SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE request_id = sqlc.arg(submission_id) AND deleted_at IS NULL;
 
 -- name: ExamUpdateDraftDocuments :exec
-UPDATE exams SET module_id=sqlc.arg(module_id),version=sqlc.arg(version),exam_date=sqlc.arg(exam_date),comment=sqlc.narg(comment)
-WHERE request_id=sqlc.arg(submission_id) AND deleted_at IS NULL;
+UPDATE exams SET module_id = sqlc.arg(module_id), version = sqlc.arg(version), exam_date = sqlc.arg(exam_date), comment = sqlc.narg(comment)
+WHERE request_id = sqlc.arg(submission_id) AND deleted_at IS NULL;
 
 -- name: ExamInsertDraftDocument :exec
-INSERT INTO exams(id,group_id,user_id,module_id,version,exam_date,comment,edit_version,is_latest,access_key,mime_type,nbytes,checksum,request_id)
-VALUES(sqlc.arg(id),sqlc.arg(group_id),sqlc.arg(user_id),sqlc.arg(module_id),sqlc.arg(version),sqlc.arg(exam_date),sqlc.narg(comment),
- sqlc.arg(edit_version),0,sqlc.arg(access_key),'application/pdf',sqlc.arg(nbytes),sqlc.arg(checksum),sqlc.arg(submission_id));
+INSERT INTO exams (id, group_id, user_id, module_id, version, exam_date, comment, edit_version, is_latest, access_key, mime_type, nbytes, checksum, request_id)
+VALUES (sqlc.arg(id), sqlc.arg(group_id), sqlc.arg(user_id), sqlc.arg(module_id), sqlc.arg(version), sqlc.arg(exam_date), sqlc.narg(comment),
+        sqlc.arg(edit_version), 0, sqlc.arg(access_key), 'application/pdf', sqlc.arg(nbytes), sqlc.arg(checksum), sqlc.arg(submission_id));

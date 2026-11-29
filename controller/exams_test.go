@@ -28,9 +28,10 @@ func TestExamsDownloadRequiresLiveAuthenticatedSession(t *testing.T) {
 	storage := testobjects.New()
 	b, db := identityBrowserWithStorage(t, storage)
 	_, err := db.Exec(`
-INSERT INTO programs (id,name) VALUES (1,'Informatik (B. Sc.)');
-INSERT INTO versions (program_id,name) VALUES (1,'2023');
-INSERT INTO modules (id,program_id,name) VALUES (10,1,'Datenbanken');
+INSERT INTO programs (id,name,degree) VALUES (1,'Informatik','Bachelor');
+INSERT INTO regulations (id,program_id,year) VALUES (1,1,'2023');
+INSERT INTO modules (id,name) VALUES (10,'Datenbanken');
+INSERT INTO regulation_modules (regulation_id,module_id) VALUES (1,10);
 INSERT INTO users (id,email,name,password,active,verified) VALUES (1,'reader@council.example.invalid','Person','unused',1,1);
 INSERT INTO exams (id,group_id,user_id,module_id,version,exam_date,access_key,mime_type,nbytes,checksum) VALUES (100,100,1,10,'2023','2026-01-01','key','application/pdf',9,'checksum');`)
 	must(t, err)
@@ -84,7 +85,7 @@ func TestExamUploadAndReviewHTTPPolicy(t *testing.T) {
 	b.signInAs(1)
 	csrf := b.csrf
 	const create = "/exams/submissions/create"
-	program := publicRef(t, db, "study_programs", "1")
+	program := publicRef(t, db, "programs", "1")
 	module := publicRef(t, db, "modules", "10")
 	var checkPath string
 	for _, tc := range []struct {

@@ -26,9 +26,10 @@ func examsService(t *testing.T) (*Exams, *sql.DB) {
 	mustSucceed(t, err)
 	t.Cleanup(func() { db.Close() })
 	execFixture(t, db, `
-INSERT INTO programs (id,name) VALUES (1,'Informatik (B. Sc.)'),(2,'Informatik (M. Sc.)');
-INSERT INTO versions (program_id,name) VALUES (1,'2017'),(1,'2023'),(2,'2023');
-INSERT INTO modules (id,program_id,name,alias) VALUES (10,1,'Datenbanken','SQL'),(11,2,'Datenbanken II',NULL),(12,1,'Ohne Upload',NULL);
+INSERT INTO programs (id,name,degree) VALUES (1,'Informatik','Bachelor'),(2,'Informatik','Master');
+INSERT INTO regulations (id,program_id,year) VALUES (1,1,'2017'),(2,1,'2023'),(3,2,'2023');
+INSERT INTO modules (id,name,alias) VALUES (10,'Datenbanken','SQL'),(11,'Datenbanken II',''),(12,'Ohne Upload','');
+INSERT INTO regulation_modules (regulation_id,module_id) VALUES (1,10),(2,10),(3,11),(2,12);
 INSERT INTO users (id,email,name,password,active,verified) VALUES (1,'archive@council.example.invalid','Person','unused',1,1);
 INSERT INTO exams (id,group_id,user_id,module_id,version,exam_date,is_latest,access_key,mime_type,nbytes,checksum) VALUES
 (100,100,1,10,'2017','2024-01-01',0,'old','application/pdf',5,'checksum'),
@@ -37,6 +38,7 @@ INSERT INTO exams (id,group_id,user_id,module_id,version,exam_date,is_latest,acc
 (103,103,1,11,'2023','2025-01-01',1,'master','application/pdf',5,'checksum');`)
 	seedPublicIDs(t, db, "modules", "10", "11", "12")
 	seedPublicIDs(t, db, "programs", "1", "2")
+	seedPublicIDs(t, db, "regulations", "1", "2", "3")
 	seedPublicIDs(t, db, "documents", "100", "101", "102", "103")
 	seedPublicIDs(t, db, "users", "1")
 	storage := testobjects.New()

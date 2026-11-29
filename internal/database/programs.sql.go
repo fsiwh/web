@@ -9,61 +9,262 @@ import (
 	"context"
 )
 
+const addModuleRegulation = `-- name: AddModuleRegulation :exec
+INSERT OR IGNORE INTO regulation_modules (regulation_id, module_id)
+VALUES (?1, ?2)
+`
+
+type AddModuleRegulationParams struct {
+	RegulationID int64 `json:"regulation_id"`
+	ModuleID     int64 `json:"module_id"`
+}
+
+func (q *Queries) AddModuleRegulation(ctx context.Context, arg AddModuleRegulationParams) error {
+	_, err := q.db.ExecContext(ctx, addModuleRegulation, arg.RegulationID, arg.ModuleID)
+	return err
+}
+
+const clearModuleRegulations = `-- name: ClearModuleRegulations :exec
+DELETE FROM regulation_modules WHERE module_id = ?1
+`
+
+func (q *Queries) ClearModuleRegulations(ctx context.Context, moduleID int64) error {
+	_, err := q.db.ExecContext(ctx, clearModuleRegulations, moduleID)
+	return err
+}
+
+const createModule = `-- name: CreateModule :one
+INSERT INTO modules (id, name, alias)
+VALUES (?1, ?2, ?3)
+RETURNING id, name, alias
+`
+
+type CreateModuleParams struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Alias string `json:"alias"`
+}
+
+type CreateModuleRow struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Alias string `json:"alias"`
+}
+
+func (q *Queries) CreateModule(ctx context.Context, arg CreateModuleParams) (CreateModuleRow, error) {
+	row := q.db.QueryRowContext(ctx, createModule, arg.ID, arg.Name, arg.Alias)
+	var i CreateModuleRow
+	err := row.Scan(&i.ID, &i.Name, &i.Alias)
+	return i, err
+}
+
 const createProgram = `-- name: CreateProgram :one
-INSERT INTO programs (id, name) VALUES (?1, ?2) RETURNING id, name, created_at, updated_at, deleted_at
+INSERT INTO programs (id, name, degree)
+VALUES (?1, ?2, ?3)
+RETURNING id, name, degree
 `
 
 type CreateProgramParams struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Degree string `json:"degree"`
 }
 
-func (q *Queries) CreateProgram(ctx context.Context, arg CreateProgramParams) (Program, error) {
-	row := q.db.QueryRowContext(ctx, createProgram, arg.ID, arg.Name)
-	var i Program
+type CreateProgramRow struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Degree string `json:"degree"`
+}
+
+func (q *Queries) CreateProgram(ctx context.Context, arg CreateProgramParams) (CreateProgramRow, error) {
+	row := q.db.QueryRowContext(ctx, createProgram, arg.ID, arg.Name, arg.Degree)
+	var i CreateProgramRow
+	err := row.Scan(&i.ID, &i.Name, &i.Degree)
+	return i, err
+}
+
+const createRegulation = `-- name: CreateRegulation :one
+INSERT INTO regulations (id, program_id, year, po_url, handbook_url, active)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+RETURNING id, program_id, year, po_url, handbook_url, active
+`
+
+type CreateRegulationParams struct {
+	ID          int64  `json:"id"`
+	ProgramID   int64  `json:"program_id"`
+	Year        string `json:"year"`
+	PoUrl       string `json:"po_url"`
+	HandbookUrl string `json:"handbook_url"`
+	Active      int64  `json:"active"`
+}
+
+func (q *Queries) CreateRegulation(ctx context.Context, arg CreateRegulationParams) (Regulation, error) {
+	row := q.db.QueryRowContext(ctx, createRegulation,
+		arg.ID,
+		arg.ProgramID,
+		arg.Year,
+		arg.PoUrl,
+		arg.HandbookUrl,
+		arg.Active,
+	)
+	var i Regulation
 	err := row.Scan(
 		&i.ID,
-		&i.Name,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DeletedAt,
+		&i.ProgramID,
+		&i.Year,
+		&i.PoUrl,
+		&i.HandbookUrl,
+		&i.Active,
 	)
+	return i, err
+}
+
+const deleteModule = `-- name: DeleteModule :execrows
+UPDATE modules
+SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+WHERE id = ?1 AND deleted_at IS NULL
+`
+
+func (q *Queries) DeleteModule(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteModule, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteProgram = `-- name: DeleteProgram :execrows
+UPDATE programs
+SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+WHERE id = ?1 AND deleted_at IS NULL
+`
+
+func (q *Queries) DeleteProgram(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteProgram, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteRegulation = `-- name: DeleteRegulation :execrows
+DELETE FROM regulations WHERE id = ?1
+`
+
+func (q *Queries) DeleteRegulation(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteRegulation, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const getModule = `-- name: GetModule :one
+SELECT id, name, alias
+FROM modules
+WHERE id = ?1 AND deleted_at IS NULL
+`
+
+type GetModuleRow struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Alias string `json:"alias"`
+}
+
+func (q *Queries) GetModule(ctx context.Context, id int64) (GetModuleRow, error) {
+	row := q.db.QueryRowContext(ctx, getModule, id)
+	var i GetModuleRow
+	err := row.Scan(&i.ID, &i.Name, &i.Alias)
 	return i, err
 }
 
 const getProgram = `-- name: GetProgram :one
-SELECT id, name, created_at, updated_at, deleted_at FROM programs WHERE id = ?1 AND deleted_at IS NULL
+SELECT id, name, degree
+FROM programs
+WHERE id = ?1 AND deleted_at IS NULL
 `
 
-func (q *Queries) GetProgram(ctx context.Context, id int64) (Program, error) {
+type GetProgramRow struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Degree string `json:"degree"`
+}
+
+func (q *Queries) GetProgram(ctx context.Context, id int64) (GetProgramRow, error) {
 	row := q.db.QueryRowContext(ctx, getProgram, id)
-	var i Program
+	var i GetProgramRow
+	err := row.Scan(&i.ID, &i.Name, &i.Degree)
+	return i, err
+}
+
+const getRegulation = `-- name: GetRegulation :one
+SELECT r.id, r.program_id, p.name AS program_name, p.degree, r.year, r.po_url, r.handbook_url, r.active
+FROM regulations AS r
+JOIN programs AS p ON p.id = r.program_id AND p.deleted_at IS NULL
+WHERE r.id = ?1
+`
+
+type GetRegulationRow struct {
+	ID          int64  `json:"id"`
+	ProgramID   int64  `json:"program_id"`
+	ProgramName string `json:"program_name"`
+	Degree      string `json:"degree"`
+	Year        string `json:"year"`
+	PoUrl       string `json:"po_url"`
+	HandbookUrl string `json:"handbook_url"`
+	Active      int64  `json:"active"`
+}
+
+func (q *Queries) GetRegulation(ctx context.Context, id int64) (GetRegulationRow, error) {
+	row := q.db.QueryRowContext(ctx, getRegulation, id)
+	var i GetRegulationRow
 	err := row.Scan(
 		&i.ID,
-		&i.Name,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DeletedAt,
+		&i.ProgramID,
+		&i.ProgramName,
+		&i.Degree,
+		&i.Year,
+		&i.PoUrl,
+		&i.HandbookUrl,
+		&i.Active,
 	)
 	return i, err
 }
 
-const listProgramVersions = `-- name: ListProgramVersions :many
-SELECT pv.program_id, pv.name FROM versions pv
-JOIN programs p ON p.id = pv.program_id AND p.deleted_at IS NULL
-ORDER BY pv.name DESC, pv.program_id
+const listAllRegulationModules = `-- name: ListAllRegulationModules :many
+SELECT rm.module_id, rm.regulation_id, r.program_id, p.name AS program_name, p.degree, r.year
+FROM regulation_modules AS rm
+JOIN regulations AS r ON r.id = rm.regulation_id
+JOIN programs AS p ON p.id = r.program_id AND p.deleted_at IS NULL
+ORDER BY rm.module_id, p.name COLLATE NOCASE, p.degree, r.year DESC
 `
 
-func (q *Queries) ListProgramVersions(ctx context.Context) ([]Version, error) {
-	rows, err := q.db.QueryContext(ctx, listProgramVersions)
+type ListAllRegulationModulesRow struct {
+	ModuleID     int64  `json:"module_id"`
+	RegulationID int64  `json:"regulation_id"`
+	ProgramID    int64  `json:"program_id"`
+	ProgramName  string `json:"program_name"`
+	Degree       string `json:"degree"`
+	Year         string `json:"year"`
+}
+
+func (q *Queries) ListAllRegulationModules(ctx context.Context) ([]ListAllRegulationModulesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAllRegulationModules)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Version
+	var items []ListAllRegulationModulesRow
 	for rows.Next() {
-		var i Version
-		if err := rows.Scan(&i.ProgramID, &i.Name); err != nil {
+		var i ListAllRegulationModulesRow
+		if err := rows.Scan(
+			&i.ModuleID,
+			&i.RegulationID,
+			&i.ProgramID,
+			&i.ProgramName,
+			&i.Degree,
+			&i.Year,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -75,4 +276,227 @@ func (q *Queries) ListProgramVersions(ctx context.Context) ([]Version, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const listModuleRegulations = `-- name: ListModuleRegulations :many
+SELECT regulation_id
+FROM regulation_modules
+WHERE module_id = ?1
+ORDER BY regulation_id
+`
+
+func (q *Queries) ListModuleRegulations(ctx context.Context, moduleID int64) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listModuleRegulations, moduleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var regulation_id int64
+		if err := rows.Scan(&regulation_id); err != nil {
+			return nil, err
+		}
+		items = append(items, regulation_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModules = `-- name: ListModules :many
+SELECT id, name, alias
+FROM modules
+WHERE deleted_at IS NULL
+ORDER BY name COLLATE NOCASE, id
+`
+
+type ListModulesRow struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Alias string `json:"alias"`
+}
+
+func (q *Queries) ListModules(ctx context.Context) ([]ListModulesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listModules)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListModulesRow
+	for rows.Next() {
+		var i ListModulesRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Alias); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPrograms = `-- name: ListPrograms :many
+SELECT id, name, degree
+FROM programs
+WHERE deleted_at IS NULL
+ORDER BY name COLLATE NOCASE, degree, id
+`
+
+type ListProgramsRow struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Degree string `json:"degree"`
+}
+
+func (q *Queries) ListPrograms(ctx context.Context) ([]ListProgramsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPrograms)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProgramsRow
+	for rows.Next() {
+		var i ListProgramsRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Degree); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRegulations = `-- name: ListRegulations :many
+SELECT r.id, r.program_id, p.name AS program_name, p.degree, r.year, r.po_url, r.handbook_url, r.active
+FROM regulations AS r
+JOIN programs AS p ON p.id = r.program_id AND p.deleted_at IS NULL
+ORDER BY p.name COLLATE NOCASE, p.degree, r.year DESC, r.id
+`
+
+type ListRegulationsRow struct {
+	ID          int64  `json:"id"`
+	ProgramID   int64  `json:"program_id"`
+	ProgramName string `json:"program_name"`
+	Degree      string `json:"degree"`
+	Year        string `json:"year"`
+	PoUrl       string `json:"po_url"`
+	HandbookUrl string `json:"handbook_url"`
+	Active      int64  `json:"active"`
+}
+
+func (q *Queries) ListRegulations(ctx context.Context) ([]ListRegulationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRegulations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRegulationsRow
+	for rows.Next() {
+		var i ListRegulationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProgramID,
+			&i.ProgramName,
+			&i.Degree,
+			&i.Year,
+			&i.PoUrl,
+			&i.HandbookUrl,
+			&i.Active,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateModule = `-- name: UpdateModule :execrows
+UPDATE modules
+SET name = ?1, alias = ?2
+WHERE id = ?3 AND deleted_at IS NULL
+`
+
+type UpdateModuleParams struct {
+	Name  string `json:"name"`
+	Alias string `json:"alias"`
+	ID    int64  `json:"id"`
+}
+
+func (q *Queries) UpdateModule(ctx context.Context, arg UpdateModuleParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateModule, arg.Name, arg.Alias, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateProgram = `-- name: UpdateProgram :execrows
+UPDATE programs
+SET name = ?1, degree = ?2
+WHERE id = ?3 AND deleted_at IS NULL
+`
+
+type UpdateProgramParams struct {
+	Name   string `json:"name"`
+	Degree string `json:"degree"`
+	ID     int64  `json:"id"`
+}
+
+func (q *Queries) UpdateProgram(ctx context.Context, arg UpdateProgramParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateProgram, arg.Name, arg.Degree, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateRegulation = `-- name: UpdateRegulation :execrows
+UPDATE regulations
+SET program_id = ?1, year = ?2, po_url = ?3,
+    handbook_url = ?4, active = ?5
+WHERE id = ?6
+`
+
+type UpdateRegulationParams struct {
+	ProgramID   int64  `json:"program_id"`
+	Year        string `json:"year"`
+	PoUrl       string `json:"po_url"`
+	HandbookUrl string `json:"handbook_url"`
+	Active      int64  `json:"active"`
+	ID          int64  `json:"id"`
+}
+
+func (q *Queries) UpdateRegulation(ctx context.Context, arg UpdateRegulationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateRegulation,
+		arg.ProgramID,
+		arg.Year,
+		arg.PoUrl,
+		arg.HandbookUrl,
+		arg.Active,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

@@ -10,11 +10,9 @@ import (
 )
 
 const examAccountQualification = `-- name: ExamAccountQualification :one
-SELECT p.id, COALESCE(sp.name, p.name) AS program, COALESCE(pq.degree, '') AS degree
+SELECT p.id, p.name AS program, p.degree
 FROM users AS u
 JOIN programs AS p ON p.id = u.program_id AND p.deleted_at IS NULL
-LEFT JOIN program_qualifications AS pq ON pq.legacy_program_id = p.id
-LEFT JOIN study_programs AS sp ON sp.id = pq.study_program_id
 WHERE u.id = ?1
 `
 
@@ -31,100 +29,26 @@ func (q *Queries) ExamAccountQualification(ctx context.Context, userID int64) (E
 	return i, err
 }
 
-const examAddAssignment = `-- name: ExamAddAssignment :exec
-INSERT OR IGNORE INTO exam_modules (archive_id, module_id, version)
-VALUES (?1, ?2, ?3)
-`
-
-type ExamAddAssignmentParams struct {
-	EntryID  int64  `json:"entry_id"`
-	ModuleID int64  `json:"module_id"`
-	Version  string `json:"version"`
-}
-
-func (q *Queries) ExamAddAssignment(ctx context.Context, arg ExamAddAssignmentParams) error {
-	_, err := q.db.ExecContext(ctx, examAddAssignment, arg.EntryID, arg.ModuleID, arg.Version)
-	return err
-}
-
-const examAssignments = `-- name: ExamAssignments :many
-SELECT b.module_id, p.id AS program_id, b.version, m.name AS title,
-       COALESCE(sp.name, p.name) AS program, COALESCE(pq.degree, '') AS degree
-FROM archive_placements AS b
-JOIN modules AS m ON m.id = b.module_id
-JOIN programs AS p ON p.id = m.program_id
-LEFT JOIN program_qualifications AS pq ON pq.legacy_program_id = p.id
-LEFT JOIN study_programs AS sp ON sp.id = pq.study_program_id
-WHERE b.archive_id = ?1
-ORDER BY m.name, p.name, b.version
-`
-
-type ExamAssignmentsRow struct {
-	ModuleID  int64  `json:"module_id"`
-	ProgramID int64  `json:"program_id"`
-	Version   string `json:"version"`
-	Title     string `json:"title"`
-	Program   string `json:"program"`
-	Degree    string `json:"degree"`
-}
-
-func (q *Queries) ExamAssignments(ctx context.Context, entryID int64) ([]ExamAssignmentsRow, error) {
-	rows, err := q.db.QueryContext(ctx, examAssignments, entryID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ExamAssignmentsRow
-	for rows.Next() {
-		var i ExamAssignmentsRow
-		if err := rows.Scan(
-			&i.ModuleID,
-			&i.ProgramID,
-			&i.Version,
-			&i.Title,
-			&i.Program,
-			&i.Degree,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const examCheckPlacement = `-- name: ExamCheckPlacement :one
 SELECT CAST(1 AS INTEGER)
 FROM modules AS m
-JOIN programs AS p ON p.id = m.program_id AND p.deleted_at IS NULL
-JOIN versions AS v ON v.program_id = p.id AND v.name = ?1
-WHERE m.id = ?2 AND m.deleted_at IS NULL
+JOIN regulation_modules AS rm ON rm.module_id = m.id
+JOIN regulations AS r ON r.id = rm.regulation_id
+JOIN programs AS p ON p.id = r.program_id AND p.deleted_at IS NULL
+WHERE m.id = ?1 AND m.deleted_at IS NULL AND r.year = ?2
+LIMIT 1
 `
 
 type ExamCheckPlacementParams struct {
-	Version  string `json:"version"`
 	ModuleID int64  `json:"module_id"`
+	Version  string `json:"version"`
 }
 
 func (q *Queries) ExamCheckPlacement(ctx context.Context, arg ExamCheckPlacementParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, examCheckPlacement, arg.Version, arg.ModuleID)
+	row := q.db.QueryRowContext(ctx, examCheckPlacement, arg.ModuleID, arg.Version)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
-}
-
-const examDeleteAssignments = `-- name: ExamDeleteAssignments :exec
-DELETE FROM exam_modules WHERE archive_id = ?1
-`
-
-func (q *Queries) ExamDeleteAssignments(ctx context.Context, entryID int64) error {
-	_, err := q.db.ExecContext(ctx, examDeleteAssignments, entryID)
-	return err
 }
 
 const examPreferences = `-- name: ExamPreferences :one

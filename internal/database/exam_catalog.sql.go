@@ -9,82 +9,126 @@ import (
 	"context"
 )
 
+const examCatalogOptions = `-- name: ExamCatalogOptions :many
+SELECT m.id AS module_id, m.name AS module_name, p.id AS program_id, p.name AS program_name,
+       p.degree, r.year
+FROM regulation_modules AS rm
+JOIN modules AS m ON m.id = rm.module_id AND m.deleted_at IS NULL
+JOIN regulations AS r ON r.id = rm.regulation_id
+JOIN programs AS p ON p.id = r.program_id AND p.deleted_at IS NULL
+ORDER BY m.name COLLATE NOCASE, p.name COLLATE NOCASE, p.degree, r.year DESC
+`
+
+type ExamCatalogOptionsRow struct {
+	ModuleID    int64  `json:"module_id"`
+	ModuleName  string `json:"module_name"`
+	ProgramID   int64  `json:"program_id"`
+	ProgramName string `json:"program_name"`
+	Degree      string `json:"degree"`
+	Year        string `json:"year"`
+}
+
+func (q *Queries) ExamCatalogOptions(ctx context.Context) ([]ExamCatalogOptionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, examCatalogOptions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExamCatalogOptionsRow
+	for rows.Next() {
+		var i ExamCatalogOptionsRow
+		if err := rows.Scan(
+			&i.ModuleID,
+			&i.ModuleName,
+			&i.ProgramID,
+			&i.ProgramName,
+			&i.Degree,
+			&i.Year,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const examCatalogPage = `-- name: ExamCatalogPage :many
 WITH entries AS (
- SELECT a.id,b.module_id,p.id AS program_id,b.version,a.exam_date,a.comment,a.nbytes,m.name AS title,m.alias,
-        COALESCE(sp.name,p.name) AS program_name,COALESCE(pq.degree,'') AS explicit_degree,
-        CAST((SELECT original.user_id FROM exams original WHERE original.group_id=a.group_id ORDER BY original.edit_version,original.id LIMIT 1) AS INTEGER) AS owner_id
- FROM exams a JOIN archive_placements b ON b.archive_id=a.id
- JOIN modules m ON m.id=b.module_id AND m.deleted_at IS NULL
- JOIN programs p ON p.id=m.program_id AND p.deleted_at IS NULL
- LEFT JOIN program_qualifications pq ON pq.legacy_program_id=p.id
- LEFT JOIN study_programs sp ON sp.id=pq.study_program_id
- WHERE a.is_latest=1 AND a.deleted_at IS NULL AND a.mime_type='application/pdf'
- AND (a.request_id IS NULL OR EXISTS(SELECT 1 FROM submissions r WHERE r.id=a.request_id AND r.status='approved'))
-), normalized AS (
- SELECT id, module_id, program_id, version, exam_date, comment, nbytes, title, alias, program_name, explicit_degree, owner_id, CAST(CASE WHEN CAST(?2 AS INTEGER) THEN CAST(id AS TEXT) ELSE title END AS TEXT) AS group_key,
-        CAST(CASE WHEN explicit_degree!='' THEN lower(explicit_degree)
-                  WHEN substr(program_name,-9)=' (B. Sc.)' OR substr(program_name,-8)=' (B.Sc.)' THEN 'bachelor'
-                  WHEN substr(program_name,-9)=' (M. Sc.)' OR substr(program_name,-8)=' (M.Sc.)' THEN 'master'
-                  ELSE '' END AS TEXT) AS degree
- FROM entries
+    SELECT e.id, e.module_id, p.id AS program_id, r.year AS version, e.exam_date, e.comment, e.nbytes,
+           m.name AS title, m.alias, p.name AS program_name, lower(p.degree) AS degree,
+           CAST((SELECT o.user_id FROM exams AS o WHERE o.group_id = e.group_id ORDER BY o.edit_version, o.id LIMIT 1) AS INTEGER) AS owner_id
+    FROM exams AS e
+    JOIN modules AS m ON m.id = e.module_id AND m.deleted_at IS NULL
+    JOIN regulation_modules AS rm ON rm.module_id = m.id
+    JOIN regulations AS r ON r.id = rm.regulation_id AND r.year = e.version
+    JOIN programs AS p ON p.id = r.program_id AND p.deleted_at IS NULL
+    WHERE e.is_latest = 1 AND e.deleted_at IS NULL AND e.mime_type = 'application/pdf'
+      AND (e.request_id IS NULL OR EXISTS (SELECT 1 FROM submissions AS s WHERE s.id = e.request_id AND s.status = 'approved'))
 ), matching AS (
- SELECT id, module_id, program_id, version, exam_date, comment, nbytes, title, alias, program_name, explicit_degree, owner_id, group_key, degree FROM normalized
- WHERE (NOT CAST(?2 AS INTEGER) OR title=CAST(?3 AS TEXT))
- AND (CAST(?4 AS TEXT)='[]' OR program_id IN (SELECT CAST(value AS INTEGER) FROM json_each(CAST(?4 AS TEXT))))
- AND (CAST(?5 AS TEXT)='[]' OR degree IN (SELECT value FROM json_each(CAST(?5 AS TEXT))))
- AND (CAST(?6 AS TEXT)='[]' OR version IN (SELECT value FROM json_each(CAST(?6 AS TEXT))))
- AND (CAST(?7 AS TEXT)='' OR instr(lower(title||' '||COALESCE(comment,'')||' '||COALESCE(alias,'')),CAST(?7 AS TEXT))>0)
+    SELECT id, module_id, program_id, version, exam_date, comment, nbytes, title, alias, program_name, degree, owner_id, CAST(CASE WHEN CAST(?2 AS INTEGER) THEN CAST(id AS TEXT) ELSE CAST(module_id AS TEXT) END AS TEXT) AS group_key
+    FROM entries
+    WHERE (NOT CAST(?2 AS INTEGER) OR module_id = CAST(?3 AS INTEGER))
+      AND (CAST(?4 AS TEXT) = '[]' OR program_name IN (SELECT value FROM json_each(CAST(?4 AS TEXT))))
+      AND (CAST(?5 AS TEXT) = '[]' OR degree IN (SELECT value FROM json_each(CAST(?5 AS TEXT))))
+      AND (CAST(?6 AS TEXT) = '[]' OR version IN (SELECT value FROM json_each(CAST(?6 AS TEXT))))
+      AND (CAST(?7 AS TEXT) = '' OR instr(lower(title || ' ' || COALESCE(comment, '') || ' ' || alias), CAST(?7 AS TEXT)) > 0)
 ), ranked AS (
- SELECT group_key,
-        CAST(row_number() OVER (ORDER BY MAX(exam_date) DESC,MAX(id) DESC,group_key) AS INTEGER) AS position,
-        CAST(count(*) OVER () AS INTEGER) AS total
- FROM matching GROUP BY group_key
+    SELECT group_key,
+           CAST(row_number() OVER (ORDER BY MAX(exam_date) DESC, MAX(id) DESC, group_key) AS INTEGER) AS position,
+           CAST(count(*) OVER () AS INTEGER) AS total
+    FROM matching
+    GROUP BY group_key
 ), selected AS (
- SELECT group_key, position, total, min(CAST(?8 AS INTEGER)-1,(total-1)/CAST(?1 AS INTEGER))*CAST(?1 AS INTEGER) AS page_start
- FROM ranked
+    SELECT group_key, position, total, min(CAST(?8 AS INTEGER) - 1, (total - 1) / CAST(?1 AS INTEGER)) * CAST(?1 AS INTEGER) AS page_start
+    FROM ranked
 )
-SELECT m.id,m.module_id,m.program_id,m.version,m.exam_date,m.comment,m.nbytes,m.title,m.alias,
-       m.program_name,m.explicit_degree,m.degree,m.owner_id,s.total
-FROM matching m JOIN selected s ON s.group_key=m.group_key
-WHERE s.position>s.page_start AND s.position<=s.page_start+CAST(?1 AS INTEGER)
-ORDER BY s.position,m.exam_date DESC,m.id DESC,m.module_id
+SELECT m.id, m.module_id, m.program_id, m.version, m.exam_date, m.comment, m.nbytes,
+       m.title, m.alias, m.program_name, m.degree, m.owner_id, s.total
+FROM matching AS m
+JOIN selected AS s ON s.group_key = m.group_key
+WHERE s.position > s.page_start AND s.position <= s.page_start + CAST(?1 AS INTEGER)
+ORDER BY s.position, m.exam_date DESC, m.id DESC, m.program_name, m.version DESC
 `
 
 type ExamCatalogPageParams struct {
-	PageSize    int64  `json:"page_size"`
-	ByDocument  int64  `json:"by_document"`
-	ModuleTitle string `json:"module_title"`
-	ProgramIds  string `json:"program_ids"`
-	Degrees     string `json:"degrees"`
-	Versions    string `json:"versions"`
-	Search      string `json:"search"`
-	Page        int64  `json:"page"`
+	PageSize     int64  `json:"page_size"`
+	ByDocument   int64  `json:"by_document"`
+	ModuleID     int64  `json:"module_id"`
+	ProgramNames string `json:"program_names"`
+	Degrees      string `json:"degrees"`
+	Versions     string `json:"versions"`
+	Search       string `json:"search"`
+	Page         int64  `json:"page"`
 }
 
 type ExamCatalogPageRow struct {
-	ID             int64   `json:"id"`
-	ModuleID       int64   `json:"module_id"`
-	ProgramID      int64   `json:"program_id"`
-	Version        string  `json:"version"`
-	ExamDate       string  `json:"exam_date"`
-	Comment        *string `json:"comment"`
-	Nbytes         int64   `json:"nbytes"`
-	Title          string  `json:"title"`
-	Alias          *string `json:"alias"`
-	ProgramName    string  `json:"program_name"`
-	ExplicitDegree string  `json:"explicit_degree"`
-	Degree         string  `json:"degree"`
-	OwnerID        int64   `json:"owner_id"`
-	Total          int64   `json:"total"`
+	ID          int64   `json:"id"`
+	ModuleID    int64   `json:"module_id"`
+	ProgramID   int64   `json:"program_id"`
+	Version     string  `json:"version"`
+	ExamDate    string  `json:"exam_date"`
+	Comment     *string `json:"comment"`
+	Nbytes      int64   `json:"nbytes"`
+	Title       string  `json:"title"`
+	Alias       string  `json:"alias"`
+	ProgramName string  `json:"program_name"`
+	Degree      string  `json:"degree"`
+	OwnerID     int64   `json:"owner_id"`
+	Total       int64   `json:"total"`
 }
 
 func (q *Queries) ExamCatalogPage(ctx context.Context, arg ExamCatalogPageParams) ([]ExamCatalogPageRow, error) {
 	rows, err := q.db.QueryContext(ctx, examCatalogPage,
 		arg.PageSize,
 		arg.ByDocument,
-		arg.ModuleTitle,
-		arg.ProgramIds,
+		arg.ModuleID,
+		arg.ProgramNames,
 		arg.Degrees,
 		arg.Versions,
 		arg.Search,
@@ -108,7 +152,6 @@ func (q *Queries) ExamCatalogPage(ctx context.Context, arg ExamCatalogPageParams
 			&i.Title,
 			&i.Alias,
 			&i.ProgramName,
-			&i.ExplicitDegree,
 			&i.Degree,
 			&i.OwnerID,
 			&i.Total,
@@ -126,65 +169,10 @@ func (q *Queries) ExamCatalogPage(ctx context.Context, arg ExamCatalogPageParams
 	return items, nil
 }
 
-const examCatalogPrograms = `-- name: ExamCatalogPrograms :many
-SELECT DISTINCT m.program_id FROM modules m JOIN programs p ON p.id=m.program_id AND p.deleted_at IS NULL
-WHERE m.deleted_at IS NULL
-`
-
-func (q *Queries) ExamCatalogPrograms(ctx context.Context) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, examCatalogPrograms)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var program_id int64
-		if err := rows.Scan(&program_id); err != nil {
-			return nil, err
-		}
-		items = append(items, program_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const examCatalogVersions = `-- name: ExamCatalogVersions :many
-SELECT pv.name FROM versions pv JOIN programs p ON p.id=pv.program_id AND p.deleted_at IS NULL
-UNION SELECT version FROM archive_placements
-`
-
-func (q *Queries) ExamCatalogVersions(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, examCatalogVersions)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		items = append(items, name)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const examModuleTitle = `-- name: ExamModuleTitle :one
-SELECT m.name FROM modules m JOIN programs p ON p.id=m.program_id AND p.deleted_at IS NULL
-WHERE m.id=?1 AND m.deleted_at IS NULL
+SELECT m.name
+FROM modules AS m
+WHERE m.id = ?1 AND m.deleted_at IS NULL
 `
 
 func (q *Queries) ExamModuleTitle(ctx context.Context, id int64) (string, error) {
@@ -192,90 +180,4 @@ func (q *Queries) ExamModuleTitle(ctx context.Context, id int64) (string, error)
 	var name string
 	err := row.Scan(&name)
 	return name, err
-}
-
-const examQualifications = `-- name: ExamQualifications :many
-SELECT p.id,p.name,pq.study_program_id,COALESCE(sp.name,p.name) AS label,COALESCE(pq.degree,'') AS degree
-FROM programs p LEFT JOIN program_qualifications pq ON pq.legacy_program_id=p.id
-LEFT JOIN study_programs sp ON sp.id=pq.study_program_id WHERE p.deleted_at IS NULL
-`
-
-type ExamQualificationsRow struct {
-	ID             int64  `json:"id"`
-	Name           string `json:"name"`
-	StudyProgramID *int64 `json:"study_program_id"`
-	Label          string `json:"label"`
-	Degree         string `json:"degree"`
-}
-
-func (q *Queries) ExamQualifications(ctx context.Context) ([]ExamQualificationsRow, error) {
-	rows, err := q.db.QueryContext(ctx, examQualifications)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ExamQualificationsRow
-	for rows.Next() {
-		var i ExamQualificationsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.StudyProgramID,
-			&i.Label,
-			&i.Degree,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const examStudyProgramID = `-- name: ExamStudyProgramID :one
-SELECT study_program_id FROM program_qualifications WHERE legacy_program_id=?1
-`
-
-func (q *Queries) ExamStudyProgramID(ctx context.Context, legacyID int64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, examStudyProgramID, legacyID)
-	var study_program_id int64
-	err := row.Scan(&study_program_id)
-	return study_program_id, err
-}
-
-const listPublishedExamVersions = `-- name: ListPublishedExamVersions :many
-SELECT DISTINCT b.version
-FROM exams a JOIN archive_placements b ON b.archive_id = a.id
-JOIN modules m ON m.id = b.module_id AND m.deleted_at IS NULL
-JOIN programs p ON p.id = m.program_id AND p.deleted_at IS NULL
-WHERE a.is_latest = 1 AND a.deleted_at IS NULL AND a.mime_type = 'application/pdf'
-  AND (a.request_id IS NULL OR EXISTS (SELECT 1 FROM submissions r WHERE r.id = a.request_id AND r.status = 'approved'))
-`
-
-func (q *Queries) ListPublishedExamVersions(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listPublishedExamVersions)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var version string
-		if err := rows.Scan(&version); err != nil {
-			return nil, err
-		}
-		items = append(items, version)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }

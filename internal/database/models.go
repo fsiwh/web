@@ -13,12 +13,6 @@ type Album struct {
 	DeletedAt *string `json:"deleted_at"`
 }
 
-type ArchivePlacement struct {
-	ArchiveID int64  `json:"archive_id"`
-	ModuleID  int64  `json:"module_id"`
-	Version   string `json:"version"`
-}
-
 type Audit struct {
 	ID          int64  `json:"id"`
 	OccurredAt  string `json:"occurred_at"`
@@ -105,12 +99,6 @@ type Exam struct {
 	RequestID   *string `json:"request_id"`
 }
 
-type ExamModule struct {
-	ArchiveID int64  `json:"archive_id"`
-	ModuleID  int64  `json:"module_id"`
-	Version   string `json:"version"`
-}
-
 type ExamPref struct {
 	UserID   int64  `json:"user_id"`
 	Programs string `json:"programs"`
@@ -161,9 +149,8 @@ type Member struct {
 
 type Module struct {
 	ID        int64   `json:"id"`
-	ProgramID int64   `json:"program_id"`
 	Name      string  `json:"name"`
-	Alias     *string `json:"alias"`
+	Alias     string  `json:"alias"`
 	CreatedAt string  `json:"created_at"`
 	UpdatedAt string  `json:"updated_at"`
 	DeletedAt *string `json:"deleted_at"`
@@ -214,15 +201,10 @@ type PostVote struct {
 type Program struct {
 	ID        int64   `json:"id"`
 	Name      string  `json:"name"`
+	Degree    string  `json:"degree"`
 	CreatedAt string  `json:"created_at"`
 	UpdatedAt string  `json:"updated_at"`
 	DeletedAt *string `json:"deleted_at"`
-}
-
-type ProgramQualification struct {
-	LegacyProgramID int64  `json:"legacy_program_id"`
-	StudyProgramID  int64  `json:"study_program_id"`
-	Degree          string `json:"degree"`
 }
 
 type PublicAlbum struct {
@@ -268,6 +250,20 @@ type RefUserRole struct {
 	Role string `json:"role"`
 }
 
+type Regulation struct {
+	ID          int64  `json:"id"`
+	ProgramID   int64  `json:"program_id"`
+	Year        string `json:"year"`
+	PoUrl       string `json:"po_url"`
+	HandbookUrl string `json:"handbook_url"`
+	Active      int64  `json:"active"`
+}
+
+type RegulationModule struct {
+	RegulationID int64 `json:"regulation_id"`
+	ModuleID     int64 `json:"module_id"`
+}
+
 type Role struct {
 	ID             string `json:"id"`
 	GroupName      string `json:"group_name"`
@@ -289,11 +285,6 @@ type Session struct {
 type Setting struct {
 	ID   int64  `json:"id"`
 	Data string `json:"data"`
-}
-
-type StudyProgram struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
 }
 
 type Submission struct {
@@ -341,9 +332,4 @@ type User struct {
 	PublicEmail          string  `json:"public_email"`
 	PublicName           string  `json:"public_name"`
 	InvitationPending    int64   `json:"invitation_pending"`
-}
-
-type Version struct {
-	ProgramID int64  `json:"program_id"`
-	Name      string `json:"name"`
 }

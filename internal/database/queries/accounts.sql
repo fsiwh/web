@@ -32,10 +32,9 @@ RETURNING user_id;
 
 -- name: ListAccountDirectory :many
 SELECT u.id, u.name, lower(u.email) AS email, u.role, COALESCE(p.name, '') AS program,
-       COALESCE(pq.degree, '') AS degree, u.active, u.verified, u.invitation_pending
+       COALESCE(p.degree, '') AS degree, u.active, u.verified, u.invitation_pending
 FROM users u
 LEFT JOIN programs p ON p.id = u.program_id
-LEFT JOIN program_qualifications pq ON pq.legacy_program_id = p.id
 WHERE u.deleted_at IS NULL
 ORDER BY u.name COLLATE NOCASE, u.id;
 
@@ -43,29 +42,26 @@ ORDER BY u.name COLLATE NOCASE, u.id;
 SELECT id, name FROM users WHERE id = ? AND private = 0 AND deleted_at IS NULL;
 
 -- name: ListAccountStudyPrograms :many
-SELECT DISTINCT pub.public_id, sp.name
-FROM study_programs sp
-JOIN program_qualifications pq ON pq.study_program_id = sp.id
-JOIN programs p ON p.id = pq.legacy_program_id AND p.deleted_at IS NULL
-JOIN public_ids pub ON pub.namespace = 'study_programs' AND pub.record_id = CAST(sp.id AS TEXT) AND pub.retired = 0
-ORDER BY sp.name COLLATE NOCASE, sp.id;
+SELECT pub.public_id, p.name
+FROM (SELECT MIN(id) AS id, name FROM programs WHERE deleted_at IS NULL GROUP BY name) p
+JOIN public_ids pub ON pub.namespace = 'programs' AND pub.record_id = CAST(p.id AS TEXT) AND pub.retired = 0
+ORDER BY p.name COLLATE NOCASE, p.id;
 
 -- name: GetAccountQualification :one
-SELECT p.id FROM public_ids pub
-JOIN program_qualifications pq ON CAST(pq.study_program_id AS TEXT) = pub.record_id
-JOIN programs p ON p.id = pq.legacy_program_id AND p.deleted_at IS NULL
-WHERE pub.namespace = 'study_programs' AND pub.public_id = sqlc.arg(public_id) AND pub.retired = 0
-  AND lower(pq.degree) = sqlc.arg(degree)
+SELECT p.id
+FROM public_ids pub
+JOIN programs ref ON CAST(ref.id AS TEXT) = pub.record_id
+JOIN programs p ON p.name = ref.name AND lower(p.degree) = sqlc.arg(degree) AND p.deleted_at IS NULL
+WHERE pub.namespace = 'programs' AND pub.public_id = sqlc.arg(public_id) AND pub.retired = 0
 ORDER BY p.id LIMIT 1;
 
 -- name: ListAccountProgramVersions :many
-SELECT DISTINCT pv.name FROM versions pv
-JOIN programs p ON p.id = pv.program_id AND p.deleted_at IS NULL
-JOIN program_qualifications pq ON pq.legacy_program_id = p.id
-ORDER BY pv.name DESC;
+SELECT DISTINCT r.year FROM regulations r
+JOIN programs p ON p.id = r.program_id AND p.deleted_at IS NULL
+ORDER BY r.year DESC;
 
 -- name: HasAccountProgramVersion :one
-SELECT EXISTS(SELECT 1 FROM versions WHERE program_id = sqlc.arg(program_id) AND name = sqlc.arg(name));
+SELECT EXISTS(SELECT 1 FROM regulations WHERE program_id = sqlc.arg(program_id) AND year = sqlc.arg(name));
 
 -- name: AccountEmailInUse :one
 SELECT EXISTS(SELECT 1 FROM users WHERE lower(email) = lower(sqlc.arg(email)));

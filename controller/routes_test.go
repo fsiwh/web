@@ -34,16 +34,16 @@ func TestRetiredSensitiveRoutesReturnNotFound(t *testing.T) {
 func TestConcreteRoutePolicies(t *testing.T) {
 	c, db := testApplication(t)
 	b := serveBrowser(t, c)
-	for _, path := range []string{"/documents/AAAAAAAAAAA", "/posts/create", "/posts/AAAAAAAAAAA/edit", "/events/create", "/exams/settings", "/exams/documents/AAAAAAAAAAA", "/exams/submissions", "/admin/settings/identity", "/admin/roles/create", "/admin/submissions/AAAAAAAAAAA/review"} {
+	for _, path := range []string{"/documents/AAAAAAAAAAA", "/posts/create", "/posts/AAAAAAAAAAA/edit", "/events/create", "/exams/settings", "/exams/documents/AAAAAAAAAAA", "/exams/submissions", "/admin/settings/identity", "/admin/roles/create", "/admin/submissions/AAAAAAAAAAA/review", "/admin/programs", "/admin/regulations", "/admin/modules"} {
 		b.expectGet(path, 303, headerIs("Location", "/login"))
 	}
 	b.login()
-	for _, path := range []string{"/logout", "/posts/create", "/events/create", "/exams/settings", "/exams/submissions/create", "/admin/settings/identity", "/admin/users/create", "/admin/roles/create", "/admin/meetings/create", "/admin/submissions/AAAAAAAAAAA/review", "/admin/users/AAAAAAAAAAA/confirm"} {
+	for _, path := range []string{"/logout", "/posts/create", "/events/create", "/exams/settings", "/exams/submissions/create", "/admin/settings/identity", "/admin/users/create", "/admin/roles/create", "/admin/meetings/create", "/admin/programs/create", "/admin/regulations/create", "/admin/modules/create", "/admin/submissions/AAAAAAAAAAA/review", "/admin/users/AAAAAAAAAAA/confirm"} {
 		b.expectPost(path, url.Values{}, 403)
 	}
 	setFixtureRole(t, db, 900, "editor")
 
-	for _, path := range []string{"/admin/settings", "/admin/settings/identity", "/admin/settings/legal", "/admin/roles", "/admin/roles/create", "/admin/meetings", "/admin/meetings/create", "/admin/audit", "/admin/submissions"} {
+	for _, path := range []string{"/admin/settings", "/admin/settings/identity", "/admin/settings/legal", "/admin/roles", "/admin/roles/create", "/admin/meetings", "/admin/meetings/create", "/admin/programs", "/admin/programs/create", "/admin/regulations", "/admin/regulations/create", "/admin/modules", "/admin/modules/create", "/admin/audit", "/admin/submissions"} {
 		b.expectGet(path, 200)
 	}
 }
@@ -89,7 +89,7 @@ func TestUnknownRoutesIgnoreInvalidSessionCookie(t *testing.T) {
 func TestEffectiveExamFiltersSurviveModulePagination(t *testing.T) {
 	c, db := testApplication(t)
 	seedExamCatalogue(t, db)
-	must(t, c.exams.SaveSettings(context.Background(), 900, model.ExamFilter{Programs: []string{publicRef(t, db, "study_programs", "1")}, Degrees: []string{"bachelor"}, Versions: []string{"2023"}}))
+	must(t, c.exams.SaveSettings(context.Background(), 900, model.ExamFilter{Programs: []string{publicRef(t, db, "programs", "1")}, Degrees: []string{"bachelor"}, Versions: []string{"2023"}}))
 	for i := 200; i < 225; i++ {
 		fixtureExec(t, db, `INSERT INTO exams(id,group_id,user_id,module_id,version,exam_date,access_key,mime_type,nbytes,checksum) VALUES(?,?,900,11,'2023','2026-01-01',?,'application/pdf',5,?)`, i, i, fmt.Sprint(i), fmt.Sprint(i))
 	}
