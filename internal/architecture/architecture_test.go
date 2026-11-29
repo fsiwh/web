@@ -53,18 +53,18 @@ func TestLayerDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(graph[module+"/view"]) == 0 || len(graph[module+"/site"]) == 0 {
+	if len(graph[module+"/view"]) == 0 || len(graph[module+"/controller"]) == 0 {
 		t.Fatal("architecture check did not discover the application packages")
 	}
 	for pkg := range graph {
 		var forbidden []string
 		switch {
 		case within(pkg, module+"/model"):
-			forbidden = []string{module + "/site", module + "/view"}
+			forbidden = []string{module + "/controller", module + "/view"}
 		case within(pkg, module+"/view"):
-			forbidden = []string{module + "/model", module + "/site", module + "/storage", module + "/internal/database", "database/sql"}
+			forbidden = []string{module + "/model", module + "/controller", module + "/storage", module + "/internal/database", "database/sql"}
 		case within(pkg, module+"/storage"):
-			forbidden = []string{module + "/model", module + "/site", module + "/view"}
+			forbidden = []string{module + "/model", module + "/controller", module + "/view"}
 		default:
 			continue
 		}

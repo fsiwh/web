@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/fachschaftinformatik/web/controller"
 	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/config"
 	"github.com/fachschaftinformatik/web/internal/database"
@@ -24,7 +25,6 @@ import (
 	"github.com/fachschaftinformatik/web/model/organization"
 	"github.com/fachschaftinformatik/web/model/posts"
 	"github.com/fachschaftinformatik/web/model/users"
-	"github.com/fachschaftinformatik/web/site"
 	"github.com/fachschaftinformatik/web/storage"
 	"github.com/fachschaftinformatik/web/storage/disk"
 	"github.com/fachschaftinformatik/web/storage/s3"
@@ -112,7 +112,7 @@ func newApplication(ctx context.Context, databasePath, blobPath string) (_ *appl
 		buildVersion = cfg.AppVersion
 	}
 	auditStore := audit.NewStore(db)
-	app.handler, err = site.New(site.Services{
+	app.handler, err = controller.New(controller.Services{
 		FeedbackMail:  email.NewSender(cfg, org),
 		Audit:         auditStore,
 		BuildVersion:  buildVersion,

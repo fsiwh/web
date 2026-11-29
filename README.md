@@ -8,7 +8,7 @@
 A portal for news, events and past exams.
 
 ```text
-           site
+        controller
          /  |  \
         ▼   ▼   ▼
      model view storage
