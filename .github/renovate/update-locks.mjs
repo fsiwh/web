@@ -59,33 +59,12 @@ if (options.has("--go")) {
   const updatedGoMod = goMod.replace(/^go [\d.]+$/m, `go ${version}`);
   const toolsGoMod = await readFile("tools/go.mod", "utf8");
   const updatedToolsGoMod = toolsGoMod.replace(/^go [\d.]+$/m, `go ${version}`);
-  const dockerfile = await readFile("Dockerfile", "utf8");
-  const image = dockerfile.match(/golang:([^\s]+)-alpine@(sha256:[a-f0-9]{64})/);
-  if (!image) throw new Error("Missing digest-pinned Go build image");
-  let updatedDockerfile = dockerfile;
-  if (image[1] !== version) {
-    const auth = await fetch("https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/golang:pull");
-    if (!auth.ok) throw new Error("Cannot authenticate to the public Docker registry");
-    const { token } = await auth.json();
-    const response = await fetch(`https://registry-1.docker.io/v2/library/golang/manifests/${version}-alpine`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json",
-      },
-    });
-    const digest = response.headers.get("docker-content-digest");
-    if (!response.ok || !/^sha256:[a-f0-9]{64}$/.test(digest ?? "")) {
-      throw new Error(`No published Go build image for ${version}`);
-    }
-    updatedDockerfile = dockerfile.replace(image[0], `golang:${version}-alpine@${digest}`);
-  }
-  if (options.has("--check") && (goMod !== updatedGoMod || toolsGoMod !== updatedToolsGoMod || dockerfile !== updatedDockerfile)) {
-    throw new Error("Go module, Nix and Docker toolchain versions need synchronization");
+  if (options.has("--check") && (goMod !== updatedGoMod || toolsGoMod !== updatedToolsGoMod)) {
+    throw new Error("Go module and Nix toolchain versions need synchronization");
   }
   if (!options.has("--check")) {
     if (goMod !== updatedGoMod) await writeFile("go.mod", updatedGoMod);
     if (toolsGoMod !== updatedToolsGoMod) await writeFile("tools/go.mod", updatedToolsGoMod);
-    if (dockerfile !== updatedDockerfile) await writeFile("Dockerfile", updatedDockerfile);
   }
   // SQLite's transpiled code is validated against an exact libc version.
   const sqlite = JSON.parse(execFileSync("go", ["list", "-m", "-json", "modernc.org/sqlite"], { encoding: "utf8" }));

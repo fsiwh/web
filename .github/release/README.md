@@ -76,18 +76,10 @@ For version diagnostics:
 docker run --rm ghcr.io/fsiwh/web:<version> -version
 ```
 
-### Production cutover
-
-The application replaces the combined V1 runtime with persistent SQLite storage,
-account authentication, SMTP and local or S3-compatible object storage.
-
-When preparing deployment, preserve the existing SQLite data, Garage bucket,
-credentials and object keys. The new container listens on port 8080, replacing
-V1's public port 80. V1 NextAuth/internal JWT variables and `/api/v1`/Swagger
-routes no longer configure the HTML application. Verify service configuration,
-data permissions and public routing before switching production traffic.
+### Production
 
 Releases publish images only; production deployment remains a separate operation.
+See the live revision in [GitHub Deployments](https://github.com/fsiwh/web/deployments).
 
 The `ci:app` workflow can be dispatched manually; `dry-run` defaults to true.
 A dry run still runs full verification, including image build validation. The
