@@ -45,10 +45,7 @@ func (s *Service) CanPublish(ctx context.Context, user int64) error {
 }
 
 func prepareCover(data []byte) ([]byte, int, int, error) {
-	return prepareImage(data, 1600)
-}
-
-func prepareImage(data []byte, maxSide int) ([]byte, int, int, error) {
+	const maxSide = 1600
 	invalid := func() ([]byte, int, int, error) {
 		return nil, 0, 0, &ValidationError{Fields: []FieldError{{Field: "cover", Message: "Wähle ein JPEG-, PNG- oder WebP-Bild mit höchstens 6 MB und 24 Megapixeln."}}}
 	}
