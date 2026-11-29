@@ -7,9 +7,7 @@ import (
 	"strings"
 )
 
-// An explicit allowlist keeps security events and private drafts out of every
-// editorial result, including counts, filter options and search matches. This
-// projection never joins accounts or reads arbitrary event details.
+// Exclude security events and private drafts before filtering or counting.
 const editorialEvents = `WITH editorial AS (
  SELECT e.id,e.occurred_at,e.event,e.outcome,
  CASE WHEN e.event IN ('submission.submitted','submission.reviewed','submission.edited')

@@ -211,7 +211,6 @@ func (s *Sender) message(to string, n notification) ([]byte, error) {
 	return message.Bytes(), nil
 }
 
-// Bound the complete SMTP exchange so unavailable mail cannot block shutdown.
 func send(addr, host string, auth smtp.Auth, from, to string, message []byte) error {
 	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
 	if err != nil {

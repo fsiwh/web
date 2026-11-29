@@ -1,4 +1,3 @@
-// Package users manages login identities, access policies and directory operations.
 package users
 
 import (
@@ -13,8 +12,6 @@ func (s *Service) Domains() DomainPolicy {
 	return DomainPolicy{Registration: slices.Clone(s.domains.Registration), Accounts: slices.Clone(s.domains.Accounts)}
 }
 
-// EmailError validates a complete mailbox against the account-domain policy.
-// Callers may trim surrounding whitespace but must preserve the local part.
 func (s *Service) EmailError(email string) string { return validateEmail(email, s.domains.Accounts) }
 
 func validateEmail(email string, domains []string) string {

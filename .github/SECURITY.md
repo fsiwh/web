@@ -10,8 +10,9 @@ contains live exposure, and verifies the fix before coordinating disclosure.
 This is a risk-based baseline for one maintainer, adapted from [OWASP SAMM](https://owaspsamm.org/model/).
 
 1. **Before changing a boundary**, identify who can act, what data is exposed,
-   and which [test matrix](security-testing.md) rows apply. Default to denying
-   access; enforce authorization and ownership on the server.
+   and which [OWASP WSTG v4.2](https://owasp.org/www-project-web-security-testing-guide/v42/)
+   checks apply. Deny access by default and enforce authorization and ownership
+   on the server.
 2. **Before merging**, pass the applicable CI checks and add a regression test
    for changed security behavior. Use synthetic data, keep secrets out of Git
    and logs, and review dependency and image findings for actual exposure.

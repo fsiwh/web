@@ -34,7 +34,6 @@ func TestSubmissionDecisionMailRetryAndReversal(t *testing.T) {
 			if mailer.approved != approved {
 				t.Fatalf("mail approved=%v, want %v", mailer.approved, approved)
 			}
-			// Reversals notify the owner, coalescing undelivered intermediate decisions.
 			for _, decision := range []bool{!approved, approved, !approved} {
 				mustSucceed(t, s.Review(ctx, 2, draft.SubmissionID, decision))
 			}

@@ -11,7 +11,6 @@ import (
 
 var ErrForbidden = errors.New("public profiles require an active verified editor")
 
-// SavePublicName never changes login identity, account linkage or privileges.
 func (s *Store) SavePublicName(ctx context.Context, actor int64, id, name string) (map[string]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

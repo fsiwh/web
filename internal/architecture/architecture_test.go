@@ -13,8 +13,6 @@ import (
 
 const module = "github.com/fachschaftinformatik/web"
 
-// Check transitive local dependencies as well as direct imports so a shared
-// helper cannot accidentally reconnect layers. Tests obey the same boundaries.
 func TestLayerDependencies(t *testing.T) {
 	_, filename, _, _ := runtime.Caller(0)
 	root := filepath.Join(filepath.Dir(filename), "../..")

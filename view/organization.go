@@ -28,8 +28,6 @@ type OrganizationSettingsTask struct {
 	ID, Title, Missing string
 }
 
-// OrganizationSettingsTasks derives completeness from saved values, rather than visits to
-// an edit page. Optional office details do not affect completeness.
 func OrganizationSettingsTasks(d Organization, roles []MemberRole, errors map[string]string) []OrganizationSettingsTask {
 	var tasks []OrganizationSettingsTask
 	for _, section := range OrganizationSettingsSections {
@@ -46,7 +44,6 @@ func OrganizationSettingsTasks(d Organization, roles []MemberRole, errors map[st
 				}
 				incomplete = incomplete || !assigned
 			}
-			// Link forms include one empty row for adding another entry.
 			if field.Kind == "links" && ((!field.FixedLinkTitles && len(field.Links) == 1) || (field.FixedLinkTitles && len(field.Links) == 0)) {
 				incomplete = true
 			}

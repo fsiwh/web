@@ -54,7 +54,6 @@ INSERT INTO media (id,event_id,user_id,title,description,access_key,mime_type,nb
 
 func TestCatalogCompleteAndFiltered(t *testing.T) {
 	s, db := mediaService(t)
-	// Exceed several pages: every eligible row must reach the catalog.
 	for id := 200; id < 273; id++ {
 		_, err := db.Exec(`INSERT INTO media (id,event_id,user_id,access_key,mime_type,nbytes,created_at,homepage_visible) VALUES (?,20,1,?,'image/png',5,'2026-01-01T00:00:00Z',1)`, id, strconv.Itoa(id))
 		if err != nil {

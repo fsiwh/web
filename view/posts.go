@@ -38,7 +38,6 @@ func (p Post) CommentsURL() string                    { return urls.PostComments
 func (t Thread) CommentVoteURL(comment string) string { return urls.CommentVote(t.ID, comment) }
 func (t Thread) EditCommentURL(comment string) string { return urls.EditComment(t.ID, comment) }
 
-// Public profiles are currently disabled.
 func (p Post) AuthorURL() string    { return "" }
 func (c Comment) AuthorURL() string { return "" }
 func (p Post) PostedLabel() string  { return postedLabel(p.Created) }

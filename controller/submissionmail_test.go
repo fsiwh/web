@@ -54,7 +54,6 @@ func TestSubmissionMailSettingsAuthorizationAndPersistence(t *testing.T) {
 	if status, body, _ := b.get("/exams/settings"); status != 200 || !strings.Contains(body, "checked") {
 		t.Fatal("enabled preference not rendered", status)
 	}
-	// Saving catalogue filters is independent of the notification form.
 	if status, _, _ := b.post("/exams/settings", url.Values{"csrf": {session.CSRF}}); status != 303 {
 		t.Fatal("could not save empty catalogue filters", status)
 	}

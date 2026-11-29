@@ -1,5 +1,4 @@
 -- +goose Up
--- Keep the legal revision date in the same transaction as contact changes.
 -- +goose StatementBegin
 CREATE TRIGGER trg_legal_person_revision AFTER UPDATE OF name,user_id ON people
 WHEN (OLD.user_id IS NOT NEW.user_id OR (NEW.user_id IS NULL AND OLD.name IS NOT NEW.name))

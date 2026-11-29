@@ -66,8 +66,6 @@ func (c *Catalog) loadPrograms(ctx context.Context, db database.DBTX) error {
 	return nil
 }
 
-// NormalizeFilter translates legacy qualification references at the boundary.
-// A qualification implies its degree only when no separate degree was selected.
 func (c Catalog) NormalizeFilter(f Filter) Filter {
 	var programs, inferred []string
 	infer := len(f.Programs) > 0

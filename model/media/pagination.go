@@ -18,7 +18,6 @@ func albumPhoto(id, title, description string, number int, albumTitle string) Im
 	if strings.TrimSpace(title) == "" {
 		title = fmt.Sprintf("%s – Bild %d", albumTitle, number)
 	}
-	// Instagram's publisher/date strings are provenance, not image alternatives.
 	if strings.TrimSpace(description) == "" || strings.HasPrefix(description, "Photo by ") || strings.HasPrefix(description, "Video by ") {
 		description = title
 	}
@@ -48,7 +47,6 @@ func scanAlbum(row interface{ Scan(...any) error }) (Album, error) {
 	return a, nil
 }
 
-// AlbumPage loads only summaries and covers, never every album's photographs.
 func (s *Service) AlbumPage(ctx context.Context, page, size int) ([]Album, int, error) {
 	var total int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM events e WHERE `+eligibleAlbum).Scan(&total); err != nil {
@@ -94,8 +92,6 @@ func (s *Service) Album(ctx context.Context, id string) (Album, error) {
 	return a, err
 }
 
-// ItemAlbum resolves an item's owning public album from its stable ID. Album
-// visibility follows the same policy as the album listing.
 func (s *Service) ItemAlbum(ctx context.Context, value string) (string, error) {
 	id, err := resolve(ctx, s.db, "media", value)
 	if err != nil {
@@ -144,7 +140,6 @@ func (s *Service) Photos(ctx context.Context, a Album, offset, limit int) ([]Ima
 	return images, nil
 }
 
-// PhotoPosition resolves membership and ordinal without loading all photographs.
 func (s *Service) PhotoPosition(ctx context.Context, album, photo string) (int, error) {
 	var resolveErr error
 	album, resolveErr = resolve(ctx, s.db, "albums", album)

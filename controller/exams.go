@@ -141,8 +141,6 @@ func (c *Handler) Exams(w http.ResponseWriter, r *http.Request) {
 	data.Exams.Pages = max(1, (total+view.ExamsPageSize-1)/view.ExamsPageSize)
 	data.Exams.Page = min(pageNumber, data.Exams.Pages)
 	data.CanonicalURL = data.Exams.PageURL(data.Exams.Page)
-	// Normalize submitted empty controls without losing a deliberate all-program
-	// selection. The effective filter is encoded by the view's canonical builder.
 	q := r.URL.Query()
 	if q.Has("search") && q.Get("search") == "" || q.Has("program") && q.Get("program") == "" || q.Has("degree") && q.Get("degree") == "" || q.Has("version") && q.Get("version") == "" {
 		http.Redirect(w, r, data.Exams.PageURL(data.Exams.Page), http.StatusSeeOther)

@@ -12,8 +12,6 @@ import (
 	"github.com/fachschaftinformatik/web/view"
 )
 
-// browserAssets is session-independent. Versioned bundle URLs are immutable;
-// legacy URLs revalidate and remain available to existing documents.
 func browserAssets() http.Handler {
 	assets := view.Assets()
 	version := view.AssetVersion()
@@ -33,8 +31,6 @@ func browserAssets() http.Handler {
 			return
 		}
 		if versioned && (strings.HasSuffix(name, ".css") || strings.HasSuffix(name, ".js")) {
-			// Absolute local dependencies join the same immutable bundle namespace;
-			// relative dependencies already resolve there through the document URL.
 			data = bytes.ReplaceAll(data, []byte("/assets/"), []byte("/assets/"+version+"/"))
 		}
 		w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))

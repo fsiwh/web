@@ -22,8 +22,6 @@ import (
 
 var emailPreviewDir = flag.String("email-preview-dir", "", "Export captured email previews to this directory")
 
-// Exercise the actual send methods and MIME output through loopback SMTP. The
-// optional export provides review fixtures without maintaining separate copy.
 func TestEmailPreviews(t *testing.T) {
 	db, err := database.NewConnection(testdb.Path(t))
 	if err != nil {

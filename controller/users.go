@@ -151,7 +151,6 @@ func (c *Handler) Admin(w http.ResponseWriter, r *http.Request) {
 	c.adminRender(w, a.SectionTitle, a, http.StatusOK)
 }
 
-// ResetUserPassword confirms the destination before queuing a reset email.
 func (c *Handler) ResetUserPassword(w http.ResponseWriter, r *http.Request) {
 	directory, err := c.identity.Directory(r.Context())
 	if err != nil {

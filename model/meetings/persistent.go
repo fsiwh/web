@@ -19,7 +19,6 @@ import (
 	"github.com/fachschaftinformatik/web/storage"
 )
 
-// NewStore uses the migrated database and a private blob bucket.
 func NewStore(db *sql.DB, provider storage.Provider) (*Store, error) {
 	if db == nil || provider == nil {
 		return nil, errors.New("Datenbank und Dateispeicher fehlen.")
@@ -38,7 +37,6 @@ func (s *Store) Save(p Publication) (err error) {
 	return s.SaveContext(context.Background(), p)
 }
 
-// Callers may impose a shorter deadline, including client disconnection.
 const operationTimeout = 30 * time.Second
 
 func publicationPermission(ctx context.Context, db database.DBTX, owner string) error {
@@ -83,7 +81,6 @@ func (s *Store) SaveContext(ctx context.Context, p Publication) (err error) {
 	if upload {
 		key = "meetings/" + rand.Text()
 	}
-	// Upload errors may leave partial objects. Always attempt compensation.
 	committed := false
 	var tx *sql.Tx
 	defer func() {
@@ -105,9 +102,6 @@ func (s *Store) SaveContext(ctx context.Context, p Publication) (err error) {
 			return err
 		}
 	}
-	// Objects have unique immutable keys. Upload first, then recheck ownership,
-	// publication and the previous key under a short writer transaction. A stale
-	// save must not resurrect a retired key or overwrite a concurrently saved PDF.
 	tx, err = s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -148,7 +142,6 @@ func (s *Store) SaveContext(ctx context.Context, p Publication) (err error) {
 		return err
 	}
 	committed = true
-	// Deletion failures remain durably queued. The saved draft is already committed.
 	_ = s.CleanupBlobs(ctx)
 	return nil
 }
@@ -191,9 +184,6 @@ func (s *Store) GetWithError(id string) (Publication, bool, error) {
 func (s *Store) GetContext(ctx context.Context, id string) (Publication, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	// Download an immutable snapshot without occupying the SQL pool. A concurrent
-	// replacement may retire the selected key before GET opens it; one retry then
-	// loads the current snapshot. Never combine bytes with another row's metadata.
 	p, ok, err := s.readPublication(ctx, s.db.QueryRowContext(ctx, "SELECT "+publicationColumns+" FROM meeting_publications WHERE id=?", id))
 	if err != nil && ctx.Err() == nil {
 		p, ok, err = s.readPublication(ctx, s.db.QueryRowContext(ctx, "SELECT "+publicationColumns+" FROM meeting_publications WHERE id=?", id))
@@ -232,8 +222,6 @@ func (s *Store) PublishContext(ctx context.Context, id, owner string) error {
 	if !owns {
 		return errors.New("Dieser Entwurf wurde nicht gefunden.")
 	}
-	// Verify the immutable bytes outside the transaction. Comparing all metadata
-	// again under the writer lock prevents publishing a concurrently edited draft.
 	p, ok, err := s.GetContext(ctx, id)
 	if err != nil {
 		return err
@@ -347,13 +335,9 @@ func (s *Store) AllContext(ctx context.Context) ([]Meeting, error) {
 	return records, nil
 }
 
-// CleanupBlobs retries at most 16 obsolete draft objects. Failed deletions remain
-// queued across restarts. Saves also invoke it after committing their changes.
 func (s *Store) CleanupBlobs(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	// Retired keys are never reused: saves compare their pre-upload key inside
-	// the write transaction. Deleting these objects needs no SQL transaction.
 	rows, err := s.db.QueryContext(ctx, `SELECT blob_key FROM meeting_blob_cleanup
 	WHERE NOT EXISTS (SELECT 1 FROM meeting_publications p WHERE p.blob_key=meeting_blob_cleanup.blob_key)
 	ORDER BY attempts,blob_key LIMIT 16`)

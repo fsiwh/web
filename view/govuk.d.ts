@@ -1,4 +1,3 @@
-// Browser module vendored by Nix. Declare only the options used by this app.
 type CountMessage = { one: string; other: string };
 
 export interface FrontendOptions {

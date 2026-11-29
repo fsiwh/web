@@ -25,7 +25,6 @@ UPDATE media SET homepage_visible=0`); err != nil {
 	if err != nil || len(slides) != 1 || slides[0].Cover.ID != photo || slides[0].ID != albumID {
 		t.Fatalf("selected slide: %+v %v", slides, err)
 	}
-	// Multiple photos from the same album must become distinct slides.
 	second := reference(t, db, "media", "100")
 	if err := s.SetHomepageVisibility(ctx, 1, second, true); err != nil {
 		t.Fatal(err)
@@ -50,7 +49,6 @@ UPDATE media SET homepage_visible=0`); err != nil {
 	if _, err := s.PhotoPosition(ctx, albumID, photo); err != nil {
 		t.Fatalf("unselected position disappeared: %v", err)
 	}
-	// A one-photo album remains public regardless of homepage selection.
 	if a, err := s.Album(ctx, reference(t, db, "albums", "20")); err != nil || a.OriginalCount != 1 {
 		t.Fatalf("single-photo album missing: %+v %v", a, err)
 	}

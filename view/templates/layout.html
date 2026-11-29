@@ -185,8 +185,6 @@
               </li>
             </ul>
             <script>
-              // Match the mobile menu's enhanced geometry before first paint.
-              // Reveal the fallback links if the module cannot initialize.
               (() => {
                 const nav = document.getElementById("navigation");
                 if (!nav || !window.matchMedia("(max-width: 40.0525em)").matches) return;

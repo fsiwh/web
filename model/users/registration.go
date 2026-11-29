@@ -12,8 +12,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// RegistrationErrors validates account creation using the GOV.UK password guidance.
-// Passwords are deliberately not trimmed: whitespace can be part of a password.
 func (s *Service) RegistrationErrors(name, email, password string) (nameError, emailError, passwordError string) {
 	nameError = NameError(name)
 	emailError = validateEmail(email, s.domains.Registration)
@@ -51,8 +49,6 @@ func HashPassword(password string) (string, error) {
 	return fmt.Sprintf("$argon2id$v=19$m=65536,t=3,p=2$%s$%s", b64.EncodeToString(salt), b64.EncodeToString(key)), nil
 }
 
-// VerifyPassword retains V1 bcrypt compatibility. New hashes use Argon2id,
-// which accepts the full UTF-8 password without bcrypt's 72-byte limit.
 func VerifyPassword(hash, password string) bool {
 	if strings.HasPrefix(hash, "$2") {
 		return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil

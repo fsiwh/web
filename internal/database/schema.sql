@@ -1,4 +1,3 @@
--- Table changes introduced by Go migration 31. Used only by sqlc.
 ALTER TABLE responsibilities RENAME TO functions;
 ALTER TABLE functions ADD COLUMN organization_id INTEGER NOT NULL DEFAULT 1;
 CREATE TABLE user_functions (

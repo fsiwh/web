@@ -53,7 +53,6 @@ func TestReviewVersionRejectsInterveningDecision(t *testing.T) {
 			viewed := reviewedSubmission(t, ctx, s, saved.SubmissionID)
 			mustSucceed(t, s.ReviewVersion(ctx, 2, saved.SubmissionID, approve, viewed.EditToken))
 			decided := reviewedSubmission(t, ctx, s, saved.SubmissionID)
-			// Both a stale reversal and a replay must validate the viewed version.
 			for _, decision := range []bool{!approve, approve} {
 				expectError(t, "stale decision", ErrConflict, s.ReviewVersion(ctx, 2, saved.SubmissionID, decision, viewed.EditToken))
 			}

@@ -6,7 +6,6 @@ declare global {
   }
 }
 
-// GOV.UK owns the controls; TinyMCE provides the editing engine and iframe.
 function requireEditorElement<T extends HTMLElement = HTMLElement>(
   selector: string,
   root: ParentNode = document,
@@ -97,9 +96,7 @@ function parseLinkAddress(value: string): string | undefined {
   try {
     const { protocol } = new URL(address);
     if (["https:", "http:", "mailto:"].includes(protocol)) return address;
-  } catch {
-    // Invalid addresses are shown as field errors, preserving the selection.
-  }
+  } catch {}
   return undefined;
 }
 
@@ -366,7 +363,6 @@ function startEditor(ui: EditorElements, engine: TinyMCE) {
     editor.on("blur", () =>
       editor.getContainer().classList.remove("app-editor--focused"),
     );
-    // TinyMCE restores the textarea's attributes during remove, before detach.
     editor.on("detach", fallback);
     editor.on("init", () => {
       active = editor;
@@ -426,7 +422,6 @@ function initEditor() {
   startEditor(readEditorElements(plain, rich, wrapper, plain.form), engine);
 }
 
-// Wait for the deferred TinyMCE script as well as the server-rendered markup.
 if (document.readyState !== "complete") {
   document.addEventListener("DOMContentLoaded", initEditor, { once: true });
 } else {

@@ -134,7 +134,6 @@ func (c *Handler) CalendarCover(w http.ResponseWriter, r *http.Request) {
 	c.serveMediaObject(w, r, object)
 }
 
-// MediaFile serves only database-backed images, never raw storage keys.
 func (c *Handler) MediaFile(w http.ResponseWriter, r *http.Request) {
 	c.mediaImageFile(w, r, false)
 }
@@ -170,8 +169,6 @@ func (c *Handler) serveMediaObject(w http.ResponseWriter, r *http.Request, objec
 	defer object.Close()
 	seeker, ok := object.ReadCloser.(io.ReadSeeker)
 	if !ok {
-		// Providers may return streaming bodies. Spool those to a bounded
-		// temporary file so ServeContent still supports HEAD and byte ranges.
 		file, err := os.CreateTemp("", "media")
 		if err != nil {
 			c.serverError(w, err)
@@ -188,8 +185,6 @@ func (c *Handler) serveMediaObject(w http.ResponseWriter, r *http.Request, objec
 	}
 	w.Header().Set("Content-Type", object.Info.ContentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	// Keep photographs in the browser briefly, rather than in shared caches.
-	// Validators let refreshes reuse the body and allow mutable covers to change.
 	w.Header().Set("Cache-Control", "private, max-age=300, must-revalidate")
 	if object.Info.ETag != "" {
 		w.Header().Set("ETag", object.Info.ETag)

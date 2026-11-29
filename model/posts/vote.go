@@ -13,8 +13,6 @@ func viewerID(viewer []int64) int64 {
 	return 0
 }
 
-// Vote sets an explicit desired state so a retried request cannot toggle twice.
-// Zero removes the viewer's vote. Existing votes by other users are preserved.
 func (s *Service) Vote(ctx context.Context, user int64, post, comment string, value int) error {
 	if value < -1 || value > 1 {
 		return &ValidationError{Fields: []FieldError{{Field: "vote", Message: "Wähle eine gültige Bewertung."}}}

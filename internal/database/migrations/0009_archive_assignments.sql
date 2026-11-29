@@ -22,8 +22,6 @@ CREATE TABLE archive_group_aliases (
     canonical_group_id INTEGER NOT NULL
 ) STRICT;
 
--- Only combine legacy groups whose complete revision histories agree. Module
--- and PO are placements, not part of the file or its revision identity.
 INSERT INTO archive_group_aliases(group_id, canonical_group_id)
 WITH histories AS (
     SELECT group_id, (
@@ -79,8 +77,6 @@ CREATE TABLE user_archive_preferences (
     versions TEXT NOT NULL CHECK(json_valid(versions) AND json_type(versions)='array')
 ) STRICT;
 
--- The fallback supports legacy database writers and import tools. New writes
--- always populate archive_assignments explicitly.
 CREATE VIEW archive_placements AS
 SELECT archive_id,module_id,version FROM archive_assignments
 UNION ALL

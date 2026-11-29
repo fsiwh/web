@@ -1,7 +1,5 @@
 package view
 
-// CommonData is presentation state shared by the document and page bodies.
-// It contains no feature aggregates or persistence services.
 type CommonData struct {
 	ShowCookieNotice                                                bool
 	Organization                                                    Organization
@@ -37,8 +35,6 @@ func (p Page) voteIdentity() VoteIdentity {
 	return VoteIdentity{SignedIn: p.SignedIn, CSRF: p.CSRF}
 }
 
-// LayoutData separates layout decisions from feature data. Content is always one
-// of the concrete models selected by pageContent, never the controller's Page.
 type LayoutData struct {
 	CommonData
 	Content                                 any

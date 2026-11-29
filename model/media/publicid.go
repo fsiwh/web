@@ -26,8 +26,6 @@ func resolve(ctx context.Context, db registryDB, namespace, ref string) (string,
 	return internal, err
 }
 
-// Storage tokens are independent of public references. Both historical numeric
-// keys and newly generated opaque keys retain their original object locations.
 func sourceToken(key, prefix, suffix string) (string, bool) {
 	token := strings.TrimSuffix(strings.TrimPrefix(key, prefix), suffix)
 	if key != prefix+token+suffix {

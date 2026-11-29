@@ -12,9 +12,6 @@ import (
 
 func quoteIdentifier(value string) string { return `"` + strings.ReplaceAll(value, `"`, `""`) + `"` }
 
-// utcRules covers every timestamp column in the schema, including nullable
-// timestamps and legacy tables used by imports. Calendar-only event dates are
-// allowed, but event date-times must obey the same UTC contract.
 func utcRules(ctx context.Context, tx *sql.Tx) (map[string][]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT m.name,p.name FROM sqlite_schema m JOIN pragma_table_info(m.name) p WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%' AND m.name!='goose_db_version' ORDER BY m.name,p.cid`)
 	if err != nil {
@@ -35,8 +32,6 @@ func utcRules(ctx context.Context, tx *sql.Tx) (map[string][]string, error) {
 }
 
 func validUTC(column string, event bool) string {
-	// +0 seconds forces SQLite to normalise calendar overflow, so dates such
-	// as 30 February and 24:00 cannot pass by merely matching the input shape.
 	stamp := `(typeof(` + column + `)='text' AND length(` + column + `)=20 AND strftime('%Y-%m-%dT%H:%M:%SZ',` + column + `,'+0 seconds') IS ` + column + `)`
 	if event {
 		stamp += ` OR (typeof(` + column + `)='text' AND length(` + column + `)=10 AND strftime('%Y-%m-%d',` + column + `,'+0 days') IS ` + column + `)`

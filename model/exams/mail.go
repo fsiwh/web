@@ -10,7 +10,6 @@ import (
 	"github.com/fachschaftinformatik/web/internal/publicid"
 )
 
-// SubmissionMailPreference keeps reviewer authorization in the domain model.
 func (s *Service) SubmissionMailPreference(ctx context.Context, userID int64) (enabled, permitted bool, err error) {
 	role, err := accountRole(ctx, s.db, userID)
 	if err != nil {
@@ -62,8 +61,6 @@ type SubmissionDecisionMailer interface {
 	SendSubmissionDecisionEmail(to, name, submissionID string, approved bool) error
 }
 
-// DeliverSubmissionDecisionMail notifies the owner using their current address.
-// Only the latest undelivered decision is retained; failed deliveries are retried.
 func (s *Service) DeliverSubmissionDecisionMail(ctx context.Context, mailer SubmissionDecisionMailer) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM submission_decision_mail_outbox AS o WHERE NOT EXISTS (
 		SELECT 1 FROM archive_requests r JOIN users u ON u.id=r.user_id
@@ -110,7 +107,6 @@ func (s *Service) DeliverSubmissionDecisionMail(ctx context.Context, mailer Subm
 			failures = append(failures, fmt.Errorf("deliver submission decision mail: %w", err))
 			continue
 		}
-		// A newer decision queued during SMTP delivery has a different ID.
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM submission_decision_mail_outbox WHERE id=?`, m.id); err != nil {
 			return err
 		}
@@ -119,8 +115,6 @@ func (s *Service) DeliverSubmissionDecisionMail(ctx context.Context, mailer Subm
 	return errors.Join(failures...)
 }
 
-// DeliverSubmissionMail uses the current address and reviewer permissions at
-// delivery time. Failed messages remain queued; drafts never enter this outbox.
 func (s *Service) DeliverSubmissionMail(ctx context.Context, mailer SubmissionMailer) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM submission_mail_outbox AS o WHERE NOT EXISTS (
 		SELECT 1 FROM users u JOIN submission_mail_subscriptions p ON p.user_id=u.id

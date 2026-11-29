@@ -12,9 +12,6 @@ import (
 	"modernc.org/sqlite"
 )
 
-// Backup captures committed WAL data in a standalone SQLite file. The caller
-// must supply a trusted destination directory and a fresh destination name.
-// The source is opened read-only, and an existing destination is never overwritten.
 func Backup(ctx context.Context, source, destination string) error {
 	path, err := filepath.Abs(source)
 	if err != nil {
@@ -47,12 +44,9 @@ func Backup(ctx context.Context, source, destination string) error {
 		return err
 	}
 	defer file.Close()
-	// The Online Backup API preserves rowids as well as committed WAL data.
 	if err := copySnapshot(ctx, db, file.Name()); err != nil {
 		return fmt.Errorf("snapshot SQLite: %w", err)
 	}
-	// A source in WAL mode can yield a destination whose header is in WAL
-	// mode. Finalize it as a standalone file before verifying and publishing.
 	if err := sealSnapshot(ctx, file.Name()); err != nil {
 		return fmt.Errorf("finalize SQLite snapshot: %w", err)
 	}
@@ -141,7 +135,6 @@ func copySnapshot(ctx context.Context, db *sql.DB, path string) error {
 }
 
 func openSnapshot(path string) (*sql.DB, error) {
-	// Escape filenames rather than letting user-controlled path characters become URI options.
 	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout%285000%29"}
 	return sql.Open("sqlite", uri.String())
 }

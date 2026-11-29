@@ -68,10 +68,7 @@ func TestWALSnapshotRestoresCommittedStateAndConstraints(t *testing.T) {
 		INSERT INTO accounts VALUES(1,'snapshot@example.org'); INSERT INTO sessions VALUES('synthetic-session',1)`); err != nil {
 		t.Fatal(err)
 	}
-	// Keep the live handle open: committed rows still depend on the WAL. Use
-	// SQLite's consistent snapshot facility, never a copy of just the main file.
 	backup := filepath.Join(dir, "snapshot.db")
-	// An independent connection's uncommitted transaction must not appear.
 	writer, err := NewConnection(filepath.Join(dir, "live.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -97,8 +94,6 @@ func TestWALSnapshotRestoresCommittedStateAndConstraints(t *testing.T) {
 	if err := Backup(t.Context(), filepath.Join(dir, "live.db"), backup); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("backup did not refuse to overwrite snapshot: %v", err)
 	}
-	// Restore into a fresh directory, without touching the live WAL or the
-	// retained artifact. Re-open it with the application's usual settings.
 	snapshot, err := os.ReadFile(backup)
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +193,6 @@ func TestBackupCancellationAndStaleSidecars(t *testing.T) {
 
 func TestDatabaseOpenRejectsCorruptAndMissingFiles(t *testing.T) {
 	dir := t.TempDir()
-	// A nonexistent read-only path must not silently create an empty database.
 	if db, err := NewConnection("file:" + filepath.Join(dir, "missing.db") + "?mode=ro"); err == nil {
 		db.Close()
 		t.Fatal("missing read-only database accepted")
@@ -208,8 +202,6 @@ func TestDatabaseOpenRejectsCorruptAndMissingFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A valid database header is needed for SQLite to materialize a file; the
-	// writable_schema cookie change then makes the schema deliberately invalid.
 	if _, err := db.Exec("CREATE TABLE original(id INTEGER); PRAGMA writable_schema=ON; UPDATE sqlite_schema SET sql='not valid SQL' WHERE name='original'"); err != nil {
 		t.Fatal(err)
 	}

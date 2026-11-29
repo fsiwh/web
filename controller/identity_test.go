@@ -159,7 +159,6 @@ func TestPersistentLoginAuthorizationAndLogout(t *testing.T) {
 	}
 	_, body, _ = b.get("/admin")
 	rotated = csrfFrom(t, body)
-	// Build a fresh handler and service, keeping only the database and browser cookie.
 	handler, err := New(persistentServices(t, db, nil), false)
 	if err != nil {
 		t.Fatal(err)

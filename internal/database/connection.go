@@ -35,8 +35,7 @@ func openConnection(ctx context.Context, dsn string, migration bool) (*sql.DB, e
 	return db, nil
 }
 
-// Configure every physical connection, including replacements after cancellation
-// or driver errors. A pool size of one does not make connection state permanent.
+// Set SQLite pragmas on replacement connections too.
 type configuredConnector struct {
 	driver.Connector
 	migration bool
@@ -52,14 +51,10 @@ func (c configuredConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		statements := []string{
 			"PRAGMA busy_timeout=5000",
 			"PRAGMA journal_mode=WAL",
-			// Account changes and revocations must survive a hard reset, not just
-			// a process crash. NORMAL does not sync the WAL at each commit.
 			"PRAGMA synchronous=FULL",
 			"PRAGMA foreign_keys=ON",
 		}
 		if c.migration {
-			// Table rebuilds need enforcement disabled on every migration
-			// connection too. The final foreign_key_check validates their result.
 			statements = []string{"PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=OFF"}
 		}
 		for _, statement := range statements {

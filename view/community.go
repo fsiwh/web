@@ -146,7 +146,6 @@ type VoteControl struct {
 	Up, Down              int
 }
 
-// VoteIdentity contains only the session data needed to render a voting form.
 type VoteIdentity struct {
 	SignedIn bool
 	CSRF     string

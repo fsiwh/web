@@ -386,7 +386,6 @@ func (c *Handler) Vote(w http.ResponseWriter, r *http.Request) {
 		}
 		back += "#comment-" + comment
 	}
-	// Only local landing/post destinations are accepted after voting.
 	if u, err := url.Parse(r.PostForm.Get("return")); err == nil && u.Scheme == "" && u.Host == "" && (u.Path == urls.HomePath || u.Path == urls.PostsPath || u.Path == urls.Post(post)) {
 		back = u.String()
 	}

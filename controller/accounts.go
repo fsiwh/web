@@ -302,7 +302,7 @@ func (c *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	c.renderStatus(w, "register", false, data, status)
 }
 
-// Token displays a confirmation first so mail scanners cannot consume links.
+// Confirm by POST so mail scanners cannot consume links.
 func (c *Handler) Token(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Cache-Control", "no-store")

@@ -18,8 +18,6 @@ const sessionCookie = "web-session"
 
 type session = users.Session
 
-// Policies are attached to concrete registrations, before session processing.
-// There is deliberately no pathname-based security classification.
 type routePolicy struct {
 	session, authenticated, admin, reviewer, csrf, private bool
 	passive                                                bool
@@ -54,7 +52,6 @@ func (w *sessionResponse) Write(data []byte) (int, error) {
 
 func (w *sessionResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// Transient UI state is process-local and is never written to account storage.
 var transient = struct {
 	sync.Mutex
 	flash map[string]string

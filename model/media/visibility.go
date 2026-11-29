@@ -32,7 +32,6 @@ type GalleryItem struct {
 	Visible    bool
 }
 
-// GalleryPage lists all photographs and their independent homepage selection.
 func (s *Service) GalleryPage(ctx context.Context, user int64, page, size int) ([]GalleryItem, int, error) {
 	if err := s.CanManage(ctx, user); err != nil {
 		return nil, 0, err

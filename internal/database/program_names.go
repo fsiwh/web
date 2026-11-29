@@ -9,9 +9,6 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-// normalizeProgramNames keeps study-program names separate from qualifications.
-// programs is still the stable legacy relationship key; distinct degrees can
-// therefore have the same name without changing any foreign or public keys.
 func normalizeProgramNames(ctx context.Context, tx *sql.Tx) error {
 	rows, err := tx.QueryContext(ctx, `SELECT sql FROM sqlite_schema WHERE tbl_name='programs' AND type IN ('trigger','index') AND sql IS NOT NULL ORDER BY type,name`)
 	if err != nil {
@@ -31,8 +28,6 @@ func normalizeProgramNames(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	// The migration connection has foreign_keys disabled. Copy before dropping,
-	// then recreate the original triggers (UTC, reservations and sequences).
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE programs_normalized (
 		id INTEGER PRIMARY KEY,
 		name TEXT NOT NULL,
@@ -98,7 +93,5 @@ func registerStudyPrograms(ctx context.Context, tx *sql.Tx) error {
 }
 
 func programNamesMigration() *goose.Migration {
-	// Reintroducing degree suffixes would make names presentation-dependent
-	// again and cannot faithfully reconstruct arbitrary original spelling.
 	return goose.NewGoMigration(19, &goose.GoFunc{RunTx: normalizeProgramNames}, nil)
 }

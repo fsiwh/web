@@ -57,8 +57,6 @@ func TestAllPageContracts(t *testing.T) {
 	}
 }
 
-// Each fixture supplies only that route's feature state. This catches templates
-// that accidentally reach into another feature's controller data.
 func contractPage(name string, signedIn bool) Page {
 	p := Page{
 		Title: name + " <unsafe>", Active: name, SignedIn: signedIn, CSRF: "test-csrf",

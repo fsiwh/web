@@ -21,8 +21,6 @@ type StudyProgramPage struct {
 	Total, Pages int
 }
 
-// StudyPrograms groups qualifications under their shared study program, including
-// programs without modules. Deleted qualifications and modules do not contribute.
 func (s *Service) StudyPrograms(ctx context.Context) (StudyProgramDirectory, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT sp.id,sp.name,COALESCE(pq.degree,''),COUNT(m.id)
 		FROM study_programs sp

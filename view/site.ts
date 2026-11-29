@@ -8,9 +8,7 @@ function initCookies() {
     try {
       const secure = location.protocol === "https:" ? "; Secure" : "";
       document.cookie = `cookie-notice=dismissed-v1; Path=/; Max-Age=15552000; SameSite=Lax${secure}`;
-    } catch {
-      // Dismissing the notice still works for this page without cookie storage.
-    }
+    } catch {}
     banner.hidden = true;
     requireElement("#main-content").focus();
   });
@@ -66,7 +64,6 @@ const frontendOptions = {
   },
 } satisfies FrontendOptions;
 
-// These selectors describe required children of our server-rendered components.
 function requireElement<T extends HTMLElement = HTMLElement>(
   selector: string,
   root: ParentNode = document,
@@ -182,8 +179,6 @@ function initVote(form: HTMLFormElement) {
   });
 }
 
-// GOV.UK 6.6.0 references a hidden comma before the visible upload label.
-// Remove it so the accessible name follows the visible text's order.
 function fixUploadLabels(root: ParentNode) {
   for (const button of root.querySelectorAll(".govuk-file-upload-button")) {
     const separatorId = `${button.id}-comma`;
@@ -372,8 +367,6 @@ function restoreFiles(root: ParentNode, files: readonly File[]) {
   input.files = transfer.files;
 }
 
-// Retain local files across a validation response; they never leave the browser
-// until the form is submitted again.
 function initUploadResponses() {
   const filesByRequest = new WeakMap<XMLHttpRequest, File[]>();
   document.addEventListener("htmx:beforeRequest", ({ detail }) => {
@@ -443,7 +436,6 @@ function initDialog(trigger: HTMLElement) {
   cancel.replaceWith(close);
   close.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => trigger.focus());
-  // Wrap explicitly so Chromium does not move Tab focus into browser chrome.
   dialog.addEventListener("keydown", (event) => wrapDialogFocus(dialog, event));
 }
 
@@ -473,7 +465,6 @@ function createSlideTrack(slides: readonly HTMLElement[]) {
     );
     track.append(slide);
   });
-  // Bookends make wrapping seamless without exposing duplicate links.
   track.prepend(cloneSlide(last));
   track.append(cloneSlide(first));
   return track;
@@ -561,7 +552,6 @@ function createCarouselNavigation(
       return;
     }
     moving = true;
-    // Commit the resting position before enabling the next transition.
     void track.offsetWidth;
     track.classList.remove("app-event-carousel__track--instant");
     position(index + 1);
@@ -866,7 +856,6 @@ function initSessionWarning() {
       capture: true,
     });
   }
-  // Rich-text editors use same-origin iframes; typing there is activity too.
   document.addEventListener(
     "load",
     (event) => {
@@ -878,9 +867,7 @@ function initSessionWarning() {
             passive: true,
           });
         }
-      } catch {
-        /* Cross-origin frames are not part of the editing interface. */
-      }
+      } catch {}
     },
     true,
   );

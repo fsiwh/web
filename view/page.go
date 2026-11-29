@@ -41,7 +41,6 @@ type Breadcrumb struct {
 	Title, URL string
 }
 
-// Breadcrumbs describes ancestors only; the current page is already the h1.
 func (p Page) Breadcrumbs() []Breadcrumb {
 	if p.Active == "home" {
 		return nil
@@ -120,9 +119,6 @@ type LegalPage struct {
 
 const NewsURL = "/news"
 
-// Page is the controller-to-renderer input. It is projected into CommonData and
-// a feature-specific content model before execution; templates never receive
-// this aggregate. Keep domain-to-view mapping in the controller layer.
 type Page struct {
 	Preferences                                                     PreferencesPage
 	ShowCookieNotice                                                bool

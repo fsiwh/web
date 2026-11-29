@@ -27,9 +27,7 @@ type Provider interface {
 	Delete(ctx context.Context, key string) error
 }
 
-// RetainObjects makes application deletes logical only. SQLite owns visibility;
-// an older snapshot can still refer to a key absent from the live catalog.
-// Physical deletion is an operator task that must account for retained snapshots.
+// See .github/release/README.md for snapshot recovery.
 func RetainObjects(provider Provider) Provider { return retainingProvider{provider} }
 
 type retainingProvider struct{ Provider }

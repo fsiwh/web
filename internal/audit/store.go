@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// Record contains only the metadata intentionally selected for an audit event.
 type Record struct {
 	Time                     time.Time
 	Event, Outcome           string
@@ -25,8 +24,6 @@ type Store struct{ db *sql.DB }
 
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }
 
-// Record appends an event independently of the completed business transaction.
-// Audit identifiers have no account foreign keys so history survives deletion.
 func (s *Store) Record(ctx context.Context, record Record) error {
 	details, err := json.Marshal(attributes(record.Details))
 	if err != nil {

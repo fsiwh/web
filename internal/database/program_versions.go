@@ -98,8 +98,6 @@ func numericVersionColumn(ctx context.Context, tx *sql.Tx, table, column string)
 	if err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_schema WHERE type='table' AND name=?`, table).Scan(&schema); err != nil {
 		return err
 	}
-	// Keep every other column, constraint, index and trigger unchanged. Recreate
-	// under the original name so dependent views and foreign keys stay intact.
 	start := strings.Index(schema, "(")
 	if start < 0 {
 		return fmt.Errorf("missing table definition for %s", table)

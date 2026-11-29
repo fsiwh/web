@@ -14,7 +14,6 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-// GeneratePreviews creates 6 previews in varying resolutions (200, 400, 600, 800, 1200, 1600).
 func GeneratePreviews(src io.Reader) (map[int][]byte, error) {
 	img, _, err := image.Decode(src)
 	if err != nil {
@@ -25,7 +24,6 @@ func GeneratePreviews(src io.Reader) (map[int][]byte, error) {
 	previews := make(map[int][]byte)
 
 	for _, size := range sizes {
-		// Fit into size x size preserving aspect ratio
 		bounds := img.Bounds()
 		width, height := bounds.Dx(), bounds.Dy()
 		if width > size || height > size {
@@ -40,7 +38,6 @@ func GeneratePreviews(src io.Reader) (map[int][]byte, error) {
 		thumb := image.NewNRGBA(image.Rect(0, 0, width, height))
 		draw.CatmullRom.Scale(thumb, thumb.Bounds(), img, bounds, draw.Src, nil)
 		var buf bytes.Buffer
-		// Use JPEG for encoding
 		err = jpeg.Encode(&buf, thumb, &jpeg.Options{Quality: 80})
 		if err != nil {
 			return nil, fmt.Errorf("failed to encode jpeg for size %d: %w", size, err)

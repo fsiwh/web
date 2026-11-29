@@ -23,7 +23,6 @@ import (
 const testTimeout = 5 * time.Second
 
 func TestCommandModes(t *testing.T) {
-	// Operator commands can be used before application settings are installed.
 	t.Setenv("ACCOUNT_DOMAINS", "")
 	t.Setenv("DOMAIN", "not an origin")
 	t.Setenv("S3_ENDPOINT", "")
@@ -105,8 +104,6 @@ func TestCommandModes(t *testing.T) {
 
 	t.Run("migration without site settings", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "site.db")
-		// A fresh database runs the entire migration history under the race
-		// detector. Use the overall test deadline, not the HTTP test timeout.
 		if err := run(t.Context(), []string{"-database", path, "-migrate-only"}); err != nil {
 			t.Fatal(err)
 		}
@@ -208,8 +205,6 @@ func TestApplicationReadinessAndClose(t *testing.T) {
 		if closeErr != nil {
 			t.Fatal(closeErr)
 		}
-		// Check the probe state after Close; this does not establish the order
-		// of resource teardown and maintenance exit.
 		checkProbe(urls.ReadyPath, http.StatusServiceUnavailable, "not ready\n")
 		checkProbe(urls.HealthPath, http.StatusOK, "ok\n")
 	})
@@ -288,8 +283,6 @@ func TestRunAndServeLifecycle(t *testing.T) {
 		}
 		wait(t, ctx, entered, "active request")
 		stop()
-		// The response must survive listener closure. This does not establish
-		// whether serve returned before or after the handler finished.
 		wait(t, ctx, listener.closed, "listener closure")
 		unblock()
 		response, err := http.ReadResponse(bufio.NewReader(conn), request)

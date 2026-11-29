@@ -191,8 +191,6 @@ func UploadOptions(values, selected []string) []FilterOption {
 	return options
 }
 
-// UploadGroups organizes resolved assignments for display; it does not select
-// which combinations are valid for a submission.
 func UploadGroups(available, selected []Assignment) []AssignmentGroup {
 	var groups []AssignmentGroup
 	indices := map[string]int{}
@@ -285,8 +283,6 @@ func (p ExamsPage) querySuffix() string {
 			}
 		}
 	}
-	// An explicit all-programs selection must not restore saved defaults when
-	// following a module or pagination link after clearing the filters.
 	if len(p.Filter.Programs)+len(p.Filter.Degrees)+len(p.Filter.Versions) == 0 {
 		q.Set("program", "all")
 	}
@@ -349,8 +345,6 @@ type SubmissionPage struct {
 	EditURL   string
 }
 
-// DisplayScope keeps submitted filter identities out of the human-readable
-// check-answers summary. Each label comes from the resolved assignments.
 func (s Submission) DisplayScope() ExamsFilter {
 	var scope ExamsFilter
 	for _, document := range s.Documents {

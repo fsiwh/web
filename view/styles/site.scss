@@ -310,7 +310,6 @@
   .app-page-feedback__report { border-top: 1px solid #cecece; }
 }
 
-/* Request state and keyboard-accessible overflow. */
 .app-masthead {
   padding: 20px 0;
   background: #1d70b8;
@@ -714,7 +713,6 @@
   display: flex;
 }
 
-/* Keep the enhanced controls' space before the module initializes. */
 .js-enabled .app-event-carousel__controls[hidden] {
   display: flex;
   visibility: hidden;
@@ -1474,7 +1472,6 @@ body:has(.app-session-warning[open]) { overflow: hidden; }
   }
 }
 
-/* Long public contact addresses must also fit at mobile widths and zoom. */
 a[href^="mailto:"] {
   overflow-wrap: anywhere;
 }

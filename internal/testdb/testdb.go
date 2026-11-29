@@ -24,7 +24,6 @@ var schema = sync.OnceValues(func() ([]byte, error) {
 	return os.ReadFile(path)
 })
 
-// Path gives each test an isolated copy of the real migrated database.
 func Path(t testing.TB) string {
 	t.Helper()
 	data, err := schema()

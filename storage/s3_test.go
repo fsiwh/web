@@ -81,7 +81,6 @@ func TestS3ObjectProtocol(t *testing.T) {
 		modified := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
 		var gets, puts, deletes atomic.Int32
 		c := testClient(t, httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// The SDK adds an operation marker independently of the object key.
 			query := r.URL.Query()
 			query.Del("x-id")
 			if r.URL.Path != "/test-bucket/"+key || len(query) != 0 {
@@ -264,7 +263,6 @@ func TestS3UploadSizeAndCompletion(t *testing.T) {
 	})
 
 	t.Run("multipart", func(t *testing.T) {
-		// Exercise the pinned SDK's default threshold without overriding the client.
 		const threshold = 16 << 20
 		data := strings.Repeat("x", threshold+1)
 		for _, tc := range []struct {

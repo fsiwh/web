@@ -2,11 +2,6 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: garage
-#   kubectl -n fsi-web exec deploy/garage -- /garage bucket create fsi-web
-#   kubectl -n fsi-web exec deploy/garage -- /garage key create fsi-web
-#   kubectl -n fsi-web exec deploy/garage -- /garage bucket allow --read --write --key fsi-web fsi-web
-#   kubectl -n fsi-web exec deploy/garage -- /garage bucket set-quotas --max-size 14GiB --max-objects 30000 fsi-web
-#   kubectl -n fsi-web exec deploy/garage -- /garage bucket info fsi-web
 spec:
   replicas: 1
   strategy:

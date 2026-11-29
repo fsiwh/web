@@ -93,7 +93,6 @@ type Services struct {
 	Ready         func(context.Context) error
 }
 
-// New constructs the HTML application with its required dependencies.
 func New(services Services, secureCookies bool) (*Handler, error) {
 	if services.Organization == nil || services.Users == nil || services.Exams == nil || services.Members == nil || services.Meetings == nil || services.Posts == nil || services.Media == nil || services.Events == nil || services.Audit == nil {
 		return nil, errors.New("application services are incomplete")
@@ -110,8 +109,6 @@ func New(services Services, secureCookies bool) (*Handler, error) {
 }
 
 func (c *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Apply defaults before routing so redirects and error pages are covered too.
-	// SAMEORIGIN keeps the editor's same-origin iframe working.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -128,7 +125,6 @@ func (c *Handler) serverError(w http.ResponseWriter, err error) {
 	c.pageError(w, "Versuche es später erneut. Deine Anfrage konnte nicht abgeschlossen werden.", http.StatusInternalServerError)
 }
 
-// preparePage assembles request-scoped presentation data before rendering.
 func (c *Handler) preparePage(w http.ResponseWriter, fragment bool, data view.Page, status int) view.Page {
 	if response, ok := w.(*sessionResponse); ok {
 		data.ShowCookieNotice = response.showCookieNotice

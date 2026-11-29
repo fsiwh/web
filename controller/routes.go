@@ -10,8 +10,7 @@ import (
 	"github.com/fachschaftinformatik/web/view"
 )
 
-// section fixes the dispatcher input at registration time; arbitrary URL sections
-// must never grant access to the administrative dispatcher.
+// Only registration may select an admin handler.
 func section(name string, handler http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r.SetPathValue("section", name)
@@ -37,7 +36,6 @@ func (c *Handler) routes() http.Handler {
 	registerAdmin(c, register)
 	register("GET "+urls.DocumentPattern, routePolicy{authenticated: true, private: true}, c.Document)
 	register("GET "+urls.AssetsPath, routePolicy{passive: true, static: true}, http.StripPrefix(urls.AssetsPath, browserAssets()).ServeHTTP)
-	// Unknown routes do not run authentication or CSRF middleware.
 	router.HandleFunc("/", c.notFound)
 	return c.canonicalize(router)
 }

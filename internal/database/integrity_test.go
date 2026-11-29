@@ -31,7 +31,6 @@ func TestMigrateRejectsCorruptSQLite(t *testing.T) {
 	if err != nil || rootPage < 2 {
 		t.Fatalf("invalid users root page %d: %v", rootPage, err)
 	}
-	// Break a table page without touching the header or the schema table.
 	f, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -63,8 +62,6 @@ func TestMigrateRejectsBrokenReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	// Simulate a historical connection without enforcement, not an application
-	// write. Re-enabling enforcement does not retroactively reject these rows.
 	if _, err := db.Exec(`INSERT INTO web_sessions(id,user_id,expires_at) VALUES('private-session-value',999999,'2030-01-01T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}

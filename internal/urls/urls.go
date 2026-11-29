@@ -1,4 +1,3 @@
-// Package urls declares the application's route tree without controller or model dependencies.
 package urls
 
 import (

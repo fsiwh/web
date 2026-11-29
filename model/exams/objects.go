@@ -25,8 +25,7 @@ type stagedObject struct {
 	existing      bool
 }
 
-// Verify or upload immutable bytes before acquiring SQLite's writer lock. Only
-// the final short transaction may attach the staged object to an archive row.
+// Stage bytes before taking SQLite's writer lock.
 func stageObject(ctx context.Context, db database.DBTX, storage writableStorage, value []byte, attempts *[]string) (stagedObject, error) {
 	digest := sha256.Sum256(value)
 	checksum := hex.EncodeToString(digest[:])
@@ -52,8 +51,6 @@ func stageObject(ctx context.Context, db database.DBTX, storage writableStorage,
 	if !errors.Is(err, sql.ErrNoRows) {
 		return stagedObject{}, err
 	}
-	// A failed transaction must only remove its own upload, even if another
-	// process concurrently retries the same checksum after the rollback.
 	key = "archive/objects/" + checksum + "/" + rand.Text() + ".pdf"
 	*attempts = append(*attempts, key)
 	if err := storage.Upload(ctx, key, bytes.NewReader(value), int64(len(value)), "application/pdf"); err != nil {
@@ -71,7 +68,7 @@ func (o stagedObject) attach(ctx context.Context, tx *sql.Tx) (string, error) {
 		} else if err != nil {
 			return "", err
 		}
-		// A retired object must never be resurrected after cleanup selected it.
+		// Never revive an object already selected for cleanup.
 		if key != o.key || size != o.size {
 			return "", ErrConflict
 		}
@@ -89,8 +86,6 @@ func (o stagedObject) attach(ctx context.Context, tx *sql.Tx) (string, error) {
 	return o.checksum, nil
 }
 
-// CleanupBlobs removes unreferenced draft objects and compacts verified legacy
-// copies in bounded batches. Shared targets and old download URLs stay intact.
 func (s *Service) CleanupBlobs(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, storageOperationTimeout)
 	defer cancel()
@@ -98,8 +93,6 @@ func (s *Service) CleanupBlobs(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	// Objects are immutable and an existing staged key must still match at
-	// attachment. Retired keys cannot be resurrected, so deletion needs no lock.
 	rows, err := s.db.QueryContext(ctx, "SELECT blob_key FROM archive_blob_cleanup WHERE NOT EXISTS(SELECT 1 FROM archive_objects o WHERE o.blob_key=archive_blob_cleanup.blob_key) LIMIT 16")
 	if err != nil {
 		return err
@@ -149,8 +142,6 @@ func (s *Service) CleanupBlobs(ctx context.Context) error {
 		return err
 	}
 	for _, copy := range copies {
-		// Verify both byte streams before discarding a legacy copy. The shared
-		// target is immutable and remains referenced by every old download URL.
 		if err := verifyStoredObject(ctx, storage, copy.target, copy.checksum, copy.size); err != nil {
 			failures = errors.Join(failures, err)
 			continue
@@ -159,8 +150,7 @@ func (s *Service) CleanupBlobs(ctx context.Context) error {
 			failures = errors.Join(failures, err)
 			continue
 		}
-		// A concurrent edit may retire this target while it was being verified.
-		// Keep the legacy source until a later pass can verify the new target.
+		// A concurrent edit may have retired the target.
 		var active bool
 		if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM archive_objects WHERE checksum=? AND blob_key=?)", copy.checksum, copy.target).Scan(&active); err != nil {
 			return err

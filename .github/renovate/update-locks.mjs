@@ -46,7 +46,6 @@ if (options.has("--go")) {
   const goMod = await readFile("go.mod", "utf8");
   const current = goMod.match(/^go (\d+\.\d+)\.\d+$/m)?.[1];
   if (!current) throw new Error("Missing Go toolchain version");
-  // Resolve only the locked input, without evaluating or copying application data.
   const version = execFileSync(
     "nix",
     [
@@ -66,7 +65,7 @@ if (options.has("--go")) {
     if (goMod !== updatedGoMod) await writeFile("go.mod", updatedGoMod);
     if (toolsGoMod !== updatedToolsGoMod) await writeFile("tools/go.mod", updatedToolsGoMod);
   }
-  // SQLite's transpiled code is validated against an exact libc version.
+  // Keep libc aligned with modernc SQLite.
   const sqlite = JSON.parse(execFileSync("go", ["list", "-m", "-json", "modernc.org/sqlite"], { encoding: "utf8" }));
   const sqliteGoMod = JSON.parse(execFileSync("go", ["mod", "edit", "-json", sqlite.GoMod], { encoding: "utf8" }));
   const expectedLibc = sqliteGoMod.Require.find(({ Path }) => Path === "modernc.org/libc")?.Version;

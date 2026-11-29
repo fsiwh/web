@@ -46,7 +46,6 @@ func TestCanonicalProgramsAcrossCatalogAssignmentsAndPreferences(t *testing.T) {
 			t.Fatalf("duplicate listing choices: %v", page.Programs())
 		}
 	}
-	// 2017 belongs only to Bachelor, even though both degrees share a programme.
 	if got := catalog.Assignments(Filter{Programs: []string{program}, Degrees: []string{"master"}, Versions: []string{"2017"}}); len(got) != 0 {
 		t.Fatalf("invented Master/2017 assignments: %+v", got)
 	}

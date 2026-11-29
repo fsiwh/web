@@ -1,4 +1,3 @@
-// Package datetime defines timestamp storage and the website's input/display zone.
 package datetime
 
 import (
@@ -15,12 +14,8 @@ var Berlin = func() *time.Location {
 	return zone
 }()
 
-// FormatUTC serializes database timestamps at second precision. Converting to
-// UTC before formatting guarantees RFC 3339's explicit Z suffix, never an offset.
 func FormatUTC(value time.Time) string { return value.UTC().Format(time.RFC3339) }
 
-// LocalTimestamp converts an entered wall-clock time to canonical UTC. Reject
-// skipped and repeated DST times rather than silently choosing another instant.
 func LocalTimestamp(value string) (string, error) {
 	const layout = "2006-01-02T15:04"
 	date, err := time.ParseInLocation(layout, value, Berlin)

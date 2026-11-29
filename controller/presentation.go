@@ -14,7 +14,6 @@ import (
 	"github.com/fachschaftinformatik/web/view"
 )
 
-// Mapping belongs to the controller: views receive data, never model behaviour.
 func postView(p posts.Post) view.Post {
 	return view.Post{ID: p.ID, AuthorPublicID: p.AuthorPublicID, AuthorID: p.AuthorID,
 		AuthorPublic: p.AuthorPublic, Title: p.Title, Body: p.Body, Author: p.Author,

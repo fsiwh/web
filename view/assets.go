@@ -31,8 +31,6 @@ var assetVersion = sync.OnceValue(func() string {
 	return fmt.Sprintf("%x", hash.Sum(nil))
 })
 
-// AssetVersion identifies the complete embedded bundle, including relative
-// module imports and stylesheets' font dependencies.
 func AssetVersion() string { return assetVersion() }
 
 func AssetPath(name string) string { return "/assets/" + AssetVersion() + "/" + name }

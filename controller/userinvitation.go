@@ -17,7 +17,6 @@ func (c *Handler) InviteUser(w http.ResponseWriter, r *http.Request) {
 	var functions []members.MemberRole
 	for _, kind := range []string{"board", "departments", "project"} {
 		for _, f := range c.members.Roles(kind) {
-			// FSI is the site's organization (seeded with ID 1).
 			if f.OrganizationID == 1 {
 				functions = append(functions, f)
 			}
@@ -123,7 +122,6 @@ func (c *Handler) InviteUser(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// Validate prerequisites even when a later step is submitted directly.
 	if step != "access" && !validRole {
 		step = "access"
 		fields = map[string]string{"role": "Wähle eine Zugangsart aus."}
