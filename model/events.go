@@ -53,7 +53,7 @@ func (d EventDraft) Validate() []FieldError {
 	return append(content.ValidateText(d.Title, d.Body), content.ValidateSchedule(d.Date, d.Time)...)
 }
 
-func eventFromRow(row database.CalendarEvent, albumHasPhotos bool) Event {
+func eventFromRow(row database.Event, albumHasPhotos bool) Event {
 	e := Event{
 		InternalID: strconv.FormatInt(row.ID, 10), Title: row.Title, Body: row.Body, BodyFormat: row.BodyFormat,
 		EventDate: row.EventDate, Location: row.Location, Created: row.CreatedAt, Updated: row.UpdatedAt,
@@ -75,14 +75,14 @@ func eventFromRow(row database.CalendarEvent, albumHasPhotos bool) Event {
 	return e
 }
 
-func (s *Events) readEvent(ctx context.Context, row database.GetCalendarEventRow, err error) (Event, error) {
+func (s *Events) readEvent(ctx context.Context, row database.GetEventRow, err error) (Event, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return Event{}, ErrNotFound
 	}
 	if err != nil {
 		return Event{}, err
 	}
-	e := eventFromRow(row.CalendarEvent, row.AlbumHasPhotos != 0)
+	e := eventFromRow(row.Event, row.AlbumHasPhotos != 0)
 	err = s.references(ctx, &e)
 	return e, err
 }
@@ -92,7 +92,7 @@ func (s *Events) Lookup(ctx context.Context, event string) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
-	row, err := s.q.GetCalendarEvent(ctx, internal)
+	row, err := s.q.GetEvent(ctx, internal)
 	return s.readEvent(ctx, row, err)
 }
 
@@ -101,8 +101,8 @@ func (s *Events) ForPost(ctx context.Context, post string) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
-	row, err := s.q.GetCalendarEventForPost(ctx, &internal)
-	return s.readEvent(ctx, database.GetCalendarEventRow(row), err)
+	row, err := s.q.GetEventByPost(ctx, &internal)
+	return s.readEvent(ctx, database.GetEventRow(row), err)
 }
 
 func (e Event) SortDate() string {
@@ -126,14 +126,14 @@ func (s *Events) Save(ctx context.Context, user int64, event string, d EventDraf
 	}
 	var eventID int64
 	var lockID *int64
-	var current database.GetCalendarEventCoverRow
+	var current database.GetEventCoverRow
 	if event != "" {
 		eventID, err = resolveIntID(ctx, tx, "events", event)
 		if err != nil {
 			return "", err
 		}
 		lockID = &eventID
-		current, err = q.GetCalendarEventCover(ctx, eventID)
+		current, err = q.GetEventCover(ctx, eventID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", ErrNotFound
 		}
@@ -204,14 +204,14 @@ func (s *Events) Save(ctx context.Context, user int64, event string, d EventDraf
 	}
 	defer tx.Rollback()
 	q = s.q.WithTx(tx)
-	if err := q.LockCalendarEventWriter(ctx, lockID); err != nil {
+	if err := q.LockEventWriter(ctx, lockID); err != nil {
 		return "", err
 	}
 	if err := requireEditorialRole(ctx, q, user); err != nil {
 		return "", err
 	}
 	if event != "" {
-		current, err := q.GetCalendarEventCover(ctx, eventID)
+		current, err := q.GetEventCover(ctx, eventID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", ErrNotFound
 		} else if err != nil {
@@ -227,12 +227,12 @@ func (s *Events) Save(ctx context.Context, user int64, event string, d EventDraf
 		if err != nil {
 			return "", err
 		}
-		err = q.CreateCalendarEvent(ctx, database.CreateCalendarEventParams{
+		err = q.CreateEvent(ctx, database.CreateEventParams{
 			ID: eventID, Title: title, Body: body, BodyFormat: format, EventDate: date, Location: location, UserID: user,
 			CoverKey: coverKey, CoverAlt: coverAlt, CoverWidth: width, CoverHeight: height,
 		})
 	} else {
-		err = q.UpdateCalendarEvent(ctx, database.UpdateCalendarEventParams{
+		err = q.UpdateEvent(ctx, database.UpdateEventParams{
 			ID: eventID, Title: title, Body: body, BodyFormat: format, EventDate: date, Location: location,
 			CoverKey: coverKey, CoverAlt: coverAlt, CoverWidth: width, CoverHeight: height,
 		})
@@ -241,7 +241,7 @@ func (s *Events) Save(ctx context.Context, user int64, event string, d EventDraf
 		return "", err
 	}
 	if oldKey != coverKey {
-		if err = q.ClearCalendarEventGalleryCover(ctx, eventID); err != nil {
+		if err = q.ClearEventCover(ctx, eventID); err != nil {
 			return "", err
 		}
 	}
@@ -266,14 +266,14 @@ func (s *Events) FindPage(ctx context.Context, now time.Time, page, size int, up
 	now = now.In(Berlin)
 	today := now.Format("2006-01-02")
 	midnight := FormatUTC(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, Berlin))
-	count, err := s.q.CountCalendarEvents(ctx, database.CountCalendarEventsParams{UpcomingOnly: upcomingOnly, Today: today, Midnight: midnight})
+	count, err := s.q.CountEvents(ctx, database.CountEventsParams{UpcomingOnly: upcomingOnly, Today: today, Midnight: midnight})
 	if err != nil {
 		return nil, 0, err
 	}
 	total := int(count)
 	size = min(100, max(1, size))
 	page = max(1, min(page, max(1, (total+size-1)/size)))
-	rows, err := s.q.ListCalendarEvents(ctx, database.ListCalendarEventsParams{
+	rows, err := s.q.ListEvents(ctx, database.ListEventsParams{
 		UpcomingOnly: upcomingOnly, Today: today, Midnight: midnight, PageSize: int64(size), PageOffset: int64((page - 1) * size),
 	})
 	if err != nil {
@@ -281,7 +281,7 @@ func (s *Events) FindPage(ctx context.Context, now time.Time, page, size int, up
 	}
 	var result []Event
 	for _, row := range rows {
-		e := eventFromRow(row.CalendarEvent, row.AlbumHasPhotos != 0)
+		e := eventFromRow(row.Event, row.AlbumHasPhotos != 0)
 		if err := s.references(ctx, &e); err != nil {
 			return nil, 0, err
 		}
@@ -366,7 +366,7 @@ func (s *Events) OpenCover(ctx context.Context, event string) (*storage.Object, 
 	if err != nil {
 		return nil, err
 	}
-	cover, err := s.q.GetCalendarEventCover(ctx, id)
+	cover, err := s.q.GetEventCover(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

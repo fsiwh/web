@@ -10,7 +10,7 @@ import (
 )
 
 const countAuditEntries = `-- name: CountAuditEntries :one
-SELECT count(*) FROM audit_events e
+SELECT count(*) FROM audit e
 	LEFT JOIN users a ON a.id=e.actor_user_id AND a.deleted_at IS NULL
 	LEFT JOIN public_ids ap ON ap.namespace='users' AND ap.record_id=CAST(a.id AS TEXT) AND ap.retired=0
 	LEFT JOIN users u ON u.id=e.user_id AND u.deleted_at IS NULL
@@ -41,13 +41,13 @@ const countEditorialEntries = `-- name: CountEditorialEntries :one
 WITH editorial AS (
  SELECT e.id,e.occurred_at,e.event,e.outcome,
  CASE WHEN e.event IN ('submission.submitted','submission.reviewed','submission.edited')
- THEN COALESCE((SELECT group_concat(DISTINCT m.name) FROM archive a JOIN modules m ON m.id=a.module_id WHERE a.request_id=r.id AND a.deleted_at IS NULL),'Einreichung')
+ THEN COALESCE((SELECT group_concat(DISTINCT m.name) FROM exams a JOIN modules m ON m.id=a.module_id WHERE a.request_id=r.id AND a.deleted_at IS NULL),'Einreichung')
  ELSE COALESCE(CAST(json_extract(e.details,'$.content_label') AS TEXT),'') END AS content,
  CASE WHEN e.event IN ('submission.submitted','submission.reviewed','submission.edited') THEN '/admin/submissions/' || ref.public_id
  ELSE COALESCE(CAST(json_extract(e.details,'$.content_url') AS TEXT),'') END AS content_url
- FROM audit_events e
+ FROM audit e
  LEFT JOIN public_ids ref ON ref.namespace='submissions' AND ref.public_id=json_extract(e.details,'$.submission_id') AND ref.retired=0
- LEFT JOIN archive_requests r ON CAST(r.id AS TEXT)=ref.record_id
+ LEFT JOIN submissions r ON CAST(r.id AS TEXT)=ref.record_id
  WHERE (e.event IN ('submission.submitted','submission.reviewed','submission.edited') AND r.status!='draft')
  OR e.event IN ('content.news_saved','content.discussion_saved','content.comment_edited','content.event_saved','content.meeting_published','content.photo_visibility','content.member_saved','content.function_saved','content.settings_saved')
 )
@@ -71,12 +71,12 @@ func (q *Queries) CountEditorialEntries(ctx context.Context, arg CountEditorialE
 	return count, err
 }
 
-const insertAuditEvent = `-- name: InsertAuditEvent :exec
-INSERT INTO audit_events (occurred_at, event, outcome, actor_user_id, user_id, request_id, method, route, details)
+const insertAudit = `-- name: InsertAudit :exec
+INSERT INTO audit (occurred_at, event, outcome, actor_user_id, user_id, request_id, method, route, details)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
-type InsertAuditEventParams struct {
+type InsertAuditParams struct {
 	OccurredAt  string `json:"occurred_at"`
 	Event       string `json:"event"`
 	Outcome     string `json:"outcome"`
@@ -88,8 +88,8 @@ type InsertAuditEventParams struct {
 	Details     string `json:"details"`
 }
 
-func (q *Queries) InsertAuditEvent(ctx context.Context, arg InsertAuditEventParams) error {
-	_, err := q.db.ExecContext(ctx, insertAuditEvent,
+func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error {
+	_, err := q.db.ExecContext(ctx, insertAudit,
 		arg.OccurredAt,
 		arg.Event,
 		arg.Outcome,
@@ -109,7 +109,7 @@ SELECT e.occurred_at, e.event, e.outcome,
   COALESCE(ap.public_id, '') AS actor_public_id,
   COALESCE(e.user_id, 0) AS user_id, COALESCE(u.name, '') AS user_name,
   COALESCE(up.public_id, '') AS user_public_id
-FROM audit_events e
+FROM audit e
 	LEFT JOIN users a ON a.id=e.actor_user_id AND a.deleted_at IS NULL
 	LEFT JOIN public_ids ap ON ap.namespace='users' AND ap.record_id=CAST(a.id AS TEXT) AND ap.retired=0
 	LEFT JOIN users u ON u.id=e.user_id AND u.deleted_at IS NULL
@@ -184,7 +184,7 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 }
 
 const listAuditOptions = `-- name: ListAuditOptions :many
-SELECT DISTINCT event, outcome FROM audit_events ORDER BY event, outcome
+SELECT DISTINCT event, outcome FROM audit ORDER BY event, outcome
 `
 
 type ListAuditOptionsRow struct {
@@ -219,13 +219,13 @@ const listEditorialEntries = `-- name: ListEditorialEntries :many
 WITH editorial AS (
  SELECT e.id,e.occurred_at,e.event,e.outcome,
  CASE WHEN e.event IN ('submission.submitted','submission.reviewed','submission.edited')
- THEN COALESCE((SELECT group_concat(DISTINCT m.name) FROM archive a JOIN modules m ON m.id=a.module_id WHERE a.request_id=r.id AND a.deleted_at IS NULL),'Einreichung')
+ THEN COALESCE((SELECT group_concat(DISTINCT m.name) FROM exams a JOIN modules m ON m.id=a.module_id WHERE a.request_id=r.id AND a.deleted_at IS NULL),'Einreichung')
  ELSE COALESCE(CAST(json_extract(e.details,'$.content_label') AS TEXT),'') END AS content,
  CASE WHEN e.event IN ('submission.submitted','submission.reviewed','submission.edited') THEN '/admin/submissions/' || ref.public_id
  ELSE COALESCE(CAST(json_extract(e.details,'$.content_url') AS TEXT),'') END AS content_url
- FROM audit_events e
+ FROM audit e
  LEFT JOIN public_ids ref ON ref.namespace='submissions' AND ref.public_id=json_extract(e.details,'$.submission_id') AND ref.retired=0
- LEFT JOIN archive_requests r ON CAST(r.id AS TEXT)=ref.record_id
+ LEFT JOIN submissions r ON CAST(r.id AS TEXT)=ref.record_id
  WHERE (e.event IN ('submission.submitted','submission.reviewed','submission.edited') AND r.status!='draft')
  OR e.event IN ('content.news_saved','content.discussion_saved','content.comment_edited','content.event_saved','content.meeting_published','content.photo_visibility','content.member_saved','content.function_saved','content.settings_saved')
 )
@@ -292,13 +292,13 @@ const listEditorialOptions = `-- name: ListEditorialOptions :many
 WITH editorial AS (
  SELECT e.id,e.occurred_at,e.event,e.outcome,
  CASE WHEN e.event IN ('submission.submitted','submission.reviewed','submission.edited')
- THEN COALESCE((SELECT group_concat(DISTINCT m.name) FROM archive a JOIN modules m ON m.id=a.module_id WHERE a.request_id=r.id AND a.deleted_at IS NULL),'Einreichung')
+ THEN COALESCE((SELECT group_concat(DISTINCT m.name) FROM exams a JOIN modules m ON m.id=a.module_id WHERE a.request_id=r.id AND a.deleted_at IS NULL),'Einreichung')
  ELSE COALESCE(CAST(json_extract(e.details,'$.content_label') AS TEXT),'') END AS content,
  CASE WHEN e.event IN ('submission.submitted','submission.reviewed','submission.edited') THEN '/admin/submissions/' || ref.public_id
  ELSE COALESCE(CAST(json_extract(e.details,'$.content_url') AS TEXT),'') END AS content_url
- FROM audit_events e
+ FROM audit e
  LEFT JOIN public_ids ref ON ref.namespace='submissions' AND ref.public_id=json_extract(e.details,'$.submission_id') AND ref.retired=0
- LEFT JOIN archive_requests r ON CAST(r.id AS TEXT)=ref.record_id
+ LEFT JOIN submissions r ON CAST(r.id AS TEXT)=ref.record_id
  WHERE (e.event IN ('submission.submitted','submission.reviewed','submission.edited') AND r.status!='draft')
  OR e.event IN ('content.news_saved','content.discussion_saved','content.comment_edited','content.event_saved','content.meeting_published','content.photo_visibility','content.member_saved','content.function_saved','content.settings_saved')
 )

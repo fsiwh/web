@@ -27,7 +27,7 @@ func (q *Queries) Account(ctx context.Context, id int64) (AccountRow, error) {
 }
 
 const countAssignments = `-- name: CountAssignments :one
-SELECT count(*) FROM user_functions
+SELECT count(*) FROM members
 `
 
 func (q *Queries) CountAssignments(ctx context.Context) (int64, error) {
@@ -38,7 +38,7 @@ func (q *Queries) CountAssignments(ctx context.Context) (int64, error) {
 }
 
 const countFunctions = `-- name: CountFunctions :one
-SELECT count(*) FROM functions
+SELECT count(*) FROM roles
 `
 
 func (q *Queries) CountFunctions(ctx context.Context) (int64, error) {
@@ -49,7 +49,7 @@ func (q *Queries) CountFunctions(ctx context.Context) (int64, error) {
 }
 
 const countMail = `-- name: CountMail :one
-SELECT count(*) FROM mail_outbox
+SELECT count(*) FROM jobs WHERE kind = 'mail'
 `
 
 func (q *Queries) CountMail(ctx context.Context) (int64, error) {
@@ -60,7 +60,7 @@ func (q *Queries) CountMail(ctx context.Context) (int64, error) {
 }
 
 const countTokens = `-- name: CountTokens :one
-SELECT count(*) FROM user_tokens
+SELECT count(*) FROM tokens
 `
 
 func (q *Queries) CountTokens(ctx context.Context) (int64, error) {
@@ -82,7 +82,7 @@ func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
 }
 
 const invitationLink = `-- name: InvitationLink :one
-SELECT link FROM mail_outbox WHERE kind = 'verify'
+SELECT CAST(json_extract(payload, '$.link') AS TEXT) AS link FROM jobs WHERE kind = 'mail' AND json_extract(payload, '$.type') = 'verify'
 `
 
 func (q *Queries) InvitationLink(ctx context.Context) (string, error) {
@@ -104,7 +104,7 @@ func (q *Queries) PublicName(ctx context.Context, id int64) (string, error) {
 }
 
 const seedOrderAssignments = `-- name: SeedOrderAssignments :exec
-INSERT INTO user_functions(user_id,function_id,position) VALUES (1,'finance',0),(3,'finance',1)
+INSERT INTO members(user_id,function_id,position) VALUES (1,'finance',0),(3,'finance',1)
 `
 
 func (q *Queries) SeedOrderAssignments(ctx context.Context) error {
@@ -113,7 +113,7 @@ func (q *Queries) SeedOrderAssignments(ctx context.Context) error {
 }
 
 const seedOrderRoles = `-- name: SeedOrderRoles :exec
-INSERT INTO functions(id,group_name,title,position) VALUES ('finance','board','Finance',0)
+INSERT INTO roles(id,group_name,title,position) VALUES ('finance','board','Finance',0)
 `
 
 func (q *Queries) SeedOrderRoles(ctx context.Context) error {
@@ -132,7 +132,7 @@ func (q *Queries) SeedOrderUsers(ctx context.Context) error {
 }
 
 const seedProjectionAssignments = `-- name: SeedProjectionAssignments :exec
-INSERT INTO user_functions(user_id,function_id,position) VALUES
+INSERT INTO members(user_id,function_id,position) VALUES
 	(2,'finance',0),(1,'finance',1),(3,'finance',2),(1,'sport',0),(2,'sport',1),(4,'other',0)
 `
 
@@ -142,7 +142,7 @@ func (q *Queries) SeedProjectionAssignments(ctx context.Context) error {
 }
 
 const seedProjectionOrganization = `-- name: SeedProjectionOrganization :exec
-INSERT INTO organizations(id,name) VALUES(2,'Other Council')
+INSERT INTO orgs(id,name) VALUES(2,'Other Council')
 `
 
 func (q *Queries) SeedProjectionOrganization(ctx context.Context) error {
@@ -151,7 +151,7 @@ func (q *Queries) SeedProjectionOrganization(ctx context.Context) error {
 }
 
 const seedProjectionRoles = `-- name: SeedProjectionRoles :exec
-INSERT INTO functions(id,group_name,title,email,position,organization_id) VALUES
+INSERT INTO roles(id,group_name,title,email,position,organization_id) VALUES
 	('finance','board','Finance','finance@example.invalid',0,1),
 	('sport','departments','Sport','',1,1),
 	('other','departments','Other Council Role','',2,2)

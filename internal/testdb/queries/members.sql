@@ -1,20 +1,20 @@
 -- name: InvitationLink :one
-SELECT link FROM mail_outbox WHERE kind = 'verify';
+SELECT CAST(json_extract(payload, '$.link') AS TEXT) AS link FROM jobs WHERE kind = 'mail' AND json_extract(payload, '$.type') = 'verify';
 
 -- name: CountUsers :one
 SELECT count(*) FROM users;
 
 -- name: CountFunctions :one
-SELECT count(*) FROM functions;
+SELECT count(*) FROM roles;
 
 -- name: CountAssignments :one
-SELECT count(*) FROM user_functions;
+SELECT count(*) FROM members;
 
 -- name: CountTokens :one
-SELECT count(*) FROM user_tokens;
+SELECT count(*) FROM tokens;
 
 -- name: CountMail :one
-SELECT count(*) FROM mail_outbox;
+SELECT count(*) FROM jobs WHERE kind = 'mail';
 
 -- name: PublicName :one
 SELECT public_name FROM users WHERE id = ?;
@@ -32,16 +32,16 @@ INSERT INTO users(id,email,name,password,role,verified,active,public_name,public
 			(6,'inactive@example.invalid','Inactive Actor','!','editor',1,0,'','',NULL);
 
 -- name: SeedProjectionOrganization :exec
-INSERT INTO organizations(id,name) VALUES(2,'Other Council');
+INSERT INTO orgs(id,name) VALUES(2,'Other Council');
 
 -- name: SeedProjectionRoles :exec
-INSERT INTO functions(id,group_name,title,email,position,organization_id) VALUES
+INSERT INTO roles(id,group_name,title,email,position,organization_id) VALUES
 	('finance','board','Finance','finance@example.invalid',0,1),
 	('sport','departments','Sport','',1,1),
 	('other','departments','Other Council Role','',2,2);
 
 -- name: SeedProjectionAssignments :exec
-INSERT INTO user_functions(user_id,function_id,position) VALUES
+INSERT INTO members(user_id,function_id,position) VALUES
 	(2,'finance',0),(1,'finance',1),(3,'finance',2),(1,'sport',0),(2,'sport',1),(4,'other',0);
 
 -- name: SeedOrderUsers :exec
@@ -49,7 +49,7 @@ INSERT INTO users(id,email,name,password) VALUES
 				(1,'alex@example.invalid','Alex Example','!'),(2,'robin@example.invalid','Robin Example','!'),(3,'sam@example.invalid','Sam Example','!');
 
 -- name: SeedOrderRoles :exec
-INSERT INTO functions(id,group_name,title,position) VALUES ('finance','board','Finance',0);
+INSERT INTO roles(id,group_name,title,position) VALUES ('finance','board','Finance',0);
 
 -- name: SeedOrderAssignments :exec
-INSERT INTO user_functions(user_id,function_id,position) VALUES (1,'finance',0),(3,'finance',1);
+INSERT INTO members(user_id,function_id,position) VALUES (1,'finance',0),(3,'finance',1);

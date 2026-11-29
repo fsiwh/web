@@ -19,7 +19,7 @@ func (q *Queries) SeedMasterQualification(ctx context.Context) error {
 }
 
 const seedMasterVersion = `-- name: SeedMasterVersion :exec
-INSERT INTO program_versions (program_id, name) VALUES (4, '2024')
+INSERT INTO versions (program_id, name) VALUES (4, '2024')
 `
 
 func (q *Queries) SeedMasterVersion(ctx context.Context) error {
@@ -28,7 +28,7 @@ func (q *Queries) SeedMasterVersion(ctx context.Context) error {
 }
 
 const seedSharedExamChecksum = `-- name: SeedSharedExamChecksum :exec
-UPDATE archive SET checksum = ?1 WHERE id IN (100, 101)
+UPDATE exams SET checksum = ?1 WHERE id IN (100, 101)
 `
 
 func (q *Queries) SeedSharedExamChecksum(ctx context.Context, checksum string) error {
@@ -37,7 +37,7 @@ func (q *Queries) SeedSharedExamChecksum(ctx context.Context, checksum string) e
 }
 
 const seedSharedExamObject = `-- name: SeedSharedExamObject :exec
-INSERT INTO archive_objects (checksum, blob_key, nbytes) VALUES (?1, 'archive/100/source.pdf', 5)
+INSERT INTO blobs (checksum, blob_key, nbytes) VALUES (?1, 'archive/100/source.pdf', 5)
 `
 
 func (q *Queries) SeedSharedExamObject(ctx context.Context, checksum string) error {

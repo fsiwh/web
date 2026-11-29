@@ -21,7 +21,7 @@ func TestSessionWarningAndExtensionPolicy(t *testing.T) {
 	}
 	b.expectGet("/login", 200, lacksText(`id="session-warning"`))
 	near := model.FormatUTC(time.Now().Add(time.Minute))
-	fixtureExec(t, db, "UPDATE web_sessions SET idle_expires_at=? WHERE user_id=900", near)
+	fixtureExec(t, db, "UPDATE sessions SET idle_expires_at=? WHERE user_id=900", near)
 	status, body, _ := b.get("/session")
 	if status != 200 {
 		t.Fatal("status unavailable")
@@ -41,7 +41,7 @@ func TestSessionWarningAndExtensionPolicy(t *testing.T) {
 	if after.Deadline-after.Now < 29*60_000 || after.Absolute != before.Absolute {
 		t.Fatal("incorrect extension limits")
 	}
-	fixtureExec(t, db, "UPDATE web_sessions SET idle_expires_at='2000-01-01T00:00:00Z' WHERE user_id=900")
+	fixtureExec(t, db, "UPDATE sessions SET idle_expires_at='2000-01-01T00:00:00Z' WHERE user_id=900")
 	b.expectGet("/session", 401)
 	b.expectGet("/admin", 303, headerIs("Location", "/login"))
 	b.expectGet("/session/expired", 200, hasText("Deine Sitzung ist abgelaufen"), hasText("Erneut anmelden"))

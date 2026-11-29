@@ -57,9 +57,9 @@ func TestAccountAuditCorrelatesRequestsWithoutLeakingSecrets(t *testing.T) {
 		}
 	}
 	var stored string
-	must(t, db.QueryRow(`SELECT json_group_array(json_object('event',event,'details',details,'route',route,'request_id',request_id)) FROM audit_events`).Scan(&stored))
+	must(t, db.QueryRow(`SELECT json_group_array(json_object('event',event,'details',details,'route',route,'request_id',request_id)) FROM audit`).Scan(&stored))
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM audit_events WHERE request_id=?`, requestID).Scan(&count); err != nil || count != 3 {
+	if err := db.QueryRow(`SELECT count(*) FROM audit WHERE request_id=?`, requestID).Scan(&count); err != nil || count != 3 {
 		t.Fatal("request audit was not persisted", err)
 	}
 	for _, secret := range []string{email, password, string(hash), session.ID, session.CSRF, "private-query-token", "untrusted-request-id"} {

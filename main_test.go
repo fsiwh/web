@@ -50,7 +50,7 @@ func TestApplicationLifecycleAndPreflight(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.Exec(`INSERT INTO organization(id,data) VALUES(1,?)`, testOrgJSON); err != nil {
+		if _, err := db.Exec(`INSERT INTO settings(id,data) VALUES(1,?)`, testOrgJSON); err != nil {
 			t.Fatal(err)
 		}
 		db.Close()

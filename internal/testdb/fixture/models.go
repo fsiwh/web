@@ -8,7 +8,7 @@ import (
 	"database/sql"
 )
 
-type AuditEvent struct {
+type Audit struct {
 	ID          int64
 	OccurredAt  string
 	Event       string

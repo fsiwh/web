@@ -91,7 +91,7 @@ func TestEffectiveExamFiltersSurviveModulePagination(t *testing.T) {
 	seedExamCatalogue(t, db)
 	must(t, c.exams.SaveSettings(context.Background(), 900, model.ExamFilter{Programs: []string{publicRef(t, db, "programs", "1")}, Degrees: []string{"bachelor"}, Versions: []string{"2023"}}))
 	for i := 200; i < 225; i++ {
-		fixtureExec(t, db, `INSERT INTO archive(id,group_id,user_id,module_id,version,exam_date,access_key,mime_type,nbytes,checksum) VALUES(?,?,900,11,'2023','2026-01-01',?,'application/pdf',5,?)`, i, i, fmt.Sprint(i), fmt.Sprint(i))
+		fixtureExec(t, db, `INSERT INTO exams(id,group_id,user_id,module_id,version,exam_date,access_key,mime_type,nbytes,checksum) VALUES(?,?,900,11,'2023','2026-01-01',?,'application/pdf',5,?)`, i, i, fmt.Sprint(i), fmt.Sprint(i))
 	}
 	seedPublicRefs(t, db)
 	b := serveBrowser(t, c)
@@ -104,7 +104,7 @@ func TestEffectiveExamFiltersSurviveModulePagination(t *testing.T) {
 
 func TestEventPostEditorUsesLinkedEventID(t *testing.T) {
 	c, db := testApplication(t)
-	fixtureExec(t, db, `INSERT INTO discussion_posts(id,title,body,user_id,type) VALUES(50,'Thread for event','Discussion remains readable',900,'event'); INSERT INTO calendar_events(id,title,body,user_id,legacy_post_id) VALUES(50,'Unrelated calendar event','Other',900,NULL),(60,'Linked calendar event','Event',900,50)`)
+	fixtureExec(t, db, `INSERT INTO posts(id,title,body,user_id,type) VALUES(50,'Thread for event','Discussion remains readable',900,'event'); INSERT INTO events(id,title,body,user_id,legacy_post_id) VALUES(50,'Unrelated calendar event','Other',900,NULL),(60,'Linked calendar event','Event',900,50)`)
 	b := serveBrowser(t, c)
 	b.login()
 	postURL := urls.Post(publicRef(t, db, "posts", "50"))

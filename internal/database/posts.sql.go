@@ -9,150 +9,128 @@ import (
 	"context"
 )
 
-const addDiscussionActivity = `-- name: AddDiscussionActivity :exec
-INSERT INTO activities(user_id, type, target_id, target_name)
-VALUES (?1, ?2, ?3, ?4)
+const addPostTag = `-- name: AddPostTag :exec
+INSERT OR IGNORE INTO tags(post_id, tag) VALUES (?1, ?2)
 `
 
-type AddDiscussionActivityParams struct {
-	UserID     int64   `json:"user_id"`
-	Type       string  `json:"type"`
-	TargetID   string  `json:"target_id"`
-	TargetName *string `json:"target_name"`
-}
-
-func (q *Queries) AddDiscussionActivity(ctx context.Context, arg AddDiscussionActivityParams) error {
-	_, err := q.db.ExecContext(ctx, addDiscussionActivity,
-		arg.UserID,
-		arg.Type,
-		arg.TargetID,
-		arg.TargetName,
-	)
-	return err
-}
-
-const addDiscussionPostTag = `-- name: AddDiscussionPostTag :exec
-INSERT OR IGNORE INTO discussion_post_tags(post_id, tag) VALUES (?1, ?2)
-`
-
-type AddDiscussionPostTagParams struct {
+type AddPostTagParams struct {
 	PostID int64  `json:"post_id"`
 	Tag    string `json:"tag"`
 }
 
-func (q *Queries) AddDiscussionPostTag(ctx context.Context, arg AddDiscussionPostTagParams) error {
-	_, err := q.db.ExecContext(ctx, addDiscussionPostTag, arg.PostID, arg.Tag)
+func (q *Queries) AddPostTag(ctx context.Context, arg AddPostTagParams) error {
+	_, err := q.db.ExecContext(ctx, addPostTag, arg.PostID, arg.Tag)
 	return err
 }
 
-const clearDiscussionPostTags = `-- name: ClearDiscussionPostTags :exec
-DELETE FROM discussion_post_tags WHERE post_id = ?1
+const clearPostTags = `-- name: ClearPostTags :exec
+DELETE FROM tags WHERE post_id = ?1
 `
 
-func (q *Queries) ClearDiscussionPostTags(ctx context.Context, postID int64) error {
-	_, err := q.db.ExecContext(ctx, clearDiscussionPostTags, postID)
+func (q *Queries) ClearPostTags(ctx context.Context, postID int64) error {
+	_, err := q.db.ExecContext(ctx, clearPostTags, postID)
 	return err
 }
 
-const countDiscussionPosts = `-- name: CountDiscussionPosts :one
-SELECT COUNT(*) FROM discussion_posts p JOIN users u ON u.id = p.user_id
+const countPosts = `-- name: CountPosts :one
+SELECT COUNT(*) FROM posts p JOIN users u ON u.id = p.user_id
 WHERE p.deleted_at IS NULL
   AND NOT EXISTS (
     SELECT 1 FROM json_each(CAST(?1 AS TEXT)) AS term
     WHERE instr(lower(p.title || ' ' || p.body), term.value) = 0
-      AND NOT EXISTS (SELECT 1 FROM discussion_post_tags t WHERE t.post_id = p.id AND instr(lower(t.tag), term.value) > 0)
+      AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.post_id = p.id AND instr(lower(t.tag), term.value) > 0)
   )
 `
 
-func (q *Queries) CountDiscussionPosts(ctx context.Context, terms string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countDiscussionPosts, terms)
+func (q *Queries) CountPosts(ctx context.Context, terms string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPosts, terms)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
-const countDiscussionPostsByAuthor = `-- name: CountDiscussionPostsByAuthor :one
-SELECT COUNT(*) FROM discussion_posts p JOIN users u ON u.id = p.user_id
+const countPostsByAuthor = `-- name: CountPostsByAuthor :one
+SELECT COUNT(*) FROM posts p JOIN users u ON u.id = p.user_id
 WHERE p.deleted_at IS NULL
   AND (CAST(?1 AS TEXT) = '' OR p.type = ?1)
   AND p.user_id = ?2 AND u.private = 0 AND u.deleted_at IS NULL
   AND NOT EXISTS (
     SELECT 1 FROM json_each(CAST(?3 AS TEXT)) AS term
     WHERE instr(lower(p.title || ' ' || p.body), term.value) = 0
-      AND NOT EXISTS (SELECT 1 FROM discussion_post_tags t WHERE t.post_id = p.id AND instr(lower(t.tag), term.value) > 0)
+      AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.post_id = p.id AND instr(lower(t.tag), term.value) > 0)
   )
 `
 
-type CountDiscussionPostsByAuthorParams struct {
+type CountPostsByAuthorParams struct {
 	PostType string `json:"post_type"`
 	AuthorID int64  `json:"author_id"`
 	Terms    string `json:"terms"`
 }
 
-func (q *Queries) CountDiscussionPostsByAuthor(ctx context.Context, arg CountDiscussionPostsByAuthorParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countDiscussionPostsByAuthor, arg.PostType, arg.AuthorID, arg.Terms)
+func (q *Queries) CountPostsByAuthor(ctx context.Context, arg CountPostsByAuthorParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPostsByAuthor, arg.PostType, arg.AuthorID, arg.Terms)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
-const countDiscussionPostsByType = `-- name: CountDiscussionPostsByType :one
-SELECT COUNT(*) FROM discussion_posts p JOIN users u ON u.id = p.user_id
+const countPostsByType = `-- name: CountPostsByType :one
+SELECT COUNT(*) FROM posts p JOIN users u ON u.id = p.user_id
 WHERE p.deleted_at IS NULL
   AND p.type = ?1
   AND NOT EXISTS (
     SELECT 1 FROM json_each(CAST(?2 AS TEXT)) AS term
     WHERE instr(lower(p.title || ' ' || p.body), term.value) = 0
-      AND NOT EXISTS (SELECT 1 FROM discussion_post_tags t WHERE t.post_id = p.id AND instr(lower(t.tag), term.value) > 0)
+      AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.post_id = p.id AND instr(lower(t.tag), term.value) > 0)
   )
 `
 
-type CountDiscussionPostsByTypeParams struct {
+type CountPostsByTypeParams struct {
 	PostType string `json:"post_type"`
 	Terms    string `json:"terms"`
 }
 
-func (q *Queries) CountDiscussionPostsByType(ctx context.Context, arg CountDiscussionPostsByTypeParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countDiscussionPostsByType, arg.PostType, arg.Terms)
+func (q *Queries) CountPostsByType(ctx context.Context, arg CountPostsByTypeParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPostsByType, arg.PostType, arg.Terms)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
-const countPrecedingDiscussionComments = `-- name: CountPrecedingDiscussionComments :one
-SELECT CAST((SELECT COUNT(*) FROM discussion_comments preceding
+const countPrecedingComments = `-- name: CountPrecedingComments :one
+SELECT CAST((SELECT COUNT(*) FROM comments preceding
              WHERE preceding.post_id = c.post_id AND preceding.deleted_at IS NULL
                AND (preceding.created_at > c.created_at OR (preceding.created_at = c.created_at AND preceding.id > c.id))) AS INTEGER)
-FROM discussion_comments c JOIN discussion_posts p ON p.id = c.post_id AND p.deleted_at IS NULL
+FROM comments c JOIN posts p ON p.id = c.post_id AND p.deleted_at IS NULL
 WHERE c.id = ?1 AND c.post_id = ?2 AND c.deleted_at IS NULL
 `
 
-type CountPrecedingDiscussionCommentsParams struct {
+type CountPrecedingCommentsParams struct {
 	CommentID int64 `json:"comment_id"`
 	PostID    int64 `json:"post_id"`
 }
 
-func (q *Queries) CountPrecedingDiscussionComments(ctx context.Context, arg CountPrecedingDiscussionCommentsParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countPrecedingDiscussionComments, arg.CommentID, arg.PostID)
+func (q *Queries) CountPrecedingComments(ctx context.Context, arg CountPrecedingCommentsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPrecedingComments, arg.CommentID, arg.PostID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
 }
 
-const createDiscussionComment = `-- name: CreateDiscussionComment :exec
-INSERT INTO discussion_comments(id, post_id, user_id, text)
+const createComment = `-- name: CreateComment :exec
+INSERT INTO comments(id, post_id, user_id, text)
 VALUES (?1, ?2, ?3, ?4)
 `
 
-type CreateDiscussionCommentParams struct {
+type CreateCommentParams struct {
 	ID     int64  `json:"id"`
 	PostID int64  `json:"post_id"`
 	UserID int64  `json:"user_id"`
 	Text   string `json:"text"`
 }
 
-func (q *Queries) CreateDiscussionComment(ctx context.Context, arg CreateDiscussionCommentParams) error {
-	_, err := q.db.ExecContext(ctx, createDiscussionComment,
+func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) error {
+	_, err := q.db.ExecContext(ctx, createComment,
 		arg.ID,
 		arg.PostID,
 		arg.UserID,
@@ -161,12 +139,12 @@ func (q *Queries) CreateDiscussionComment(ctx context.Context, arg CreateDiscuss
 	return err
 }
 
-const createDiscussionPost = `-- name: CreateDiscussionPost :exec
-INSERT INTO discussion_posts(id, title, body, body_format, user_id, type, event_date, location)
+const createPost = `-- name: CreatePost :exec
+INSERT INTO posts(id, title, body, body_format, user_id, type, event_date, location)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', ?7)
 `
 
-type CreateDiscussionPostParams struct {
+type CreatePostParams struct {
 	ID         int64   `json:"id"`
 	Title      string  `json:"title"`
 	Body       string  `json:"body"`
@@ -176,8 +154,8 @@ type CreateDiscussionPostParams struct {
 	Location   *string `json:"location"`
 }
 
-func (q *Queries) CreateDiscussionPost(ctx context.Context, arg CreateDiscussionPostParams) error {
-	_, err := q.db.ExecContext(ctx, createDiscussionPost,
+func (q *Queries) CreatePost(ctx context.Context, arg CreatePostParams) error {
+	_, err := q.db.ExecContext(ctx, createPost,
 		arg.ID,
 		arg.Title,
 		arg.Body,
@@ -189,88 +167,88 @@ func (q *Queries) CreateDiscussionPost(ctx context.Context, arg CreateDiscussion
 	return err
 }
 
-const deleteDiscussionCommentVote = `-- name: DeleteDiscussionCommentVote :exec
-DELETE FROM discussion_comment_votes WHERE comment_id = ?1 AND user_id = ?2
+const deleteCommentVote = `-- name: DeleteCommentVote :exec
+DELETE FROM comment_votes WHERE comment_id = ?1 AND user_id = ?2
 `
 
-type DeleteDiscussionCommentVoteParams struct {
+type DeleteCommentVoteParams struct {
 	CommentID int64 `json:"comment_id"`
 	UserID    int64 `json:"user_id"`
 }
 
-func (q *Queries) DeleteDiscussionCommentVote(ctx context.Context, arg DeleteDiscussionCommentVoteParams) error {
-	_, err := q.db.ExecContext(ctx, deleteDiscussionCommentVote, arg.CommentID, arg.UserID)
+func (q *Queries) DeleteCommentVote(ctx context.Context, arg DeleteCommentVoteParams) error {
+	_, err := q.db.ExecContext(ctx, deleteCommentVote, arg.CommentID, arg.UserID)
 	return err
 }
 
-const deleteDiscussionVote = `-- name: DeleteDiscussionVote :exec
-DELETE FROM discussion_votes WHERE post_id = ?1 AND user_id = ?2
+const deletePostVote = `-- name: DeletePostVote :exec
+DELETE FROM post_votes WHERE post_id = ?1 AND user_id = ?2
 `
 
-type DeleteDiscussionVoteParams struct {
+type DeletePostVoteParams struct {
 	PostID int64 `json:"post_id"`
 	UserID int64 `json:"user_id"`
 }
 
-func (q *Queries) DeleteDiscussionVote(ctx context.Context, arg DeleteDiscussionVoteParams) error {
-	_, err := q.db.ExecContext(ctx, deleteDiscussionVote, arg.PostID, arg.UserID)
+func (q *Queries) DeletePostVote(ctx context.Context, arg DeletePostVoteParams) error {
+	_, err := q.db.ExecContext(ctx, deletePostVote, arg.PostID, arg.UserID)
 	return err
 }
 
-const getDiscussionCommentOwner = `-- name: GetDiscussionCommentOwner :one
-SELECT user_id FROM discussion_comments
+const getCommentOwner = `-- name: GetCommentOwner :one
+SELECT user_id FROM comments
 WHERE id = ?1 AND post_id = ?2 AND deleted_at IS NULL
 `
 
-type GetDiscussionCommentOwnerParams struct {
+type GetCommentOwnerParams struct {
 	CommentID int64 `json:"comment_id"`
 	PostID    int64 `json:"post_id"`
 }
 
-func (q *Queries) GetDiscussionCommentOwner(ctx context.Context, arg GetDiscussionCommentOwnerParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, getDiscussionCommentOwner, arg.CommentID, arg.PostID)
+func (q *Queries) GetCommentOwner(ctx context.Context, arg GetCommentOwnerParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getCommentOwner, arg.CommentID, arg.PostID)
 	var user_id int64
 	err := row.Scan(&user_id)
 	return user_id, err
 }
 
-const getDiscussionPost = `-- name: GetDiscussionPost :one
-SELECT user_id, type, title FROM discussion_posts WHERE id = ?1 AND deleted_at IS NULL
+const getPost = `-- name: GetPost :one
+SELECT user_id, type, title FROM posts WHERE id = ?1 AND deleted_at IS NULL
 `
 
-type GetDiscussionPostRow struct {
+type GetPostRow struct {
 	UserID int64  `json:"user_id"`
 	Type   string `json:"type"`
 	Title  string `json:"title"`
 }
 
-func (q *Queries) GetDiscussionPost(ctx context.Context, postID int64) (GetDiscussionPostRow, error) {
-	row := q.db.QueryRowContext(ctx, getDiscussionPost, postID)
-	var i GetDiscussionPostRow
+func (q *Queries) GetPost(ctx context.Context, postID int64) (GetPostRow, error) {
+	row := q.db.QueryRowContext(ctx, getPost, postID)
+	var i GetPostRow
 	err := row.Scan(&i.UserID, &i.Type, &i.Title)
 	return i, err
 }
 
-const getDiscussionThread = `-- name: GetDiscussionThread :one
+const getPostThread = `-- name: GetPostThread :one
 SELECT p.id, p.title, p.body, p.body_format, p.user_id,
        CAST(CASE WHEN u.private = 1 OR u.deleted_at IS NOT NULL THEN 'Anonym' ELSE u.name END AS TEXT) AS author,
        p.created_at, p.updated_at, p.type,
        CAST(COALESCE(p.event_date, '') AS TEXT) AS event_date,
        CAST(COALESCE(p.location, '') AS TEXT) AS location,
-       CAST((SELECT COUNT(*) FROM discussion_comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS INTEGER) AS comments,
-       CAST(COALESCE((SELECT SUM(vote) FROM discussion_votes WHERE post_id = p.id), 0) AS INTEGER) AS votes,
-       CAST(COALESCE((SELECT vote FROM discussion_votes WHERE post_id = p.id AND discussion_votes.user_id = ?1), 0) AS INTEGER) AS user_vote,
+       CAST((SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS INTEGER) AS comments,
+       CAST(COALESCE((SELECT SUM(vote) FROM post_votes WHERE post_id = p.id), 0) AS INTEGER) AS votes,
+       CAST(COALESCE((SELECT vote FROM post_votes WHERE post_id = p.id AND post_votes.user_id = ?1), 0) AS INTEGER) AS user_vote,
        CAST(u.private = 0 AND u.deleted_at IS NULL AS INTEGER) AS author_public
-FROM discussion_posts p JOIN users u ON u.id = p.user_id
+FROM posts p JOIN users u ON u.id = p.user_id
 WHERE p.deleted_at IS NULL AND p.id = ?2
 `
 
-type GetDiscussionThreadParams struct {
+type GetPostThreadParams struct {
 	ViewerID int64 `json:"viewer_id"`
 	PostID   int64 `json:"post_id"`
 }
 
-type GetDiscussionThreadRow struct {
+type GetPostThreadRow struct {
 	ID           int64  `json:"id"`
 	Title        string `json:"title"`
 	Body         string `json:"body"`
@@ -288,9 +266,9 @@ type GetDiscussionThreadRow struct {
 	AuthorPublic int64  `json:"author_public"`
 }
 
-func (q *Queries) GetDiscussionThread(ctx context.Context, arg GetDiscussionThreadParams) (GetDiscussionThreadRow, error) {
-	row := q.db.QueryRowContext(ctx, getDiscussionThread, arg.ViewerID, arg.PostID)
-	var i GetDiscussionThreadRow
+func (q *Queries) GetPostThread(ctx context.Context, arg GetPostThreadParams) (GetPostThreadRow, error) {
+	row := q.db.QueryRowContext(ctx, getPostThread, arg.ViewerID, arg.PostID)
+	var i GetPostThreadRow
 	err := row.Scan(
 		&i.ID,
 		&i.Title,
@@ -323,25 +301,25 @@ func (q *Queries) GetPostWriterRole(ctx context.Context, userID int64) (string, 
 	return role, err
 }
 
-const listDiscussionComments = `-- name: ListDiscussionComments :many
+const listComments = `-- name: ListComments :many
 SELECT c.id, c.user_id,
        CAST(CASE WHEN u.private = 1 OR u.deleted_at IS NOT NULL THEN 'Anonym' ELSE u.name END AS TEXT) AS author,
        c.text, c.created_at, c.updated_at,
-       CAST(COALESCE((SELECT SUM(vote) FROM discussion_comment_votes WHERE comment_id = c.id), 0) AS INTEGER) AS votes,
-       CAST(COALESCE((SELECT vote FROM discussion_comment_votes WHERE comment_id = c.id AND discussion_comment_votes.user_id = ?1), 0) AS INTEGER) AS user_vote,
+       CAST(COALESCE((SELECT SUM(vote) FROM comment_votes WHERE comment_id = c.id), 0) AS INTEGER) AS votes,
+       CAST(COALESCE((SELECT vote FROM comment_votes WHERE comment_id = c.id AND comment_votes.user_id = ?1), 0) AS INTEGER) AS user_vote,
        CAST(u.private = 0 AND u.deleted_at IS NULL AS INTEGER) AS author_public
-FROM discussion_comments c JOIN users u ON u.id = c.user_id
+FROM comments c JOIN users u ON u.id = c.user_id
 WHERE c.post_id = ?2 AND c.deleted_at IS NULL
 ORDER BY c.created_at DESC, c.id DESC LIMIT 20 OFFSET ?3
 `
 
-type ListDiscussionCommentsParams struct {
+type ListCommentsParams struct {
 	ViewerID   int64 `json:"viewer_id"`
 	PostID     int64 `json:"post_id"`
 	PageOffset int64 `json:"page_offset"`
 }
 
-type ListDiscussionCommentsRow struct {
+type ListCommentsRow struct {
 	ID           int64  `json:"id"`
 	UserID       int64  `json:"user_id"`
 	Author       string `json:"author"`
@@ -353,15 +331,15 @@ type ListDiscussionCommentsRow struct {
 	AuthorPublic int64  `json:"author_public"`
 }
 
-func (q *Queries) ListDiscussionComments(ctx context.Context, arg ListDiscussionCommentsParams) ([]ListDiscussionCommentsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listDiscussionComments, arg.ViewerID, arg.PostID, arg.PageOffset)
+func (q *Queries) ListComments(ctx context.Context, arg ListCommentsParams) ([]ListCommentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listComments, arg.ViewerID, arg.PostID, arg.PageOffset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListDiscussionCommentsRow
+	var items []ListCommentsRow
 	for rows.Next() {
-		var i ListDiscussionCommentsRow
+		var i ListCommentsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,
@@ -386,12 +364,12 @@ func (q *Queries) ListDiscussionComments(ctx context.Context, arg ListDiscussion
 	return items, nil
 }
 
-const listDiscussionPostTags = `-- name: ListDiscussionPostTags :many
-SELECT tag FROM discussion_post_tags WHERE post_id = ?1 ORDER BY tag
+const listPostTags = `-- name: ListPostTags :many
+SELECT tag FROM tags WHERE post_id = ?1 ORDER BY tag
 `
 
-func (q *Queries) ListDiscussionPostTags(ctx context.Context, postID int64) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listDiscussionPostTags, postID)
+func (q *Queries) ListPostTags(ctx context.Context, postID int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listPostTags, postID)
 	if err != nil {
 		return nil, err
 	}
@@ -413,35 +391,35 @@ func (q *Queries) ListDiscussionPostTags(ctx context.Context, postID int64) ([]s
 	return items, nil
 }
 
-const listDiscussionPosts = `-- name: ListDiscussionPosts :many
+const listPosts = `-- name: ListPosts :many
 SELECT p.id, p.title, p.body, p.body_format, p.user_id,
        CAST(CASE WHEN u.private = 1 OR u.deleted_at IS NOT NULL THEN 'Anonym' ELSE u.name END AS TEXT) AS author,
        p.created_at, p.updated_at, p.type,
        CAST(COALESCE(p.event_date, '') AS TEXT) AS event_date,
        CAST(COALESCE(p.location, '') AS TEXT) AS location,
-       CAST((SELECT COUNT(*) FROM discussion_comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS INTEGER) AS comments,
-       CAST(COALESCE((SELECT SUM(vote) FROM discussion_votes WHERE post_id = p.id), 0) AS INTEGER) AS votes,
-       CAST(COALESCE((SELECT vote FROM discussion_votes WHERE post_id = p.id AND discussion_votes.user_id = ?1), 0) AS INTEGER) AS user_vote,
+       CAST((SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS INTEGER) AS comments,
+       CAST(COALESCE((SELECT SUM(vote) FROM post_votes WHERE post_id = p.id), 0) AS INTEGER) AS votes,
+       CAST(COALESCE((SELECT vote FROM post_votes WHERE post_id = p.id AND post_votes.user_id = ?1), 0) AS INTEGER) AS user_vote,
        CAST(u.private = 0 AND u.deleted_at IS NULL AS INTEGER) AS author_public
-FROM discussion_posts p JOIN users u ON u.id = p.user_id
+FROM posts p JOIN users u ON u.id = p.user_id
 WHERE p.deleted_at IS NULL
   AND NOT EXISTS (
     SELECT 1 FROM json_each(CAST(?2 AS TEXT)) AS term
     WHERE instr(lower(p.title || ' ' || p.body), term.value) = 0
-      AND NOT EXISTS (SELECT 1 FROM discussion_post_tags t WHERE t.post_id = p.id AND instr(lower(t.tag), term.value) > 0)
+      AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.post_id = p.id AND instr(lower(t.tag), term.value) > 0)
   )
 ORDER BY p.pinned DESC, p.created_at DESC, p.id DESC
 LIMIT ?4 OFFSET ?3
 `
 
-type ListDiscussionPostsParams struct {
+type ListPostsParams struct {
 	ViewerID   int64  `json:"viewer_id"`
 	Terms      string `json:"terms"`
 	PageOffset int64  `json:"page_offset"`
 	PageSize   int64  `json:"page_size"`
 }
 
-type ListDiscussionPostsRow struct {
+type ListPostsRow struct {
 	ID           int64  `json:"id"`
 	Title        string `json:"title"`
 	Body         string `json:"body"`
@@ -459,8 +437,8 @@ type ListDiscussionPostsRow struct {
 	AuthorPublic int64  `json:"author_public"`
 }
 
-func (q *Queries) ListDiscussionPosts(ctx context.Context, arg ListDiscussionPostsParams) ([]ListDiscussionPostsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listDiscussionPosts,
+func (q *Queries) ListPosts(ctx context.Context, arg ListPostsParams) ([]ListPostsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPosts,
 		arg.ViewerID,
 		arg.Terms,
 		arg.PageOffset,
@@ -470,9 +448,9 @@ func (q *Queries) ListDiscussionPosts(ctx context.Context, arg ListDiscussionPos
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListDiscussionPostsRow
+	var items []ListPostsRow
 	for rows.Next() {
-		var i ListDiscussionPostsRow
+		var i ListPostsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Title,
@@ -503,30 +481,30 @@ func (q *Queries) ListDiscussionPosts(ctx context.Context, arg ListDiscussionPos
 	return items, nil
 }
 
-const listDiscussionPostsByAuthor = `-- name: ListDiscussionPostsByAuthor :many
+const listPostsByAuthor = `-- name: ListPostsByAuthor :many
 SELECT p.id, p.title, p.body, p.body_format, p.user_id,
        CAST(CASE WHEN u.private = 1 OR u.deleted_at IS NOT NULL THEN 'Anonym' ELSE u.name END AS TEXT) AS author,
        p.created_at, p.updated_at, p.type,
        CAST(COALESCE(p.event_date, '') AS TEXT) AS event_date,
        CAST(COALESCE(p.location, '') AS TEXT) AS location,
-       CAST((SELECT COUNT(*) FROM discussion_comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS INTEGER) AS comments,
-       CAST(COALESCE((SELECT SUM(vote) FROM discussion_votes WHERE post_id = p.id), 0) AS INTEGER) AS votes,
-       CAST(COALESCE((SELECT vote FROM discussion_votes WHERE post_id = p.id AND discussion_votes.user_id = ?1), 0) AS INTEGER) AS user_vote,
+       CAST((SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS INTEGER) AS comments,
+       CAST(COALESCE((SELECT SUM(vote) FROM post_votes WHERE post_id = p.id), 0) AS INTEGER) AS votes,
+       CAST(COALESCE((SELECT vote FROM post_votes WHERE post_id = p.id AND post_votes.user_id = ?1), 0) AS INTEGER) AS user_vote,
        CAST(u.private = 0 AND u.deleted_at IS NULL AS INTEGER) AS author_public
-FROM discussion_posts p JOIN users u ON u.id = p.user_id
+FROM posts p JOIN users u ON u.id = p.user_id
 WHERE p.deleted_at IS NULL
   AND (CAST(?2 AS TEXT) = '' OR p.type = ?2)
   AND p.user_id = ?3 AND u.private = 0 AND u.deleted_at IS NULL
   AND NOT EXISTS (
     SELECT 1 FROM json_each(CAST(?4 AS TEXT)) AS term
     WHERE instr(lower(p.title || ' ' || p.body), term.value) = 0
-      AND NOT EXISTS (SELECT 1 FROM discussion_post_tags t WHERE t.post_id = p.id AND instr(lower(t.tag), term.value) > 0)
+      AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.post_id = p.id AND instr(lower(t.tag), term.value) > 0)
   )
 ORDER BY p.pinned DESC, p.created_at DESC, p.id DESC
 LIMIT ?6 OFFSET ?5
 `
 
-type ListDiscussionPostsByAuthorParams struct {
+type ListPostsByAuthorParams struct {
 	ViewerID   int64  `json:"viewer_id"`
 	PostType   string `json:"post_type"`
 	AuthorID   int64  `json:"author_id"`
@@ -535,7 +513,7 @@ type ListDiscussionPostsByAuthorParams struct {
 	PageSize   int64  `json:"page_size"`
 }
 
-type ListDiscussionPostsByAuthorRow struct {
+type ListPostsByAuthorRow struct {
 	ID           int64  `json:"id"`
 	Title        string `json:"title"`
 	Body         string `json:"body"`
@@ -553,8 +531,8 @@ type ListDiscussionPostsByAuthorRow struct {
 	AuthorPublic int64  `json:"author_public"`
 }
 
-func (q *Queries) ListDiscussionPostsByAuthor(ctx context.Context, arg ListDiscussionPostsByAuthorParams) ([]ListDiscussionPostsByAuthorRow, error) {
-	rows, err := q.db.QueryContext(ctx, listDiscussionPostsByAuthor,
+func (q *Queries) ListPostsByAuthor(ctx context.Context, arg ListPostsByAuthorParams) ([]ListPostsByAuthorRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPostsByAuthor,
 		arg.ViewerID,
 		arg.PostType,
 		arg.AuthorID,
@@ -566,9 +544,9 @@ func (q *Queries) ListDiscussionPostsByAuthor(ctx context.Context, arg ListDiscu
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListDiscussionPostsByAuthorRow
+	var items []ListPostsByAuthorRow
 	for rows.Next() {
-		var i ListDiscussionPostsByAuthorRow
+		var i ListPostsByAuthorRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Title,
@@ -599,29 +577,29 @@ func (q *Queries) ListDiscussionPostsByAuthor(ctx context.Context, arg ListDiscu
 	return items, nil
 }
 
-const listDiscussionPostsByType = `-- name: ListDiscussionPostsByType :many
+const listPostsByType = `-- name: ListPostsByType :many
 SELECT p.id, p.title, p.body, p.body_format, p.user_id,
        CAST(CASE WHEN u.private = 1 OR u.deleted_at IS NOT NULL THEN 'Anonym' ELSE u.name END AS TEXT) AS author,
        p.created_at, p.updated_at, p.type,
        CAST(COALESCE(p.event_date, '') AS TEXT) AS event_date,
        CAST(COALESCE(p.location, '') AS TEXT) AS location,
-       CAST((SELECT COUNT(*) FROM discussion_comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS INTEGER) AS comments,
-       CAST(COALESCE((SELECT SUM(vote) FROM discussion_votes WHERE post_id = p.id), 0) AS INTEGER) AS votes,
-       CAST(COALESCE((SELECT vote FROM discussion_votes WHERE post_id = p.id AND discussion_votes.user_id = ?1), 0) AS INTEGER) AS user_vote,
+       CAST((SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS INTEGER) AS comments,
+       CAST(COALESCE((SELECT SUM(vote) FROM post_votes WHERE post_id = p.id), 0) AS INTEGER) AS votes,
+       CAST(COALESCE((SELECT vote FROM post_votes WHERE post_id = p.id AND post_votes.user_id = ?1), 0) AS INTEGER) AS user_vote,
        CAST(u.private = 0 AND u.deleted_at IS NULL AS INTEGER) AS author_public
-FROM discussion_posts p JOIN users u ON u.id = p.user_id
+FROM posts p JOIN users u ON u.id = p.user_id
 WHERE p.deleted_at IS NULL
   AND p.type = ?2
   AND NOT EXISTS (
     SELECT 1 FROM json_each(CAST(?3 AS TEXT)) AS term
     WHERE instr(lower(p.title || ' ' || p.body), term.value) = 0
-      AND NOT EXISTS (SELECT 1 FROM discussion_post_tags t WHERE t.post_id = p.id AND instr(lower(t.tag), term.value) > 0)
+      AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.post_id = p.id AND instr(lower(t.tag), term.value) > 0)
   )
 ORDER BY p.pinned DESC, p.created_at DESC, p.id DESC
 LIMIT ?5 OFFSET ?4
 `
 
-type ListDiscussionPostsByTypeParams struct {
+type ListPostsByTypeParams struct {
 	ViewerID   int64  `json:"viewer_id"`
 	PostType   string `json:"post_type"`
 	Terms      string `json:"terms"`
@@ -629,7 +607,7 @@ type ListDiscussionPostsByTypeParams struct {
 	PageSize   int64  `json:"page_size"`
 }
 
-type ListDiscussionPostsByTypeRow struct {
+type ListPostsByTypeRow struct {
 	ID           int64  `json:"id"`
 	Title        string `json:"title"`
 	Body         string `json:"body"`
@@ -647,8 +625,8 @@ type ListDiscussionPostsByTypeRow struct {
 	AuthorPublic int64  `json:"author_public"`
 }
 
-func (q *Queries) ListDiscussionPostsByType(ctx context.Context, arg ListDiscussionPostsByTypeParams) ([]ListDiscussionPostsByTypeRow, error) {
-	rows, err := q.db.QueryContext(ctx, listDiscussionPostsByType,
+func (q *Queries) ListPostsByType(ctx context.Context, arg ListPostsByTypeParams) ([]ListPostsByTypeRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPostsByType,
 		arg.ViewerID,
 		arg.PostType,
 		arg.Terms,
@@ -659,9 +637,9 @@ func (q *Queries) ListDiscussionPostsByType(ctx context.Context, arg ListDiscuss
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListDiscussionPostsByTypeRow
+	var items []ListPostsByTypeRow
 	for rows.Next() {
-		var i ListDiscussionPostsByTypeRow
+		var i ListPostsByTypeRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Title,
@@ -692,60 +670,60 @@ func (q *Queries) ListDiscussionPostsByType(ctx context.Context, arg ListDiscuss
 	return items, nil
 }
 
-const setDiscussionCommentVote = `-- name: SetDiscussionCommentVote :exec
-INSERT INTO discussion_comment_votes(comment_id, user_id, vote) VALUES (?1, ?2, ?3)
+const setCommentVote = `-- name: SetCommentVote :exec
+INSERT INTO comment_votes(comment_id, user_id, vote) VALUES (?1, ?2, ?3)
 ON CONFLICT(comment_id, user_id) DO UPDATE SET vote = excluded.vote
 `
 
-type SetDiscussionCommentVoteParams struct {
+type SetCommentVoteParams struct {
 	CommentID int64 `json:"comment_id"`
 	UserID    int64 `json:"user_id"`
 	Vote      int64 `json:"vote"`
 }
 
-func (q *Queries) SetDiscussionCommentVote(ctx context.Context, arg SetDiscussionCommentVoteParams) error {
-	_, err := q.db.ExecContext(ctx, setDiscussionCommentVote, arg.CommentID, arg.UserID, arg.Vote)
+func (q *Queries) SetCommentVote(ctx context.Context, arg SetCommentVoteParams) error {
+	_, err := q.db.ExecContext(ctx, setCommentVote, arg.CommentID, arg.UserID, arg.Vote)
 	return err
 }
 
-const setDiscussionVote = `-- name: SetDiscussionVote :exec
-INSERT INTO discussion_votes(post_id, user_id, vote) VALUES (?1, ?2, ?3)
+const setPostVote = `-- name: SetPostVote :exec
+INSERT INTO post_votes(post_id, user_id, vote) VALUES (?1, ?2, ?3)
 ON CONFLICT(post_id, user_id) DO UPDATE SET vote = excluded.vote
 `
 
-type SetDiscussionVoteParams struct {
+type SetPostVoteParams struct {
 	PostID int64 `json:"post_id"`
 	UserID int64 `json:"user_id"`
 	Vote   int64 `json:"vote"`
 }
 
-func (q *Queries) SetDiscussionVote(ctx context.Context, arg SetDiscussionVoteParams) error {
-	_, err := q.db.ExecContext(ctx, setDiscussionVote, arg.PostID, arg.UserID, arg.Vote)
+func (q *Queries) SetPostVote(ctx context.Context, arg SetPostVoteParams) error {
+	_, err := q.db.ExecContext(ctx, setPostVote, arg.PostID, arg.UserID, arg.Vote)
 	return err
 }
 
-const updateDiscussionComment = `-- name: UpdateDiscussionComment :exec
-UPDATE discussion_comments SET text = ?1 WHERE id = ?2 AND post_id = ?3
+const updateComment = `-- name: UpdateComment :exec
+UPDATE comments SET text = ?1 WHERE id = ?2 AND post_id = ?3
 `
 
-type UpdateDiscussionCommentParams struct {
+type UpdateCommentParams struct {
 	Text   string `json:"text"`
 	ID     int64  `json:"id"`
 	PostID int64  `json:"post_id"`
 }
 
-func (q *Queries) UpdateDiscussionComment(ctx context.Context, arg UpdateDiscussionCommentParams) error {
-	_, err := q.db.ExecContext(ctx, updateDiscussionComment, arg.Text, arg.ID, arg.PostID)
+func (q *Queries) UpdateComment(ctx context.Context, arg UpdateCommentParams) error {
+	_, err := q.db.ExecContext(ctx, updateComment, arg.Text, arg.ID, arg.PostID)
 	return err
 }
 
-const updateDiscussionPost = `-- name: UpdateDiscussionPost :exec
-UPDATE discussion_posts SET title = ?1, body = ?2, body_format = ?3,
+const updatePost = `-- name: UpdatePost :exec
+UPDATE posts SET title = ?1, body = ?2, body_format = ?3,
        type = ?4, event_date = '', location = ?5
 WHERE id = ?6
 `
 
-type UpdateDiscussionPostParams struct {
+type UpdatePostParams struct {
 	Title      string  `json:"title"`
 	Body       string  `json:"body"`
 	BodyFormat string  `json:"body_format"`
@@ -754,8 +732,8 @@ type UpdateDiscussionPostParams struct {
 	ID         int64   `json:"id"`
 }
 
-func (q *Queries) UpdateDiscussionPost(ctx context.Context, arg UpdateDiscussionPostParams) error {
-	_, err := q.db.ExecContext(ctx, updateDiscussionPost,
+func (q *Queries) UpdatePost(ctx context.Context, arg UpdatePostParams) error {
+	_, err := q.db.ExecContext(ctx, updatePost,
 		arg.Title,
 		arg.Body,
 		arg.BodyFormat,

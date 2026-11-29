@@ -10,7 +10,7 @@ import (
 )
 
 const examInsertRegulationDocument = `-- name: ExamInsertRegulationDocument :exec
-INSERT INTO regulation_documents(id,source_url,filename,blob_key,sha256,nbytes)
+INSERT INTO regulations(id,source_url,filename,blob_key,sha256,nbytes)
 VALUES(?1,?2,?3,?4,?5,?6)
 `
 
@@ -36,7 +36,7 @@ func (q *Queries) ExamInsertRegulationDocument(ctx context.Context, arg ExamInse
 }
 
 const examRegulationDocument = `-- name: ExamRegulationDocument :one
-SELECT blob_key,filename FROM regulation_documents WHERE id=?1
+SELECT blob_key,filename FROM regulations WHERE id=?1
 `
 
 type ExamRegulationDocumentRow struct {
@@ -52,7 +52,7 @@ func (q *Queries) ExamRegulationDocument(ctx context.Context, id string) (ExamRe
 }
 
 const examRegulationLinks = `-- name: ExamRegulationLinks :many
-SELECT source_url,id FROM regulation_documents
+SELECT source_url,id FROM regulations
 `
 
 type ExamRegulationLinksRow struct {
@@ -84,7 +84,7 @@ func (q *Queries) ExamRegulationLinks(ctx context.Context) ([]ExamRegulationLink
 }
 
 const examRegulationSnapshot = `-- name: ExamRegulationSnapshot :one
-SELECT blob_key,sha256,nbytes FROM regulation_documents WHERE source_url=?1
+SELECT blob_key,sha256,nbytes FROM regulations WHERE source_url=?1
 `
 
 type ExamRegulationSnapshotRow struct {
@@ -102,7 +102,7 @@ func (q *Queries) ExamRegulationSnapshot(ctx context.Context, sourceUrl string) 
 
 const examRegulations = `-- name: ExamRegulations :many
 SELECT pv.program_id,COALESCE(sp.name,p.name) AS program,COALESCE(pq.degree,'') AS degree,pv.name AS version
-FROM program_versions pv JOIN programs p ON p.id=pv.program_id AND p.deleted_at IS NULL
+FROM versions pv JOIN programs p ON p.id=pv.program_id AND p.deleted_at IS NULL
 LEFT JOIN program_qualifications pq ON pq.legacy_program_id=p.id
 LEFT JOIN study_programs sp ON sp.id=pq.study_program_id
 ORDER BY pv.name DESC,COALESCE(sp.name,p.name) COLLATE NOCASE,pq.degree,p.id

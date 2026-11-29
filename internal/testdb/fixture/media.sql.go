@@ -10,7 +10,7 @@ import (
 )
 
 const addDefaultPhoto = `-- name: AddDefaultPhoto :exec
-INSERT INTO media(id,event_id,user_id,title,access_key,mime_type,nbytes)
+INSERT INTO photos(id,event_id,user_id,title,access_key,mime_type,nbytes)
 VALUES(107,10,1,'New','107','image/jpeg',5)
 `
 
@@ -20,7 +20,7 @@ func (q *Queries) AddDefaultPhoto(ctx context.Context) error {
 }
 
 const addSelectedPhoto = `-- name: AddSelectedPhoto :exec
-INSERT INTO media(id,event_id,user_id,access_key,mime_type,nbytes,homepage_visible)
+INSERT INTO photos(id,event_id,user_id,access_key,mime_type,nbytes,homepage_visible)
 VALUES(?1,20,1,CAST(?1 AS TEXT),'image/jpeg',5,1)
 `
 
@@ -30,7 +30,7 @@ func (q *Queries) AddSelectedPhoto(ctx context.Context, id int64) error {
 }
 
 const alterPhotoByteCount = `-- name: AlterPhotoByteCount :exec
-UPDATE media SET nbytes = 6 WHERE id = 100
+UPDATE photos SET nbytes = 6 WHERE id = 100
 `
 
 func (q *Queries) AlterPhotoByteCount(ctx context.Context) error {
@@ -39,7 +39,7 @@ func (q *Queries) AlterPhotoByteCount(ctx context.Context) error {
 }
 
 const clearSeedPhotoSelection = `-- name: ClearSeedPhotoSelection :exec
-UPDATE media SET homepage_visible = 0
+UPDATE photos SET homepage_visible = 0
 `
 
 func (q *Queries) ClearSeedPhotoSelection(ctx context.Context) error {
@@ -48,7 +48,7 @@ func (q *Queries) ClearSeedPhotoSelection(ctx context.Context) error {
 }
 
 const defaultPhotoSelection = `-- name: DefaultPhotoSelection :one
-SELECT homepage_visible FROM media WHERE id = 107
+SELECT homepage_visible FROM photos WHERE id = 107
 `
 
 func (q *Queries) DefaultPhotoSelection(ctx context.Context) (int64, error) {
@@ -59,7 +59,7 @@ func (q *Queries) DefaultPhotoSelection(ctx context.Context) (int64, error) {
 }
 
 const deleteSeedAlbum = `-- name: DeleteSeedAlbum :exec
-UPDATE events SET deleted_at = '2026-10-18T00:00:00Z' WHERE id = 20
+UPDATE albums SET deleted_at = '2026-10-18T00:00:00Z' WHERE id = 20
 `
 
 func (q *Queries) DeleteSeedAlbum(ctx context.Context) error {
@@ -68,7 +68,7 @@ func (q *Queries) DeleteSeedAlbum(ctx context.Context) error {
 }
 
 const deleteSeedPhoto = `-- name: DeleteSeedPhoto :exec
-UPDATE media SET deleted_at = '2026-01-01T00:00:00Z' WHERE id = 108
+UPDATE photos SET deleted_at = '2026-01-01T00:00:00Z' WHERE id = 108
 `
 
 func (q *Queries) DeleteSeedPhoto(ctx context.Context) error {
@@ -77,8 +77,8 @@ func (q *Queries) DeleteSeedPhoto(ctx context.Context) error {
 }
 
 const listMediaFixtureIdentities = `-- name: ListMediaFixtureIdentities :many
-SELECT 'albums' AS namespace, CAST(id AS TEXT) AS record_id FROM events
-UNION ALL SELECT 'media', CAST(id AS TEXT) FROM media
+SELECT 'albums' AS namespace, CAST(id AS TEXT) AS record_id FROM albums
+UNION ALL SELECT 'media', CAST(id AS TEXT) FROM photos
 `
 
 type ListMediaFixtureIdentitiesRow struct {
@@ -110,7 +110,7 @@ func (q *Queries) ListMediaFixtureIdentities(ctx context.Context) ([]ListMediaFi
 }
 
 const moveSeedPhoto = `-- name: MoveSeedPhoto :exec
-UPDATE media SET event_id = 20 WHERE id = 100
+UPDATE photos SET event_id = 20 WHERE id = 100
 `
 
 func (q *Queries) MoveSeedPhoto(ctx context.Context) error {
@@ -119,7 +119,7 @@ func (q *Queries) MoveSeedPhoto(ctx context.Context) error {
 }
 
 const seedMediaAlbums = `-- name: SeedMediaAlbums :exec
-INSERT INTO events (id,title,created_at,deleted_at) VALUES (10,'Sommerfest','2025-01-01T00:00:00Z',NULL),(20,'LAN','2026-01-01T00:00:00Z',NULL),(30,'Deleted','2027-01-01T00:00:00Z','2027-01-02T00:00:00Z'),(40,'Empty','2024-01-01T00:00:00Z',NULL)
+INSERT INTO albums (id,title,created_at,deleted_at) VALUES (10,'Sommerfest','2025-01-01T00:00:00Z',NULL),(20,'LAN','2026-01-01T00:00:00Z',NULL),(30,'Deleted','2027-01-01T00:00:00Z','2027-01-02T00:00:00Z'),(40,'Empty','2024-01-01T00:00:00Z',NULL)
 `
 
 func (q *Queries) SeedMediaAlbums(ctx context.Context) error {
@@ -128,7 +128,7 @@ func (q *Queries) SeedMediaAlbums(ctx context.Context) error {
 }
 
 const seedMediaCovers = `-- name: SeedMediaCovers :exec
-UPDATE events SET cover_path = CASE id WHEN 10 THEN 'events/10/cover/source'
+UPDATE albums SET cover_path = CASE id WHEN 10 THEN 'events/10/cover/source'
 WHEN 20 THEN 'avatars/1/source' WHEN 30 THEN 'events/30/cover/source' WHEN 40 THEN 'events/40/cover/source' END
 `
 
@@ -138,7 +138,7 @@ func (q *Queries) SeedMediaCovers(ctx context.Context) error {
 }
 
 const seedMediaPhotos = `-- name: SeedMediaPhotos :exec
-INSERT INTO media (id,event_id,user_id,title,description,access_key,mime_type,nbytes,created_at,deleted_at) VALUES
+INSERT INTO photos (id,event_id,user_id,title,description,access_key,mime_type,nbytes,created_at,deleted_at) VALUES
 (99,10,1,'Older','Older photograph','older','image/jpeg',5,'2025-01-01T00:00:00Z',NULL),
 (100,10,1,'Echter Titel','Echter Alternativtext','not-a-blob-path','image/jpeg',5,'2026-01-01T00:00:00Z',NULL),
 (101,10,1,NULL,NULL,'fallback','image/jpeg',5,'2026-01-01T00:00:00Z',NULL),
@@ -164,7 +164,7 @@ func (q *Queries) SeedMediaUser(ctx context.Context) error {
 }
 
 const selectSeedPhotos = `-- name: SelectSeedPhotos :exec
-UPDATE media SET homepage_visible = 1
+UPDATE photos SET homepage_visible = 1
 `
 
 func (q *Queries) SelectSeedPhotos(ctx context.Context) error {

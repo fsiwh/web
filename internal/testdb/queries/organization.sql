@@ -8,29 +8,29 @@ INSERT INTO users (id, email, name, password, role, active, verified, deleted_at
     (6, 'deleted@example.invalid', 'Deleted Admin', '!', 'admin', 1, 1, '2000-01-01T00:00:00Z');
 
 -- name: SeedOtherOrganization :exec
-INSERT INTO organizations (id, name) VALUES (2, 'Other Council');
+INSERT INTO orgs (id, name) VALUES (2, 'Other Council');
 
 -- name: SeedOrganizationFunctions :exec
-INSERT INTO functions (id, group_name, title, position, organization_id) VALUES
+INSERT INTO roles (id, group_name, title, position, organization_id) VALUES
     ('chair', 'board', 'Chair', 0, 1),
     ('deputy', 'board', 'Deputy', 1, 1),
     ('publicity', 'departments', 'Publicity', 2, 1),
     ('outside', 'board', 'Other Chair', 3, 2);
 
 -- name: SeedOrganizationDetails :exec
-INSERT INTO organization (id, data) VALUES (1, ?);
+INSERT INTO settings (id, data) VALUES (1, ?);
 
 -- name: OrganizationDetails :one
-SELECT data FROM organization WHERE id = 1;
+SELECT data FROM settings WHERE id = 1;
 
 -- name: SetOrganizationUserPublicName :exec
 UPDATE users SET public_name = ? WHERE id = ?;
 
 -- name: SetOrganizationFunctionEmail :exec
-UPDATE functions SET email = ? WHERE id = ?;
+UPDATE roles SET email = ? WHERE id = ?;
 
 -- name: AssignOrganizationFunction :exec
-INSERT INTO user_functions (user_id, function_id) VALUES (?, ?);
+INSERT INTO members (user_id, function_id) VALUES (?, ?);
 
 -- name: UnassignOrganizationFunction :exec
-DELETE FROM user_functions WHERE user_id = ? AND function_id = ?;
+DELETE FROM members WHERE user_id = ? AND function_id = ?;

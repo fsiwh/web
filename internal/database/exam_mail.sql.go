@@ -10,7 +10,7 @@ import (
 )
 
 const examAckDecisionMail = `-- name: ExamAckDecisionMail :exec
-DELETE FROM submission_decision_mail_outbox WHERE id=?1
+DELETE FROM jobs WHERE id = ?1
 `
 
 func (q *Queries) ExamAckDecisionMail(ctx context.Context, id int64) error {
@@ -19,21 +19,19 @@ func (q *Queries) ExamAckDecisionMail(ctx context.Context, id int64) error {
 }
 
 const examAckReviewerMail = `-- name: ExamAckReviewerMail :exec
-DELETE FROM submission_mail_outbox WHERE submission_id=?1 AND user_id=?2
+DELETE FROM jobs WHERE id = ?1
 `
 
-type ExamAckReviewerMailParams struct {
-	SubmissionID string `json:"submission_id"`
-	UserID       int64  `json:"user_id"`
-}
-
-func (q *Queries) ExamAckReviewerMail(ctx context.Context, arg ExamAckReviewerMailParams) error {
-	_, err := q.db.ExecContext(ctx, examAckReviewerMail, arg.SubmissionID, arg.UserID)
+func (q *Queries) ExamAckReviewerMail(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, examAckReviewerMail, id)
 	return err
 }
 
 const examClearUserMail = `-- name: ExamClearUserMail :exec
-DELETE FROM submission_mail_outbox WHERE user_id=?1
+DELETE FROM jobs
+WHERE kind = 'mail'
+  AND json_extract(payload, '$.type') = 'exam_review'
+  AND json_extract(payload, '$.user_id') = CAST(?1 AS INTEGER)
 `
 
 func (q *Queries) ExamClearUserMail(ctx context.Context, userID int64) error {
@@ -42,9 +40,18 @@ func (q *Queries) ExamClearUserMail(ctx context.Context, userID int64) error {
 }
 
 const examDecisionMailBatch = `-- name: ExamDecisionMailBatch :many
-SELECT o.id,o.submission_id,o.status,u.id AS user_id,u.email,u.name
-FROM submission_decision_mail_outbox o JOIN archive_requests r ON r.id=o.submission_id JOIN users u ON u.id=r.user_id
-WHERE r.status=o.status AND u.active=1 AND u.verified=1 AND u.deleted_at IS NULL ORDER BY o.id LIMIT 20
+SELECT j.id,
+       CAST(json_extract(j.payload, '$.submission_id') AS TEXT) AS submission_id,
+       CAST(json_extract(j.payload, '$.status') AS TEXT) AS status,
+       u.id AS user_id, u.email, u.name
+FROM jobs j
+JOIN submissions r ON r.id = json_extract(j.payload, '$.submission_id')
+JOIN users u ON u.id = r.user_id
+WHERE j.kind = 'mail' AND j.status = 'pending'
+  AND json_extract(j.payload, '$.type') = 'exam_decision'
+  AND r.status = json_extract(j.payload, '$.status')
+  AND u.active = 1 AND u.verified = 1 AND u.deleted_at IS NULL
+ORDER BY j.id LIMIT 20
 `
 
 type ExamDecisionMailBatchRow struct {
@@ -87,7 +94,7 @@ func (q *Queries) ExamDecisionMailBatch(ctx context.Context) ([]ExamDecisionMail
 }
 
 const examMailPreference = `-- name: ExamMailPreference :one
-SELECT CAST(EXISTS(SELECT 1 FROM submission_mail_subscriptions WHERE user_id=?1) AS INTEGER)
+SELECT CAST(EXISTS(SELECT 1 FROM mail_subs WHERE user_id=?1) AS INTEGER)
 `
 
 func (q *Queries) ExamMailPreference(ctx context.Context, userID int64) (int64, error) {
@@ -98,9 +105,15 @@ func (q *Queries) ExamMailPreference(ctx context.Context, userID int64) (int64, 
 }
 
 const examPruneDecisionMail = `-- name: ExamPruneDecisionMail :exec
-DELETE FROM submission_decision_mail_outbox AS o WHERE NOT EXISTS (
- SELECT 1 FROM archive_requests r JOIN users u ON u.id=r.user_id
- WHERE r.id=o.submission_id AND r.status=o.status AND u.active=1 AND u.verified=1 AND u.deleted_at IS NULL)
+DELETE FROM jobs
+WHERE kind = 'mail'
+  AND json_extract(payload, '$.type') = 'exam_decision'
+  AND NOT EXISTS (
+    SELECT 1 FROM submissions r JOIN users u ON u.id = r.user_id
+    WHERE r.id = json_extract(jobs.payload, '$.submission_id')
+      AND r.status = json_extract(jobs.payload, '$.status')
+      AND u.active = 1 AND u.verified = 1 AND u.deleted_at IS NULL
+  )
 `
 
 func (q *Queries) ExamPruneDecisionMail(ctx context.Context) error {
@@ -109,9 +122,17 @@ func (q *Queries) ExamPruneDecisionMail(ctx context.Context) error {
 }
 
 const examPruneReviewerMail = `-- name: ExamPruneReviewerMail :exec
-DELETE FROM submission_mail_outbox AS o WHERE NOT EXISTS (
- SELECT 1 FROM users u JOIN submission_mail_subscriptions p ON p.user_id=u.id JOIN archive_requests r ON r.id=o.submission_id
- WHERE u.id=o.user_id AND u.active=1 AND u.verified=1 AND u.deleted_at IS NULL AND u.role IN ('admin','editor') AND r.status='pending')
+DELETE FROM jobs
+WHERE kind = 'mail'
+  AND json_extract(payload, '$.type') = 'exam_review'
+  AND NOT EXISTS (
+    SELECT 1 FROM users u
+    JOIN mail_subs p ON p.user_id = u.id
+    JOIN submissions r ON r.id = json_extract(jobs.payload, '$.submission_id')
+    WHERE u.id = json_extract(jobs.payload, '$.user_id')
+      AND u.active = 1 AND u.verified = 1 AND u.deleted_at IS NULL
+      AND u.role IN ('admin', 'editor') AND r.status = 'pending'
+  )
 `
 
 func (q *Queries) ExamPruneReviewerMail(ctx context.Context) error {
@@ -120,14 +141,22 @@ func (q *Queries) ExamPruneReviewerMail(ctx context.Context) error {
 }
 
 const examReviewerMailBatch = `-- name: ExamReviewerMailBatch :many
-SELECT o.submission_id,o.user_id,u.email,u.name
-FROM submission_mail_outbox o JOIN users u ON u.id=o.user_id
-JOIN submission_mail_subscriptions p ON p.user_id=u.id JOIN archive_requests r ON r.id=o.submission_id
-WHERE u.active=1 AND u.verified=1 AND u.deleted_at IS NULL AND u.role IN ('admin','editor') AND r.status='pending'
-ORDER BY o.submission_id,o.user_id LIMIT 20
+SELECT j.id,
+       CAST(json_extract(j.payload, '$.submission_id') AS TEXT) AS submission_id,
+       u.id AS user_id, u.email, u.name
+FROM jobs j
+JOIN users u ON u.id = json_extract(j.payload, '$.user_id')
+JOIN mail_subs p ON p.user_id = u.id
+JOIN submissions r ON r.id = json_extract(j.payload, '$.submission_id')
+WHERE j.kind = 'mail' AND j.status = 'pending'
+  AND json_extract(j.payload, '$.type') = 'exam_review'
+  AND u.active = 1 AND u.verified = 1 AND u.deleted_at IS NULL
+  AND u.role IN ('admin', 'editor') AND r.status = 'pending'
+ORDER BY submission_id, u.id LIMIT 20
 `
 
 type ExamReviewerMailBatchRow struct {
+	ID           int64  `json:"id"`
 	SubmissionID string `json:"submission_id"`
 	UserID       int64  `json:"user_id"`
 	Email        string `json:"email"`
@@ -144,6 +173,7 @@ func (q *Queries) ExamReviewerMailBatch(ctx context.Context) ([]ExamReviewerMail
 	for rows.Next() {
 		var i ExamReviewerMailBatchRow
 		if err := rows.Scan(
+			&i.ID,
 			&i.SubmissionID,
 			&i.UserID,
 			&i.Email,
@@ -163,7 +193,7 @@ func (q *Queries) ExamReviewerMailBatch(ctx context.Context) ([]ExamReviewerMail
 }
 
 const examSubscribeMail = `-- name: ExamSubscribeMail :exec
-INSERT INTO submission_mail_subscriptions(user_id) VALUES(?1) ON CONFLICT DO NOTHING
+INSERT INTO mail_subs(user_id) VALUES(?1) ON CONFLICT DO NOTHING
 `
 
 func (q *Queries) ExamSubscribeMail(ctx context.Context, userID int64) error {
@@ -172,7 +202,7 @@ func (q *Queries) ExamSubscribeMail(ctx context.Context, userID int64) error {
 }
 
 const examUnsubscribeMail = `-- name: ExamUnsubscribeMail :exec
-DELETE FROM submission_mail_subscriptions WHERE user_id=?1
+DELETE FROM mail_subs WHERE user_id=?1
 `
 
 func (q *Queries) ExamUnsubscribeMail(ctx context.Context, userID int64) error {

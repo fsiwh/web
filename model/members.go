@@ -166,7 +166,7 @@ func (s *Members) SaveRole(r MemberRole) map[string]string {
 		r.OrganizationID = 1
 	}
 	ctx := context.Background()
-	if exists, err := database.New(s.db).MemberOrganizationExists(ctx, r.OrganizationID); err != nil || !exists {
+	if exists, err := database.New(s.db).OrgExists(ctx, r.OrganizationID); err != nil || !exists {
 		errors["organization"] = "Wähle eine vorhandene Organisation aus."
 	}
 	for _, id := range r.MemberIDs {
@@ -242,7 +242,7 @@ func (s *Members) persistRole(ctx context.Context, r MemberRole) (string, error)
 	}
 	defer tx.Rollback()
 	q := database.New(tx)
-	if err := q.UpsertMemberRole(ctx, database.UpsertMemberRoleParams{
+	if err := q.UpsertRole(ctx, database.UpsertRoleParams{
 		ID: r.ID, GroupName: r.Group, Title: r.Title, Email: r.Email, OrganizationID: r.OrganizationID,
 	}); err != nil {
 		return "", err
@@ -251,12 +251,12 @@ func (s *Members) persistRole(ctx context.Context, r MemberRole) (string, error)
 	if err != nil {
 		return "", err
 	}
-	current, err := q.ListFunctionMemberIDs(ctx, r.ID)
+	current, err := q.ListRoleMemberIDs(ctx, r.ID)
 	if err != nil {
 		return "", err
 	}
 	if !slices.Equal(current, r.MemberIDs) {
-		if err := q.ClearFunctionMembers(ctx, r.ID); err != nil {
+		if err := q.ClearRoleMembers(ctx, r.ID); err != nil {
 			return "", err
 		}
 		for position, id := range r.MemberIDs {
@@ -317,7 +317,7 @@ func (s *Members) refresh(ctx context.Context) error {
 		roles = append(roles, MemberRole{ID: row.ID, PublicID: ref, Group: row.GroupName, Title: row.Title,
 			Email: row.Email, OrganizationID: row.OrganizationID, Organization: row.Organization})
 	}
-	assignments, err := q.ListFunctionAssignments(ctx)
+	assignments, err := q.ListRoleMembers(ctx)
 	if err != nil {
 		return err
 	}
@@ -381,7 +381,7 @@ func (s *Members) inviteAccount(ctx context.Context, identity *Users, name, emai
 			}
 			return nil, err
 		}
-		exists, err := q.FunctionExists(ctx, id)
+		exists, err := q.RoleExists(ctx, id)
 		if err != nil {
 			return nil, err
 		}
@@ -416,10 +416,10 @@ func (s *Members) saveLinked(ctx context.Context, p Member) error {
 	return err
 }
 
-type Organization = database.Organizations
+type Organization = database.Org
 
 func (s *Members) Organizations(ctx context.Context) ([]Organization, error) {
-	return database.New(s.db).ListMemberOrganizations(ctx)
+	return database.New(s.db).ListOrgs(ctx)
 }
 
 func (s *Members) SavePublicName(ctx context.Context, actor int64, id, name string) (map[string]string, error) {

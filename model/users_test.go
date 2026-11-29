@@ -61,7 +61,7 @@ func TestExistingCredentialsAndPersistentSessionPolicy(t *testing.T) {
 func queuedToken(t *testing.T, db *sql.DB, kind string) string {
 	t.Helper()
 	var link string
-	mustSucceed(t, db.QueryRow(`SELECT link FROM mail_outbox WHERE kind=?`, kind).Scan(&link))
+	mustSucceed(t, db.QueryRow(`SELECT json_extract(payload,'$.link') FROM jobs WHERE kind='mail' AND json_extract(payload,'$.type')=?`, kind).Scan(&link))
 	u, err := url.Parse(link)
 	mustSucceed(t, err)
 	wantPath := "/email/confirm"
@@ -93,7 +93,7 @@ func TestRegistrationVerificationAndSingleUseReset(t *testing.T) {
 		t.Fatal("verification link reused")
 	}
 	var rejected int
-	if err := db.QueryRow(`SELECT count(DISTINCT outcome) FROM audit_events WHERE outcome IN ('email_exists','invalid_or_expired_link')`).Scan(&rejected); err != nil || rejected != 2 || strings.Contains(logs.String(), "audit persistence failed") {
+	if err := db.QueryRow(`SELECT count(DISTINCT outcome) FROM audit WHERE outcome IN ('email_exists','invalid_or_expired_link')`).Scan(&rejected); err != nil || rejected != 2 || strings.Contains(logs.String(), "audit persistence failed") {
 		t.Fatal("transactional rejections did not persist their audit outcomes", rejected, err)
 	}
 	userID, err := s.Login(ctx, "kim@students.example.invalid", password)
@@ -160,7 +160,7 @@ func TestOutboxRetriesAndExpiredTokens(t *testing.T) {
 		t.Fatal("one failed message blocked later mail")
 	}
 	var pending int
-	if err := db.QueryRow(`SELECT count(*) FROM mail_outbox`).Scan(&pending); err != nil || pending != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM jobs WHERE kind='mail'`).Scan(&pending); err != nil || pending != 1 {
 		t.Fatal("failed message not retained")
 	}
 	mailer.failTo = ""
@@ -170,7 +170,7 @@ func TestOutboxRetriesAndExpiredTokens(t *testing.T) {
 	}
 	mustSucceed(t, s.RequestReset(ctx, "first@students.example.invalid"))
 	value := queuedToken(t, db, "reset")
-	execFixture(t, db, `UPDATE user_tokens SET expires_at='2000-01-01T00:00:00Z' WHERE kind='reset'`)
+	execFixture(t, db, `UPDATE tokens SET expires_at='2000-01-01T00:00:00Z' WHERE kind='reset'`)
 	if err := s.ConsumeToken(ctx, value, "reset", "changed password"); !errors.Is(err, ErrToken) {
 		t.Fatal("expired link accepted")
 	}
@@ -233,20 +233,20 @@ func TestSessionTimeoutsAndRememberedPrivileges(t *testing.T) {
 	session, err := s.CreateSession(ctx, 42)
 	mustSucceed(t, err)
 	near := FormatUTC(time.Now().Add(time.Minute))
-	execFixture(t, db, "UPDATE web_sessions SET idle_expires_at=? WHERE id=?", near, digest(session.ID))
+	execFixture(t, db, "UPDATE sessions SET idle_expires_at=? WHERE id=?", near, digest(session.ID))
 	loaded, err := s.Session(ctx, session.ID)
 	if err != nil || loaded == nil {
 		t.Fatal("live session rejected", err)
 	}
 	var after string
-	if err := db.QueryRow("SELECT idle_expires_at FROM web_sessions WHERE id=?", digest(session.ID)).Scan(&after); err != nil || after != near {
+	if err := db.QueryRow("SELECT idle_expires_at FROM sessions WHERE id=?", digest(session.ID)).Scan(&after); err != nil || after != near {
 		t.Fatal("status lookup extended inactivity", err)
 	}
 	mustSucceed(t, s.TouchSession(ctx, loaded))
 	if time.Until(loaded.IdleExpires) < 29*time.Minute || !loaded.Expires.Equal(session.Expires) {
 		t.Fatal("activity did not renew idle timeout or changed absolute timeout")
 	}
-	execFixture(t, db, "UPDATE web_sessions SET expires_at=?,idle_expires_at=? WHERE id=?", near, near, digest(session.ID))
+	execFixture(t, db, "UPDATE sessions SET expires_at=?,idle_expires_at=? WHERE id=?", near, near, digest(session.ID))
 	loaded, err = s.Session(ctx, session.ID)
 	if err != nil || loaded == nil {
 		t.Fatal(err)
@@ -254,7 +254,7 @@ func TestSessionTimeoutsAndRememberedPrivileges(t *testing.T) {
 	if err := s.TouchSession(ctx, loaded); err != nil || !loaded.Deadline().Equal(loaded.Expires) {
 		t.Fatal("absolute timeout was extended", err)
 	}
-	execFixture(t, db, "UPDATE web_sessions SET idle_expires_at='2000-01-01T00:00:00Z' WHERE id=?", digest(session.ID))
+	execFixture(t, db, "UPDATE sessions SET idle_expires_at='2000-01-01T00:00:00Z' WHERE id=?", digest(session.ID))
 	if err := s.TouchSession(ctx, loaded); err == nil {
 		t.Fatal("expired idle session revived")
 	}
@@ -321,7 +321,7 @@ func TestConcurrentVerificationConsumersAreSingleUse(t *testing.T) {
 	if err := db.QueryRow("SELECT verified FROM users WHERE id=42").Scan(&verified); err != nil || verified != 1 {
 		t.Fatal("account not verified", verified, err)
 	}
-	if err := db.QueryRow("SELECT count(*) FROM user_tokens").Scan(&tokens); err != nil || tokens != 0 {
+	if err := db.QueryRow("SELECT count(*) FROM tokens").Scan(&tokens); err != nil || tokens != 0 {
 		t.Fatal("consumed token retained", tokens, err)
 	}
 }

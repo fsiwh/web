@@ -33,12 +33,12 @@ ORDER BY album_created_at DESC, event_id DESC, created_at DESC, id DESC
 LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset);
 
 -- name: SetPhotoHomepageVisibility :execrows
-UPDATE media SET homepage_visible = sqlc.arg(visible)
+UPDATE photos SET homepage_visible = sqlc.arg(visible)
 WHERE id = CAST(sqlc.arg(id) AS TEXT)
-  AND EXISTS (SELECT 1 FROM public_photos p WHERE p.id = media.id);
+  AND EXISTS (SELECT 1 FROM public_photos p WHERE p.id = photos.id);
 
 -- name: GetPublicPhotoSource :one
 SELECT mime_type, nbytes, access_key FROM public_photos WHERE id = CAST(sqlc.arg(id) AS TEXT);
 
 -- name: GetAlbumCoverSource :one
-SELECT COALESCE(cover_path, '') FROM events WHERE id = CAST(sqlc.arg(id) AS TEXT) AND deleted_at IS NULL;
+SELECT COALESCE(cover_path, '') FROM albums WHERE id = CAST(sqlc.arg(id) AS TEXT) AND deleted_at IS NULL;

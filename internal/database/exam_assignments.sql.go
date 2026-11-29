@@ -30,7 +30,7 @@ func (q *Queries) ExamAccountQualification(ctx context.Context, userID int64) (E
 }
 
 const examAddAssignment = `-- name: ExamAddAssignment :exec
-INSERT OR IGNORE INTO archive_assignments(archive_id,module_id,version)
+INSERT OR IGNORE INTO exam_modules(archive_id,module_id,version)
 VALUES(?1,?2,?3)
 `
 
@@ -49,7 +49,7 @@ const examAssignments = `-- name: ExamAssignments :many
 SELECT b.module_id,p.id AS program_id,b.version,m.name AS title,COALESCE(sp.name,p.name) AS program,COALESCE(pq.degree,'') AS degree
 FROM archive_placements b JOIN modules m ON m.id=b.module_id JOIN programs p ON p.id=m.program_id
 LEFT JOIN program_qualifications pq ON pq.legacy_program_id=p.id LEFT JOIN study_programs sp ON sp.id=pq.study_program_id
-WHERE b.archive_id=COALESCE((SELECT canonical_id FROM archive_entry_aliases WHERE legacy_id=?1),?1)
+WHERE b.archive_id=COALESCE((SELECT canonical_id FROM exam_aliases WHERE legacy_id=?1),?1)
 ORDER BY m.name,p.name,b.version
 `
 
@@ -93,7 +93,7 @@ func (q *Queries) ExamAssignments(ctx context.Context, entryID int64) ([]ExamAss
 }
 
 const examCanonicalEntryID = `-- name: ExamCanonicalEntryID :one
-SELECT CAST(COALESCE((SELECT canonical_id FROM archive_entry_aliases WHERE legacy_id=?1),?1) AS INTEGER)
+SELECT CAST(COALESCE((SELECT canonical_id FROM exam_aliases WHERE legacy_id=?1),?1) AS INTEGER)
 `
 
 func (q *Queries) ExamCanonicalEntryID(ctx context.Context, entryID int64) (int64, error) {
@@ -105,7 +105,7 @@ func (q *Queries) ExamCanonicalEntryID(ctx context.Context, entryID int64) (int6
 
 const examCheckPlacement = `-- name: ExamCheckPlacement :one
 SELECT CAST(1 AS INTEGER) FROM modules m JOIN programs p ON p.id=m.program_id AND p.deleted_at IS NULL
-JOIN program_versions v ON v.program_id=p.id AND v.name=?1
+JOIN versions v ON v.program_id=p.id AND v.name=?1
 WHERE m.id=?2 AND m.deleted_at IS NULL
 `
 
@@ -122,7 +122,7 @@ func (q *Queries) ExamCheckPlacement(ctx context.Context, arg ExamCheckPlacement
 }
 
 const examDeleteAssignments = `-- name: ExamDeleteAssignments :exec
-DELETE FROM archive_assignments WHERE archive_id=?1
+DELETE FROM exam_modules WHERE archive_id=?1
 `
 
 func (q *Queries) ExamDeleteAssignments(ctx context.Context, entryID int64) error {
@@ -131,7 +131,7 @@ func (q *Queries) ExamDeleteAssignments(ctx context.Context, entryID int64) erro
 }
 
 const examPreferences = `-- name: ExamPreferences :one
-SELECT programs,degrees,versions FROM user_archive_preferences WHERE user_id=?1
+SELECT programs,degrees,versions FROM exam_prefs WHERE user_id=?1
 `
 
 type ExamPreferencesRow struct {
@@ -148,7 +148,7 @@ func (q *Queries) ExamPreferences(ctx context.Context, userID int64) (ExamPrefer
 }
 
 const examSavePreferences = `-- name: ExamSavePreferences :exec
-INSERT INTO user_archive_preferences(user_id,programs,degrees,versions)
+INSERT INTO exam_prefs(user_id,programs,degrees,versions)
 VALUES(?1,?2,?3,?4)
 ON CONFLICT(user_id) DO UPDATE SET programs=excluded.programs,degrees=excluded.degrees,versions=excluded.versions
 `

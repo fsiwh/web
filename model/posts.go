@@ -82,7 +82,7 @@ func (s *Posts) CanWrite(ctx context.Context, user, owner int64, _ bool) error {
 	return postPermission(ctx, s.q, user, owner)
 }
 
-func threadFromRow(row database.GetDiscussionThreadRow) Thread {
+func threadFromRow(row database.GetPostThreadRow) Thread {
 	t := Thread{
 		Post: Post{
 			InternalID: strconv.FormatInt(row.ID, 10), Title: row.Title, Body: row.Body, BodyFormat: row.BodyFormat,
@@ -107,7 +107,7 @@ func (s *Posts) postReferences(ctx context.Context, id int64, t *Post) error {
 	if err != nil {
 		return err
 	}
-	t.Tags, err = s.q.ListDiscussionPostTags(ctx, id)
+	t.Tags, err = s.q.ListPostTags(ctx, id)
 	return err
 }
 
@@ -121,7 +121,7 @@ func (s *Posts) LookupPage(ctx context.Context, post string, page int, viewer ..
 	if err != nil {
 		return Thread{}, 0, err
 	}
-	row, err := s.q.GetDiscussionThread(ctx, database.GetDiscussionThreadParams{ViewerID: viewerID(viewer), PostID: postID})
+	row, err := s.q.GetPostThread(ctx, database.GetPostThreadParams{ViewerID: viewerID(viewer), PostID: postID})
 	if errors.Is(err, sql.ErrNoRows) {
 		return Thread{}, 0, ErrNotFound
 	}
@@ -134,7 +134,7 @@ func (s *Posts) LookupPage(ctx context.Context, post string, page int, viewer ..
 	}
 	total := t.Comments
 	page = max(1, min(page, max(1, (total+19)/20)))
-	rows, err := s.q.ListDiscussionComments(ctx, database.ListDiscussionCommentsParams{
+	rows, err := s.q.ListComments(ctx, database.ListCommentsParams{
 		ViewerID: viewerID(viewer), PostID: postID, PageOffset: int64((page - 1) * 20),
 	})
 	if err != nil {
@@ -166,13 +166,13 @@ func (s *Posts) Save(ctx context.Context, user int64, post string, d PostDraft, 
 	defer tx.Rollback()
 	q := s.q.WithTx(tx)
 	var postID int64
-	var existing database.GetDiscussionPostRow
+	var existing database.GetPostRow
 	if post != "" {
 		postID, err = resolveIntID(ctx, tx, "posts", post)
 		if err != nil {
 			return "", err
 		}
-		if existing, err = q.GetDiscussionPost(ctx, postID); errors.Is(err, sql.ErrNoRows) {
+		if existing, err = q.GetPost(ctx, postID); errors.Is(err, sql.ErrNoRows) {
 			return "", ErrNotFound
 		} else if err != nil {
 			return "", err
@@ -205,29 +205,24 @@ func (s *Posts) Save(ctx context.Context, user int64, post string, d PostDraft, 
 		if err != nil {
 			return "", err
 		}
-		err = q.CreateDiscussionPost(ctx, database.CreateDiscussionPostParams{
+		err = q.CreatePost(ctx, database.CreatePostParams{
 			ID: postID, Title: d.Title, Body: body, BodyFormat: format, UserID: user, Type: d.Type, Location: &location,
 		})
-		if err == nil {
-			err = q.AddDiscussionActivity(ctx, database.AddDiscussionActivityParams{
-				UserID: user, Type: "POST_CREATED", TargetID: strconv.FormatInt(postID, 10), TargetName: &d.Title,
-			})
-		}
 	} else {
-		err = q.UpdateDiscussionPost(ctx, database.UpdateDiscussionPostParams{
+		err = q.UpdatePost(ctx, database.UpdatePostParams{
 			ID: postID, Title: d.Title, Body: body, BodyFormat: format, Type: d.Type, Location: &location,
 		})
 	}
 	if err != nil {
 		return "", err
 	}
-	if err = q.ClearDiscussionPostTags(ctx, postID); err != nil {
+	if err = q.ClearPostTags(ctx, postID); err != nil {
 		return "", err
 	}
 	for _, tag := range strings.Split(d.Tags, ",") {
 		tag = strings.TrimSpace(tag)
 		if tag != "" {
-			if err = q.AddDiscussionPostTag(ctx, database.AddDiscussionPostTagParams{PostID: postID, Tag: tag}); err != nil {
+			if err = q.AddPostTag(ctx, database.AddPostTagParams{PostID: postID, Tag: tag}); err != nil {
 				return "", err
 			}
 		}
@@ -266,7 +261,7 @@ func (s *Posts) SaveComment(ctx context.Context, user int64, post, comment, text
 			return "", err
 		}
 	}
-	existing, err := q.GetDiscussionPost(ctx, postID)
+	existing, err := q.GetPost(ctx, postID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	} else if err != nil {
@@ -274,7 +269,7 @@ func (s *Posts) SaveComment(ctx context.Context, user int64, post, comment, text
 	}
 	var owner int64
 	if edited {
-		owner, err = q.GetDiscussionCommentOwner(ctx, database.GetDiscussionCommentOwnerParams{CommentID: commentID, PostID: postID})
+		owner, err = q.GetCommentOwner(ctx, database.GetCommentOwnerParams{CommentID: commentID, PostID: postID})
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", ErrNotFound
 		} else if err != nil {
@@ -293,14 +288,9 @@ func (s *Posts) SaveComment(ctx context.Context, user int64, post, comment, text
 		if err != nil {
 			return "", err
 		}
-		err = q.CreateDiscussionComment(ctx, database.CreateDiscussionCommentParams{ID: commentID, PostID: postID, UserID: user, Text: text})
-		if err == nil {
-			err = q.AddDiscussionActivity(ctx, database.AddDiscussionActivityParams{
-				UserID: user, Type: "COMMENT_ADDED", TargetID: strconv.FormatInt(postID, 10), TargetName: &existing.Title,
-			})
-		}
+		err = q.CreateComment(ctx, database.CreateCommentParams{ID: commentID, PostID: postID, UserID: user, Text: text})
 	} else {
-		err = q.UpdateDiscussionComment(ctx, database.UpdateDiscussionCommentParams{Text: text, ID: commentID, PostID: postID})
+		err = q.UpdateComment(ctx, database.UpdateCommentParams{Text: text, ID: commentID, PostID: postID})
 	}
 	if err != nil {
 		return "", err
@@ -330,7 +320,7 @@ func (s *Posts) CommentPage(ctx context.Context, post, comment string) (int, err
 	if err != nil {
 		return 0, err
 	}
-	before, err := s.q.CountPrecedingDiscussionComments(ctx, database.CountPrecedingDiscussionCommentsParams{CommentID: commentID, PostID: postID})
+	before, err := s.q.CountPrecedingComments(ctx, database.CountPrecedingCommentsParams{CommentID: commentID, PostID: postID})
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	}
@@ -344,18 +334,18 @@ func (s *Posts) FindPage(ctx context.Context, f PostFilter, page, size int, view
 	var err error
 	switch {
 	case f.AuthorID != 0:
-		count, err = s.q.CountDiscussionPostsByAuthor(ctx, database.CountDiscussionPostsByAuthorParams{PostType: f.Type, AuthorID: f.AuthorID, Terms: string(terms)})
+		count, err = s.q.CountPostsByAuthor(ctx, database.CountPostsByAuthorParams{PostType: f.Type, AuthorID: f.AuthorID, Terms: string(terms)})
 	case f.Type != "":
-		count, err = s.q.CountDiscussionPostsByType(ctx, database.CountDiscussionPostsByTypeParams{PostType: f.Type, Terms: string(terms)})
+		count, err = s.q.CountPostsByType(ctx, database.CountPostsByTypeParams{PostType: f.Type, Terms: string(terms)})
 	default:
-		count, err = s.q.CountDiscussionPosts(ctx, string(terms))
+		count, err = s.q.CountPosts(ctx, string(terms))
 	}
 	if err != nil {
 		return nil, 0, err
 	}
 	total := int(count)
 	page = max(1, min(page, max(1, (total+size-1)/size)))
-	rows, err := s.listPosts(ctx, f, database.ListDiscussionPostsParams{
+	rows, err := s.listPosts(ctx, f, database.ListPostsParams{
 		ViewerID: viewerID(viewer), Terms: string(terms),
 		PageSize: int64(size), PageOffset: int64((page - 1) * size),
 	})
@@ -364,7 +354,7 @@ func (s *Posts) FindPage(ctx context.Context, f PostFilter, page, size int, view
 	}
 	result := make([]Post, 0, len(rows))
 	for _, row := range rows {
-		t := threadFromRow(database.GetDiscussionThreadRow(row))
+		t := threadFromRow(database.GetPostThreadRow(row))
 		if err := s.postReferences(ctx, row.ID, &t.Post); err != nil {
 			return nil, 0, err
 		}
@@ -373,27 +363,27 @@ func (s *Posts) FindPage(ctx context.Context, f PostFilter, page, size int, view
 	return result, total, nil
 }
 
-func (s *Posts) listPosts(ctx context.Context, f PostFilter, p database.ListDiscussionPostsParams) ([]database.ListDiscussionPostsRow, error) {
-	var result []database.ListDiscussionPostsRow
+func (s *Posts) listPosts(ctx context.Context, f PostFilter, p database.ListPostsParams) ([]database.ListPostsRow, error) {
+	var result []database.ListPostsRow
 	switch {
 	case f.AuthorID != 0:
-		rows, err := s.q.ListDiscussionPostsByAuthor(ctx, database.ListDiscussionPostsByAuthorParams{
+		rows, err := s.q.ListPostsByAuthor(ctx, database.ListPostsByAuthorParams{
 			ViewerID: p.ViewerID, PostType: f.Type, AuthorID: f.AuthorID, Terms: p.Terms, PageSize: p.PageSize, PageOffset: p.PageOffset,
 		})
 		for _, row := range rows {
-			result = append(result, database.ListDiscussionPostsRow(row))
+			result = append(result, database.ListPostsRow(row))
 		}
 		return result, err
 	case f.Type != "":
-		rows, err := s.q.ListDiscussionPostsByType(ctx, database.ListDiscussionPostsByTypeParams{
+		rows, err := s.q.ListPostsByType(ctx, database.ListPostsByTypeParams{
 			ViewerID: p.ViewerID, PostType: f.Type, Terms: p.Terms, PageSize: p.PageSize, PageOffset: p.PageOffset,
 		})
 		for _, row := range rows {
-			result = append(result, database.ListDiscussionPostsRow(row))
+			result = append(result, database.ListPostsRow(row))
 		}
 		return result, err
 	default:
-		return s.q.ListDiscussionPosts(ctx, p)
+		return s.q.ListPosts(ctx, p)
 	}
 }
 
@@ -457,7 +447,7 @@ func (s *Posts) Vote(ctx context.Context, user int64, post, comment string, valu
 	if err := postPermission(ctx, q, user, 0); err != nil {
 		return err
 	}
-	_, err = q.GetDiscussionPost(ctx, postID)
+	_, err = q.GetPost(ctx, postID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -465,7 +455,7 @@ func (s *Posts) Vote(ctx context.Context, user int64, post, comment string, valu
 		return err
 	}
 	if comment != "" {
-		_, err = q.GetDiscussionCommentOwner(ctx, database.GetDiscussionCommentOwnerParams{CommentID: commentID, PostID: postID})
+		_, err = q.GetCommentOwner(ctx, database.GetCommentOwnerParams{CommentID: commentID, PostID: postID})
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -473,14 +463,14 @@ func (s *Posts) Vote(ctx context.Context, user int64, post, comment string, valu
 			return err
 		}
 		if value == 0 {
-			err = q.DeleteDiscussionCommentVote(ctx, database.DeleteDiscussionCommentVoteParams{CommentID: commentID, UserID: user})
+			err = q.DeleteCommentVote(ctx, database.DeleteCommentVoteParams{CommentID: commentID, UserID: user})
 		} else {
-			err = q.SetDiscussionCommentVote(ctx, database.SetDiscussionCommentVoteParams{CommentID: commentID, UserID: user, Vote: int64(value)})
+			err = q.SetCommentVote(ctx, database.SetCommentVoteParams{CommentID: commentID, UserID: user, Vote: int64(value)})
 		}
 	} else if value == 0 {
-		err = q.DeleteDiscussionVote(ctx, database.DeleteDiscussionVoteParams{PostID: postID, UserID: user})
+		err = q.DeletePostVote(ctx, database.DeletePostVoteParams{PostID: postID, UserID: user})
 	} else {
-		err = q.SetDiscussionVote(ctx, database.SetDiscussionVoteParams{PostID: postID, UserID: user, Vote: int64(value)})
+		err = q.SetPostVote(ctx, database.SetPostVoteParams{PostID: postID, UserID: user, Vote: int64(value)})
 	}
 	if err != nil {
 		return err

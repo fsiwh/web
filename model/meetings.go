@@ -114,7 +114,7 @@ func NewMeetings(db *sql.DB, provider storage.Provider) (*Meetings, error) {
 	}
 	ctx := context.Background()
 	queries := database.New(db)
-	if err := queries.CheckMeetingPublications(ctx); err != nil {
+	if err := queries.CheckMeetings(ctx); err != nil {
 		return nil, err
 	}
 	return &Meetings{db: db, queries: queries, blobs: provider}, nil
@@ -145,7 +145,7 @@ func (s *Meetings) SaveContext(ctx context.Context, p Publication) (err error) {
 	if err := publicationPermission(ctx, s.queries, ownerID); err != nil {
 		return err
 	}
-	previous, err := s.queries.GetMeetingPublication(ctx, p.ID)
+	previous, err := s.queries.GetMeeting(ctx, p.ID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -187,13 +187,13 @@ func (s *Meetings) SaveContext(ctx context.Context, p Publication) (err error) {
 	}
 	defer tx.Rollback()
 	queries := s.queries.WithTx(tx)
-	if err := queries.LockMeetingPublication(ctx, p.ID); err != nil {
+	if err := queries.LockMeeting(ctx, p.ID); err != nil {
 		return err
 	}
 	if err := publicationPermission(ctx, queries, ownerID); err != nil {
 		return err
 	}
-	current, err := queries.GetMeetingPublication(ctx, p.ID)
+	current, err := queries.GetMeeting(ctx, p.ID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -203,7 +203,7 @@ func (s *Meetings) SaveContext(ctx context.Context, p Publication) (err error) {
 	if current.BlobKey != previous.BlobKey {
 		return errors.New("Der Entwurf wurde inzwischen geändert. Lade ihn erneut.")
 	}
-	if err := queries.SaveMeetingPublication(ctx, database.SaveMeetingPublicationParams{
+	if err := queries.SaveMeeting(ctx, database.SaveMeetingParams{
 		ID: p.ID, Owner: p.Owner, Date: p.Date, Number: int64(p.Number), Kind: p.Kind,
 		Filename: p.Filename, BlobKey: key, Bytes: int64(len(p.Data)), Sha256: digest,
 	}); err != nil {
@@ -226,7 +226,7 @@ func (s *Meetings) SaveContext(ctx context.Context, p Publication) (err error) {
 }
 
 func (s *Meetings) readPublication(ctx context.Context, id string) (Publication, bool, error) {
-	row, err := s.queries.GetMeetingPublication(ctx, id)
+	row, err := s.queries.GetMeeting(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Publication{}, false, nil
 	}
@@ -287,8 +287,8 @@ func (s *Meetings) PublishContext(ctx context.Context, id, owner string) error {
 	if err := publicationPermission(ctx, s.queries, ownerID); err != nil {
 		return err
 	}
-	publication := database.OwnsMeetingPublicationParams{ID: id, Owner: owner}
-	owns, err := s.queries.OwnsMeetingPublication(ctx, publication)
+	publication := database.OwnsMeetingParams{ID: id, Owner: owner}
+	owns, err := s.queries.OwnsMeeting(ctx, publication)
 	if err != nil {
 		return err
 	}
@@ -311,13 +311,13 @@ func (s *Meetings) PublishContext(ctx context.Context, id, owner string) error {
 	}
 	defer tx.Rollback()
 	queries := s.queries.WithTx(tx)
-	if err := queries.LockMeetingPublication(ctx, id); err != nil {
+	if err := queries.LockMeeting(ctx, id); err != nil {
 		return err
 	}
 	if err := publicationPermission(ctx, queries, ownerID); err != nil {
 		return err
 	}
-	current, err := queries.GetMeetingPublication(ctx, id)
+	current, err := queries.GetMeeting(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -330,24 +330,24 @@ func (s *Meetings) PublishContext(ctx context.Context, id, owner string) error {
 	}
 	date, _ := time.Parse("2006-01-02", p.Date)
 	conflict := errors.New("Datum und Sitzungsnummer stimmen nicht mit der vorhandenen Sitzung überein.")
-	existing, err := queries.GetPublishedMeetingDate(ctx, database.GetPublishedMeetingDateParams{Year: int64(date.Year()), Number: int64(p.Number)})
+	existing, err := queries.GetMeetingDate(ctx, database.GetMeetingDateParams{Year: int64(date.Year()), Number: int64(p.Number)})
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if err == nil && existing != p.Date {
 		return conflict
 	}
-	number, err := queries.GetPublishedMeetingNumber(ctx, p.Date)
+	number, err := queries.GetMeetingNumber(ctx, p.Date)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if err == nil && number != int64(p.Number) {
 		return conflict
 	}
-	if err := queries.InsertPublishedMeeting(ctx, database.InsertPublishedMeetingParams{Year: int64(date.Year()), Number: int64(p.Number), Date: p.Date}); err != nil {
+	if err := queries.InsertMeetingDate(ctx, database.InsertMeetingDateParams{Year: int64(date.Year()), Number: int64(p.Number), Date: p.Date}); err != nil {
 		return err
 	}
-	if err := queries.PublishMeetingPublication(ctx, database.PublishMeetingPublicationParams{ID: id, Owner: owner}); err != nil {
+	if err := queries.PublishMeeting(ctx, database.PublishMeetingParams{ID: id, Owner: owner}); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -357,7 +357,7 @@ func (s *Meetings) AllContext(ctx context.Context) ([]Meeting, error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	var records []Meeting
-	rows, err := s.queries.ListPublishedMeetingPublications(ctx)
+	rows, err := s.queries.ListPublishedMeetings(ctx)
 	if err != nil {
 		return nil, err
 	}

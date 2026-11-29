@@ -59,10 +59,10 @@ func persistentServices(t *testing.T, db *sql.DB, storage model.Storage) Service
 		RegulationLinks: []model.Link{{Title: "Satzung der Studierendenschaft", URL: "https://example.org/rules.pdf"}},
 	})
 	must(t, err)
-	if _, err = db.Exec(`INSERT INTO organization(id,data) VALUES(1,?) ON CONFLICT(id) DO NOTHING`, string(content)); err != nil {
+	if _, err = db.Exec(`INSERT INTO settings(id,data) VALUES(1,?) ON CONFLICT(id) DO NOTHING`, string(content)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT OR IGNORE INTO users(id,name,email,password,public_email,role) VALUES(800,'Example Chair','chair@example.org','!','chair@example.org','editor'); INSERT OR IGNORE INTO functions(id,group_name,title,email,position) VALUES('1','board','Vorsitz','chair@example.org',0),('6','departments','Öffentlichkeit','public@example.org',1); INSERT OR IGNORE INTO user_functions(function_id,user_id,position) VALUES('1',800,0)`); err != nil {
+	if _, err = db.Exec(`INSERT OR IGNORE INTO users(id,name,email,password,public_email,role) VALUES(800,'Example Chair','chair@example.org','!','chair@example.org','editor'); INSERT OR IGNORE INTO roles(id,group_name,title,email,position) VALUES('1','board','Vorsitz','chair@example.org',0),('6','departments','Öffentlichkeit','public@example.org',1); INSERT OR IGNORE INTO members(function_id,user_id,position) VALUES('1',800,0)`); err != nil {
 		t.Fatal(err)
 	}
 	seedPublicRefs(t, db)

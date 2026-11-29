@@ -9,22 +9,22 @@ import (
 	"context"
 )
 
-const checkMeetingPublications = `-- name: CheckMeetingPublications :exec
-SELECT id FROM meeting_publications LIMIT 0
+const checkMeetings = `-- name: CheckMeetings :exec
+SELECT id FROM meetings LIMIT 0
 `
 
-func (q *Queries) CheckMeetingPublications(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, checkMeetingPublications)
+func (q *Queries) CheckMeetings(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, checkMeetings)
 	return err
 }
 
-const getMeetingPublication = `-- name: GetMeetingPublication :one
-SELECT id, owner, date, number, kind, filename, blob_key, bytes, sha256, published FROM meeting_publications WHERE id = ?1
+const getMeeting = `-- name: GetMeeting :one
+SELECT id, owner, date, number, kind, filename, blob_key, bytes, sha256, published FROM meetings WHERE id = ?1
 `
 
-func (q *Queries) GetMeetingPublication(ctx context.Context, id string) (MeetingPublication, error) {
-	row := q.db.QueryRowContext(ctx, getMeetingPublication, id)
-	var i MeetingPublication
+func (q *Queries) GetMeeting(ctx context.Context, id string) (Meeting, error) {
+	row := q.db.QueryRowContext(ctx, getMeeting, id)
+	var i Meeting
 	err := row.Scan(
 		&i.ID,
 		&i.Owner,
@@ -40,53 +40,53 @@ func (q *Queries) GetMeetingPublication(ctx context.Context, id string) (Meeting
 	return i, err
 }
 
-const getPublishedMeetingDate = `-- name: GetPublishedMeetingDate :one
-SELECT date FROM published_meetings WHERE year = ?1 AND number = ?2
+const getMeetingDate = `-- name: GetMeetingDate :one
+SELECT date FROM meeting_dates WHERE year = ?1 AND number = ?2
 `
 
-type GetPublishedMeetingDateParams struct {
+type GetMeetingDateParams struct {
 	Year   int64 `json:"year"`
 	Number int64 `json:"number"`
 }
 
-func (q *Queries) GetPublishedMeetingDate(ctx context.Context, arg GetPublishedMeetingDateParams) (string, error) {
-	row := q.db.QueryRowContext(ctx, getPublishedMeetingDate, arg.Year, arg.Number)
+func (q *Queries) GetMeetingDate(ctx context.Context, arg GetMeetingDateParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getMeetingDate, arg.Year, arg.Number)
 	var date string
 	err := row.Scan(&date)
 	return date, err
 }
 
-const getPublishedMeetingNumber = `-- name: GetPublishedMeetingNumber :one
-SELECT number FROM published_meetings WHERE date = ?1
+const getMeetingNumber = `-- name: GetMeetingNumber :one
+SELECT number FROM meeting_dates WHERE date = ?1
 `
 
-func (q *Queries) GetPublishedMeetingNumber(ctx context.Context, date string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, getPublishedMeetingNumber, date)
+func (q *Queries) GetMeetingNumber(ctx context.Context, date string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getMeetingNumber, date)
 	var number int64
 	err := row.Scan(&number)
 	return number, err
 }
 
-const insertPublishedMeeting = `-- name: InsertPublishedMeeting :exec
-INSERT INTO published_meetings (year, number, date) VALUES (?, ?, ?) ON CONFLICT DO NOTHING
+const insertMeetingDate = `-- name: InsertMeetingDate :exec
+INSERT INTO meeting_dates (year, number, date) VALUES (?, ?, ?) ON CONFLICT DO NOTHING
 `
 
-type InsertPublishedMeetingParams struct {
+type InsertMeetingDateParams struct {
 	Year   int64  `json:"year"`
 	Number int64  `json:"number"`
 	Date   string `json:"date"`
 }
 
-func (q *Queries) InsertPublishedMeeting(ctx context.Context, arg InsertPublishedMeetingParams) error {
-	_, err := q.db.ExecContext(ctx, insertPublishedMeeting, arg.Year, arg.Number, arg.Date)
+func (q *Queries) InsertMeetingDate(ctx context.Context, arg InsertMeetingDateParams) error {
+	_, err := q.db.ExecContext(ctx, insertMeetingDate, arg.Year, arg.Number, arg.Date)
 	return err
 }
 
-const listPublishedMeetingPublications = `-- name: ListPublishedMeetingPublications :many
-SELECT id, date, number, kind, bytes FROM meeting_publications WHERE published = 1 ORDER BY id
+const listPublishedMeetings = `-- name: ListPublishedMeetings :many
+SELECT id, date, number, kind, bytes FROM meetings WHERE published = 1 ORDER BY id
 `
 
-type ListPublishedMeetingPublicationsRow struct {
+type ListPublishedMeetingsRow struct {
 	ID     string `json:"id"`
 	Date   string `json:"date"`
 	Number int64  `json:"number"`
@@ -94,15 +94,15 @@ type ListPublishedMeetingPublicationsRow struct {
 	Bytes  int64  `json:"bytes"`
 }
 
-func (q *Queries) ListPublishedMeetingPublications(ctx context.Context) ([]ListPublishedMeetingPublicationsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPublishedMeetingPublications)
+func (q *Queries) ListPublishedMeetings(ctx context.Context) ([]ListPublishedMeetingsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPublishedMeetings)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListPublishedMeetingPublicationsRow
+	var items []ListPublishedMeetingsRow
 	for rows.Next() {
-		var i ListPublishedMeetingPublicationsRow
+		var i ListPublishedMeetingsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Date,
@@ -123,56 +123,56 @@ func (q *Queries) ListPublishedMeetingPublications(ctx context.Context) ([]ListP
 	return items, nil
 }
 
-const lockMeetingPublication = `-- name: LockMeetingPublication :exec
-UPDATE meeting_publications SET id = id WHERE id = ?1
+const lockMeeting = `-- name: LockMeeting :exec
+UPDATE meetings SET id = id WHERE id = ?1
 `
 
 // Acquire the SQLite writer lock before rechecking the draft and its owner's permissions.
-func (q *Queries) LockMeetingPublication(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, lockMeetingPublication, id)
+func (q *Queries) LockMeeting(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, lockMeeting, id)
 	return err
 }
 
-const ownsMeetingPublication = `-- name: OwnsMeetingPublication :one
+const ownsMeeting = `-- name: OwnsMeeting :one
 SELECT CAST(EXISTS(
-    SELECT 1 FROM meeting_publications WHERE id = ?1 AND owner = ?2
+    SELECT 1 FROM meetings WHERE id = ?1 AND owner = ?2
 ) AS INTEGER)
 `
 
-type OwnsMeetingPublicationParams struct {
+type OwnsMeetingParams struct {
 	ID    string `json:"id"`
 	Owner string `json:"owner"`
 }
 
-func (q *Queries) OwnsMeetingPublication(ctx context.Context, arg OwnsMeetingPublicationParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, ownsMeetingPublication, arg.ID, arg.Owner)
+func (q *Queries) OwnsMeeting(ctx context.Context, arg OwnsMeetingParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, ownsMeeting, arg.ID, arg.Owner)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
 }
 
-const publishMeetingPublication = `-- name: PublishMeetingPublication :exec
-UPDATE meeting_publications SET published = 1 WHERE id = ?1 AND owner = ?2
+const publishMeeting = `-- name: PublishMeeting :exec
+UPDATE meetings SET published = 1 WHERE id = ?1 AND owner = ?2
 `
 
-type PublishMeetingPublicationParams struct {
+type PublishMeetingParams struct {
 	ID    string `json:"id"`
 	Owner string `json:"owner"`
 }
 
-func (q *Queries) PublishMeetingPublication(ctx context.Context, arg PublishMeetingPublicationParams) error {
-	_, err := q.db.ExecContext(ctx, publishMeetingPublication, arg.ID, arg.Owner)
+func (q *Queries) PublishMeeting(ctx context.Context, arg PublishMeetingParams) error {
+	_, err := q.db.ExecContext(ctx, publishMeeting, arg.ID, arg.Owner)
 	return err
 }
 
-const saveMeetingPublication = `-- name: SaveMeetingPublication :exec
-INSERT INTO meeting_publications (id, owner, date, number, kind, filename, blob_key, bytes, sha256)
+const saveMeeting = `-- name: SaveMeeting :exec
+INSERT INTO meetings (id, owner, date, number, kind, filename, blob_key, bytes, sha256)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET date = excluded.date, number = excluded.number, kind = excluded.kind,
     filename = excluded.filename, blob_key = excluded.blob_key, bytes = excluded.bytes, sha256 = excluded.sha256
 `
 
-type SaveMeetingPublicationParams struct {
+type SaveMeetingParams struct {
 	ID       string `json:"id"`
 	Owner    string `json:"owner"`
 	Date     string `json:"date"`
@@ -184,8 +184,8 @@ type SaveMeetingPublicationParams struct {
 	Sha256   string `json:"sha256"`
 }
 
-func (q *Queries) SaveMeetingPublication(ctx context.Context, arg SaveMeetingPublicationParams) error {
-	_, err := q.db.ExecContext(ctx, saveMeetingPublication,
+func (q *Queries) SaveMeeting(ctx context.Context, arg SaveMeetingParams) error {
+	_, err := q.db.ExecContext(ctx, saveMeeting,
 		arg.ID,
 		arg.Owner,
 		arg.Date,

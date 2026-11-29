@@ -4,72 +4,13 @@
 
 package database
 
-type AccountChangeMail struct {
-	ID        int64  `json:"id"`
-	UserID    int64  `json:"user_id"`
-	Kind      string `json:"kind"`
-	Recipient string `json:"recipient"`
-	Name      string `json:"name"`
-}
-
-type AccountEmailChange struct {
-	UserID        int64  `json:"user_id"`
-	TokenID       string `json:"token_id"`
-	Email         string `json:"email"`
-	PreviousEmail string `json:"previous_email"`
-}
-
-type Activity struct {
-	ID         int64   `json:"id"`
-	UserID     int64   `json:"user_id"`
-	Type       string  `json:"type"`
-	TargetID   string  `json:"target_id"`
-	TargetName *string `json:"target_name"`
-	CreatedAt  string  `json:"created_at"`
-	UpdatedAt  string  `json:"updated_at"`
-	DeletedAt  *string `json:"deleted_at"`
-}
-
-type Archive struct {
-	ID          int64   `json:"id"`
-	GroupID     int64   `json:"group_id"`
-	UserID      int64   `json:"user_id"`
-	ModuleID    int64   `json:"module_id"`
-	Version     string  `json:"version"`
-	ExamDate    string  `json:"exam_date"`
-	Comment     *string `json:"comment"`
-	EditVersion int64   `json:"edit_version"`
-	IsLatest    int64   `json:"is_latest"`
-	AccessKey   string  `json:"access_key"`
-	MimeType    string  `json:"mime_type"`
-	Nbytes      int64   `json:"nbytes"`
-	Checksum    string  `json:"checksum"`
-	CreatedAt   string  `json:"created_at"`
-	UpdatedAt   string  `json:"updated_at"`
-	DeletedAt   *string `json:"deleted_at"`
-	RequestID   *string `json:"request_id"`
-}
-
-type ArchiveAssignment struct {
-	ArchiveID int64  `json:"archive_id"`
-	ModuleID  int64  `json:"module_id"`
-	Version   string `json:"version"`
-}
-
-type ArchiveEntryAlias struct {
-	LegacyID    int64 `json:"legacy_id"`
-	CanonicalID int64 `json:"canonical_id"`
-}
-
-type ArchiveGroupAlias struct {
-	GroupID          int64 `json:"group_id"`
-	CanonicalGroupID int64 `json:"canonical_group_id"`
-}
-
-type ArchiveObject struct {
-	Checksum string `json:"checksum"`
-	BlobKey  string `json:"blob_key"`
-	Nbytes   int64  `json:"nbytes"`
+type Album struct {
+	ID        int64   `json:"id"`
+	Title     string  `json:"title"`
+	CoverPath *string `json:"cover_path"`
+	CreatedAt string  `json:"created_at"`
+	UpdatedAt string  `json:"updated_at"`
+	DeletedAt *string `json:"deleted_at"`
 }
 
 type ArchivePlacement struct {
@@ -78,18 +19,7 @@ type ArchivePlacement struct {
 	Version   string `json:"version"`
 }
 
-type ArchiveRequest struct {
-	ID          string  `json:"id"`
-	UserID      int64   `json:"user_id"`
-	Status      string  `json:"status"`
-	RevisionOf  *int64  `json:"revision_of"`
-	CreatedAt   string  `json:"created_at"`
-	SubmittedAt *string `json:"submitted_at"`
-	ReviewedAt  *string `json:"reviewed_at"`
-	ReviewedBy  *int64  `json:"reviewed_by"`
-}
-
-type AuditEvent struct {
+type Audit struct {
 	ID          int64  `json:"id"`
 	OccurredAt  string `json:"occurred_at"`
 	Event       string `json:"event"`
@@ -102,7 +32,37 @@ type AuditEvent struct {
 	Details     string `json:"details"`
 }
 
-type CalendarEvent struct {
+type Blob struct {
+	Checksum string `json:"checksum"`
+	BlobKey  string `json:"blob_key"`
+	Nbytes   int64  `json:"nbytes"`
+}
+
+type Comment struct {
+	ID        int64   `json:"id"`
+	PostID    int64   `json:"post_id"`
+	UserID    int64   `json:"user_id"`
+	ParentID  *int64  `json:"parent_id"`
+	Text      string  `json:"text"`
+	CreatedAt string  `json:"created_at"`
+	UpdatedAt string  `json:"updated_at"`
+	DeletedAt *string `json:"deleted_at"`
+}
+
+type CommentVote struct {
+	CommentID int64 `json:"comment_id"`
+	UserID    int64 `json:"user_id"`
+	Vote      int64 `json:"vote"`
+}
+
+type EmailChange struct {
+	UserID        int64  `json:"user_id"`
+	TokenID       string `json:"token_id"`
+	Email         string `json:"email"`
+	PreviousEmail string `json:"previous_email"`
+}
+
+type Event struct {
 	ID                int64   `json:"id"`
 	Title             string  `json:"title"`
 	Body              string  `json:"body"`
@@ -125,24 +85,121 @@ type CalendarEvent struct {
 	GalleryCoverID    *int64  `json:"gallery_cover_id"`
 }
 
-type DiscussionComment struct {
+type Exam struct {
+	ID          int64   `json:"id"`
+	GroupID     int64   `json:"group_id"`
+	UserID      int64   `json:"user_id"`
+	ModuleID    int64   `json:"module_id"`
+	Version     string  `json:"version"`
+	ExamDate    string  `json:"exam_date"`
+	Comment     *string `json:"comment"`
+	EditVersion int64   `json:"edit_version"`
+	IsLatest    int64   `json:"is_latest"`
+	AccessKey   string  `json:"access_key"`
+	MimeType    string  `json:"mime_type"`
+	Nbytes      int64   `json:"nbytes"`
+	Checksum    string  `json:"checksum"`
+	CreatedAt   string  `json:"created_at"`
+	UpdatedAt   string  `json:"updated_at"`
+	DeletedAt   *string `json:"deleted_at"`
+	RequestID   *string `json:"request_id"`
+}
+
+type ExamAlias struct {
+	LegacyID    int64 `json:"legacy_id"`
+	CanonicalID int64 `json:"canonical_id"`
+}
+
+type ExamGroupAlias struct {
+	GroupID          int64 `json:"group_id"`
+	CanonicalGroupID int64 `json:"canonical_group_id"`
+}
+
+type ExamModule struct {
+	ArchiveID int64  `json:"archive_id"`
+	ModuleID  int64  `json:"module_id"`
+	Version   string `json:"version"`
+}
+
+type ExamPref struct {
+	UserID   int64  `json:"user_id"`
+	Programs string `json:"programs"`
+	Degrees  string `json:"degrees"`
+	Versions string `json:"versions"`
+}
+
+type Job struct {
 	ID        int64   `json:"id"`
-	PostID    int64   `json:"post_id"`
-	UserID    int64   `json:"user_id"`
-	ParentID  *int64  `json:"parent_id"`
-	Text      string  `json:"text"`
+	Kind      string  `json:"kind"`
+	DedupeKey *string `json:"dedupe_key"`
+	Payload   string  `json:"payload"`
+	Status    string  `json:"status"`
+	Attempts  int64   `json:"attempts"`
+	RunAt     string  `json:"run_at"`
+	LastError string  `json:"last_error"`
+	CreatedAt string  `json:"created_at"`
+}
+
+type MailSub struct {
+	UserID int64 `json:"user_id"`
+}
+
+type Meeting struct {
+	ID        string `json:"id"`
+	Owner     string `json:"owner"`
+	Date      string `json:"date"`
+	Number    int64  `json:"number"`
+	Kind      string `json:"kind"`
+	Filename  string `json:"filename"`
+	BlobKey   string `json:"blob_key"`
+	Bytes     int64  `json:"bytes"`
+	Sha256    string `json:"sha256"`
+	Published int64  `json:"published"`
+}
+
+type MeetingDate struct {
+	Year   int64  `json:"year"`
+	Number int64  `json:"number"`
+	Date   string `json:"date"`
+}
+
+type Member struct {
+	UserID     int64  `json:"user_id"`
+	FunctionID string `json:"function_id"`
+	Position   int64  `json:"position"`
+}
+
+type Module struct {
+	ID        int64   `json:"id"`
+	ProgramID int64   `json:"program_id"`
+	Name      string  `json:"name"`
+	Alias     *string `json:"alias"`
 	CreatedAt string  `json:"created_at"`
 	UpdatedAt string  `json:"updated_at"`
 	DeletedAt *string `json:"deleted_at"`
 }
 
-type DiscussionCommentVote struct {
-	CommentID int64 `json:"comment_id"`
-	UserID    int64 `json:"user_id"`
-	Vote      int64 `json:"vote"`
+type Org struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 }
 
-type DiscussionPost struct {
+type Photo struct {
+	ID              int64   `json:"id"`
+	EventID         int64   `json:"event_id"`
+	UserID          int64   `json:"user_id"`
+	Title           *string `json:"title"`
+	Description     *string `json:"description"`
+	AccessKey       string  `json:"access_key"`
+	MimeType        string  `json:"mime_type"`
+	Nbytes          int64   `json:"nbytes"`
+	CreatedAt       string  `json:"created_at"`
+	UpdatedAt       string  `json:"updated_at"`
+	DeletedAt       *string `json:"deleted_at"`
+	HomepageVisible int64   `json:"homepage_visible"`
+}
+
+type Post struct {
 	ID         int64   `json:"id"`
 	Title      string  `json:"title"`
 	Body       string  `json:"body"`
@@ -158,103 +215,10 @@ type DiscussionPost struct {
 	BodyFormat string  `json:"body_format"`
 }
 
-type DiscussionPostTag struct {
-	PostID int64  `json:"post_id"`
-	Tag    string `json:"tag"`
-}
-
-type DiscussionVote struct {
+type PostVote struct {
 	PostID int64 `json:"post_id"`
 	UserID int64 `json:"user_id"`
 	Vote   int64 `json:"vote"`
-}
-
-type Event struct {
-	ID        int64   `json:"id"`
-	Title     string  `json:"title"`
-	CoverPath *string `json:"cover_path"`
-	CreatedAt string  `json:"created_at"`
-	UpdatedAt string  `json:"updated_at"`
-	DeletedAt *string `json:"deleted_at"`
-}
-
-type Function struct {
-	ID             string `json:"id"`
-	GroupName      string `json:"group_name"`
-	Title          string `json:"title"`
-	Email          string `json:"email"`
-	Position       int64  `json:"position"`
-	OrganizationID int64  `json:"organization_id"`
-}
-
-type Job struct {
-	ID        int64   `json:"id"`
-	Kind      string  `json:"kind"`
-	DedupeKey *string `json:"dedupe_key"`
-	Payload   string  `json:"payload"`
-	Status    string  `json:"status"`
-	Attempts  int64   `json:"attempts"`
-	RunAt     string  `json:"run_at"`
-	LastError string  `json:"last_error"`
-	CreatedAt string  `json:"created_at"`
-}
-
-type MailOutbox struct {
-	ID        int64  `json:"id"`
-	UserID    int64  `json:"user_id"`
-	Kind      string `json:"kind"`
-	Recipient string `json:"recipient"`
-	Name      string `json:"name"`
-	Link      string `json:"link"`
-	CreatedAt string `json:"created_at"`
-}
-
-type Medium struct {
-	ID              int64   `json:"id"`
-	EventID         int64   `json:"event_id"`
-	UserID          int64   `json:"user_id"`
-	Title           *string `json:"title"`
-	Description     *string `json:"description"`
-	AccessKey       string  `json:"access_key"`
-	MimeType        string  `json:"mime_type"`
-	Nbytes          int64   `json:"nbytes"`
-	CreatedAt       string  `json:"created_at"`
-	UpdatedAt       string  `json:"updated_at"`
-	DeletedAt       *string `json:"deleted_at"`
-	HomepageVisible int64   `json:"homepage_visible"`
-}
-
-type MeetingPublication struct {
-	ID        string `json:"id"`
-	Owner     string `json:"owner"`
-	Date      string `json:"date"`
-	Number    int64  `json:"number"`
-	Kind      string `json:"kind"`
-	Filename  string `json:"filename"`
-	BlobKey   string `json:"blob_key"`
-	Bytes     int64  `json:"bytes"`
-	Sha256    string `json:"sha256"`
-	Published int64  `json:"published"`
-}
-
-type Module struct {
-	ID        int64   `json:"id"`
-	ProgramID int64   `json:"program_id"`
-	Name      string  `json:"name"`
-	Alias     *string `json:"alias"`
-	CreatedAt string  `json:"created_at"`
-	UpdatedAt string  `json:"updated_at"`
-	DeletedAt *string `json:"deleted_at"`
-}
-
-type Organization struct {
-	ID   int64  `json:"id"`
-	Data string `json:"data"`
-}
-
-type Organizations struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
 }
 
 type Program struct {
@@ -269,11 +233,6 @@ type ProgramQualification struct {
 	LegacyProgramID int64  `json:"legacy_program_id"`
 	StudyProgramID  int64  `json:"study_program_id"`
 	Degree          string `json:"degree"`
-}
-
-type ProgramVersion struct {
-	ProgramID int64  `json:"program_id"`
-	Name      string `json:"name"`
 }
 
 type PublicAlbum struct {
@@ -311,21 +270,7 @@ type PublicPhoto struct {
 	AlbumCreatedAt  string `json:"album_created_at"`
 }
 
-type PublishedMeeting struct {
-	Year   int64  `json:"year"`
-	Number int64  `json:"number"`
-	Date   string `json:"date"`
-}
-
-type RefActivityType struct {
-	Type string `json:"type"`
-}
-
 type RefDiscussionType struct {
-	Type string `json:"type"`
-}
-
-type RefNotificationType struct {
 	Type string `json:"type"`
 }
 
@@ -333,7 +278,7 @@ type RefUserRole struct {
 	Role string `json:"role"`
 }
 
-type RegulationDocument struct {
+type Regulation struct {
 	ID         string `json:"id"`
 	SourceUrl  string `json:"source_url"`
 	Filename   string `json:"filename"`
@@ -343,14 +288,27 @@ type RegulationDocument struct {
 	ImportedAt string `json:"imported_at"`
 }
 
+type Role struct {
+	ID             string `json:"id"`
+	GroupName      string `json:"group_name"`
+	Title          string `json:"title"`
+	Email          string `json:"email"`
+	Position       int64  `json:"position"`
+	OrganizationID int64  `json:"organization_id"`
+}
+
 type Session struct {
-	ID        string  `json:"id"`
-	UserID    int64   `json:"user_id"`
-	UserAgent *string `json:"user_agent"`
-	IpAddress *string `json:"ip_address"`
-	CreatedAt string  `json:"created_at"`
-	LastSeen  string  `json:"last_seen"`
-	ExpiresAt string  `json:"expires_at"`
+	ID            string  `json:"id"`
+	UserID        *int64  `json:"user_id"`
+	ExpiresAt     string  `json:"expires_at"`
+	IdleExpiresAt *string `json:"idle_expires_at"`
+	Remembered    int64   `json:"remembered"`
+	LoginRole     string  `json:"login_role"`
+}
+
+type Setting struct {
+	ID   int64  `json:"id"`
+	Data string `json:"data"`
 }
 
 type StudyProgram struct {
@@ -358,19 +316,27 @@ type StudyProgram struct {
 	Name string `json:"name"`
 }
 
-type SubmissionDecisionMailOutbox struct {
-	ID           int64  `json:"id"`
-	SubmissionID string `json:"submission_id"`
-	Status       string `json:"status"`
+type Submission struct {
+	ID          string  `json:"id"`
+	UserID      int64   `json:"user_id"`
+	Status      string  `json:"status"`
+	RevisionOf  *int64  `json:"revision_of"`
+	CreatedAt   string  `json:"created_at"`
+	SubmittedAt *string `json:"submitted_at"`
+	ReviewedAt  *string `json:"reviewed_at"`
+	ReviewedBy  *int64  `json:"reviewed_by"`
 }
 
-type SubmissionMailOutbox struct {
-	SubmissionID string `json:"submission_id"`
-	UserID       int64  `json:"user_id"`
+type Tag struct {
+	PostID int64  `json:"post_id"`
+	Tag    string `json:"tag"`
 }
 
-type SubmissionMailSubscription struct {
-	UserID int64 `json:"user_id"`
+type Token struct {
+	ID        string `json:"id"`
+	UserID    int64  `json:"user_id"`
+	Kind      string `json:"kind"`
+	ExpiresAt string `json:"expires_at"`
 }
 
 type User struct {
@@ -397,31 +363,7 @@ type User struct {
 	InvitationPending    int64   `json:"invitation_pending"`
 }
 
-type UserArchivePreference struct {
-	UserID   int64  `json:"user_id"`
-	Programs string `json:"programs"`
-	Degrees  string `json:"degrees"`
-	Versions string `json:"versions"`
-}
-
-type UserFunction struct {
-	UserID     int64  `json:"user_id"`
-	FunctionID string `json:"function_id"`
-	Position   int64  `json:"position"`
-}
-
-type UserToken struct {
-	ID        string `json:"id"`
-	UserID    int64  `json:"user_id"`
-	Kind      string `json:"kind"`
-	ExpiresAt string `json:"expires_at"`
-}
-
-type WebSession struct {
-	ID            string  `json:"id"`
-	UserID        *int64  `json:"user_id"`
-	ExpiresAt     string  `json:"expires_at"`
-	IdleExpiresAt *string `json:"idle_expires_at"`
-	Remembered    int64   `json:"remembered"`
-	LoginRole     string  `json:"login_role"`
+type Version struct {
+	ProgramID int64  `json:"program_id"`
+	Name      string `json:"name"`
 }

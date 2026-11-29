@@ -29,10 +29,10 @@ func TestExamsDownloadRequiresLiveAuthenticatedSession(t *testing.T) {
 	b, db := identityBrowserWithStorage(t, storage)
 	_, err := db.Exec(`
 INSERT INTO programs (id,name) VALUES (1,'Informatik (B. Sc.)');
-INSERT INTO program_versions (program_id,name) VALUES (1,'2023');
+INSERT INTO versions (program_id,name) VALUES (1,'2023');
 INSERT INTO modules (id,program_id,name) VALUES (10,1,'Datenbanken');
 INSERT INTO users (id,email,name,password,active,verified) VALUES (1,'reader@council.example.invalid','Person','unused',1,1);
-INSERT INTO archive (id,group_id,user_id,module_id,version,exam_date,access_key,mime_type,nbytes,checksum) VALUES (100,100,1,10,'2023','2026-01-01','key','application/pdf',9,'checksum');`)
+INSERT INTO exams (id,group_id,user_id,module_id,version,exam_date,access_key,mime_type,nbytes,checksum) VALUES (100,100,1,10,'2023','2026-01-01','key','application/pdf',9,'checksum');`)
 	must(t, err)
 	must(t, storage.Upload(context.Background(), "archive/100/source.pdf", strings.NewReader("%PDF-test"), 9, "application/pdf"))
 	seedPublicRefs(t, db)
