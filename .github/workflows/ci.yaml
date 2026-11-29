@@ -46,7 +46,7 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-go-v1-${{ hashFiles('go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum', 'flake.lock') }}-
             ${{ runner.os }}-${{ runner.arch }}-go-v1-
       - run: |
-          formatting=$(nix develop -c gofmt -l ./*.go internal model site storage view)
+          formatting=$(nix develop -c gofmt -l ./*.go controller internal model storage view)
           test -z "$formatting"
       - run: nix develop -c go vet ./...
       - run: nix develop -c go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
