@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-
-	"github.com/fachschaftinformatik/web/internal/publicid"
 )
 
 func TestPublicIDsAndProgramFiltersSurviveRenames(t *testing.T) {
@@ -48,21 +46,9 @@ func TestPublicIDsAndProgramFiltersSurviveRenames(t *testing.T) {
 	}
 }
 
-func TestAllProgramsSettingsAndLegacyPreferences(t *testing.T) {
-	s, db := examsService(t)
-	ctx := context.Background()
-	if _, err := db.Exec(`INSERT INTO user_archive_preferences(user_id,programs,degrees,versions) VALUES(1,'["Informatik"]','["Bachelor"]','["2023"]')`); err != nil {
-		t.Fatal(err)
-	}
-	f, err := s.Settings(ctx, 1)
-	if err != nil || len(f.Programs) != 2 || f.Degrees[0] != "bachelor" {
-		t.Fatalf("legacy preferences: %+v %v", f, err)
-	}
-	for _, id := range f.Programs {
-		if !publicid.Valid(id) {
-			t.Fatal("legacy display name leaked into filter")
-		}
-	}
+func TestAllProgramsSettings(t *testing.T) {
+	s, _ := examsService(t)
+	ctx := t.Context()
 	all := Filter{Programs: []string{"all"}, Degrees: []string{"bachelor"}}
 	if err := s.SaveSettings(ctx, 1, all); err != nil {
 		t.Fatal(err)

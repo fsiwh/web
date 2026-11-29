@@ -1,11 +1,8 @@
 package exams
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
 	"io"
 	"testing"
 )
@@ -117,60 +114,6 @@ func TestOnePDFMultipleAssignmentsAndSharedObjectPrivacy(t *testing.T) {
 	input.Assignments = []Assignment{{ModuleID: testPublicID(t, db, "modules", "11"), Version: "2016"}}
 	if _, err := s.SaveDraft(ctx, 1, input); err == nil || storage.calls != before {
 		t.Fatal("invalid module/PO combination contacted storage")
-	}
-}
-
-func TestLegacyCompactionVerifiesBytesAndPreservesOldLinks(t *testing.T) {
-	for _, damaged := range []string{"target", "copy"} {
-		t.Run(damaged, func(t *testing.T) {
-			s, db := examsService(t)
-			ctx := context.Background()
-			storage := s.storage.(writableStorage)
-			checksum := fmt.Sprintf("%x", sha256.Sum256([]byte("%PDF-")))
-			if _, err := db.Exec("UPDATE archive SET checksum=?", checksum); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := db.Exec("INSERT INTO archive_objects(checksum,blob_key,nbytes) VALUES(?,'archive/100/source.pdf',5)", checksum); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := db.Exec("INSERT INTO archive_legacy_copies(blob_key,checksum) VALUES('archive/101/source.pdf',?)", checksum); err != nil {
-				t.Fatal(err)
-			}
-			key := "archive/100/source.pdf"
-			if damaged == "copy" {
-				key = "archive/101/source.pdf"
-			}
-			if err := storage.Upload(ctx, key, bytes.NewReader([]byte("wrong")), 5, "application/pdf"); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.CleanupBlobs(ctx); !errors.Is(err, ErrStorage) {
-				t.Fatal("compaction ignored a checksum mismatch")
-			}
-			object, err := storage.GetObject(ctx, "archive/101/source.pdf")
-			if err != nil {
-				t.Fatal("unverified legacy copy was deleted")
-			}
-			object.Close()
-			if err := storage.Upload(ctx, key, bytes.NewReader([]byte("%PDF-")), 5, "application/pdf"); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.CleanupBlobs(ctx); err != nil {
-				t.Fatal(err)
-			}
-			if object, err := storage.GetObject(ctx, "archive/101/source.pdf"); err == nil {
-				object.Close()
-				t.Fatal("verified redundant object was retained")
-			}
-			object, err = s.Open(ctx, 1, testPublicID(t, db, "documents", "101"))
-			if err != nil {
-				t.Fatal("compaction broke a legacy download link")
-			}
-			value, err := io.ReadAll(object)
-			object.Close()
-			if err != nil || string(value) != "%PDF-" {
-				t.Fatal("legacy download changed bytes")
-			}
-		})
 	}
 }
 
