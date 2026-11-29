@@ -310,19 +310,6 @@ type Organizations struct {
 	Name string `json:"name"`
 }
 
-type PeopleState struct {
-	ID int64 `json:"id"`
-}
-
-type Person struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Email      string `json:"email"`
-	UserID     *int64 `json:"user_id"`
-	Position   int64  `json:"position"`
-	PublicName string `json:"public_name"`
-}
-
 type Program struct {
 	ID        int64   `json:"id"`
 	Name      string  `json:"name"`
@@ -407,12 +394,6 @@ type RegulationDocument struct {
 	Sha256     string `json:"sha256"`
 	Nbytes     int64  `json:"nbytes"`
 	ImportedAt string `json:"imported_at"`
-}
-
-type ResponsibilityMember struct {
-	ResponsibilityID string `json:"responsibility_id"`
-	PersonID         string `json:"person_id"`
-	Position         int64  `json:"position"`
 }
 
 type Session struct {

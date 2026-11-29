@@ -131,4 +131,3 @@ func eventFormDate(r *http.Request) string {
 	}
 	return day + "." + month + "." + year
 }
-

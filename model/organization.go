@@ -105,10 +105,15 @@ func clone(d OrganizationDetails) OrganizationDetails {
 	return d
 }
 
-func (s *OrganizationStore) Current() OrganizationDetails { s.mu.RLock(); defer s.mu.RUnlock(); return clone(s.details) }
+func (s *OrganizationStore) Current() OrganizationDetails {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return clone(s.details)
+}
 
-func (s *OrganizationStore) Read(ctx context.Context) (OrganizationDetails, error) { return LoadOrganization(ctx, s.db) }
-
+func (s *OrganizationStore) Read(ctx context.Context) (OrganizationDetails, error) {
+	return LoadOrganization(ctx, s.db)
+}
 
 func (s *OrganizationStore) Save(ctx context.Context, user int64, d OrganizationDetails) (map[string]string, error) {
 	s.mu.Lock()

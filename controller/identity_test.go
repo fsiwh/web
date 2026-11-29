@@ -2,10 +2,8 @@ package controller
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -64,17 +62,6 @@ func persistentServices(t *testing.T, db *sql.DB, storage model.Storage) Service
 	if _, err = db.Exec(`INSERT INTO organization(id,data) VALUES(1,?) ON CONFLICT(id) DO NOTHING`, string(content)); err != nil {
 		t.Fatal(err)
 	}
-	for _, record := range []struct {
-		year int
-		date string
-	}{{2030, "2030-04-05"}, {2029, "2029-03-04"}, {2028, ""}} {
-		file := fmt.Sprintf("%d-example.pdf", record.year)
-		data := historicalTestPDF(file)
-		digest := fmt.Sprintf("%x", sha256.Sum256(data))
-		sources, _ := json.Marshal([]string{file})
-		fixtureExec(t, db, `INSERT INTO historical_meeting_documents(file,year,number,date,kind,note,bytes,sha256,sources,blob_key) VALUES(?,?,1,?,'Einladung','',?,?,?,?) ON CONFLICT(file) DO NOTHING`, file, record.year, record.date, len(data), digest, string(sources), "meetings/historical/"+digest)
-		publicRef(t, db, "historical_documents", file)
-	}
 	if _, err = db.Exec(`INSERT OR IGNORE INTO users(id,name,email,password,public_email,role) VALUES(800,'Example Chair','chair@example.org','!','chair@example.org','editor'); INSERT OR IGNORE INTO functions(id,group_name,title,email,position) VALUES('1','board','Vorsitz','chair@example.org',0),('6','departments','Öffentlichkeit','public@example.org',1); INSERT OR IGNORE INTO user_functions(function_id,user_id,position) VALUES('1',800,0)`); err != nil {
 		t.Fatal(err)
 	}
@@ -90,8 +77,6 @@ func persistentServices(t *testing.T, db *sql.DB, storage model.Storage) Service
 	}
 	return Services{Models: models, Audit: audit.NewStore(db)}
 }
-
-func historicalTestPDF(file string) []byte { return []byte("%PDF-1.4\n" + file + "\n%%EOF") }
 
 func TestPersistentLoginAuthorizationAndLogout(t *testing.T) {
 	b, db := identityBrowser(t)

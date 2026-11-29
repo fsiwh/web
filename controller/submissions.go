@@ -319,4 +319,3 @@ func (c *Handler) UploadExams(w http.ResponseWriter, r *http.Request) {
 	}
 	c.renderStatus(w, "upload", false, page, status)
 }
-

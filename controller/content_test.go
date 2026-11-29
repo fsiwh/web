@@ -53,30 +53,33 @@ func TestMeetingInitialSaveFailureCanRetry(t *testing.T) {
 	}
 }
 
-func TestMeetingDocuments(t *testing.T) {
-	c, db := testApplication(t)
+func TestMeetingDocumentsAndYears(t *testing.T) {
+	c, _ := testApplication(t)
 	s := contentSession(t, c, 900)
-	objects := testobjects.New()
-	var err error
-	c.meetings, err = model.NewMeetings(db, objects)
-	must(t, err)
-	records, err := c.meetings.AllContext(t.Context())
-	if err != nil || len(records) == 0 || len(records[0].Documents) == 0 {
-		t.Fatalf("missing historical document: %v", err)
+	for _, pub := range []model.Publication{
+		{ID: "m-2030", Owner: "900", Date: "2030-04-05", Number: 1, Kind: "Einladung", Filename: "2030.pdf", Data: []byte("%PDF-1.4\n2030\n%%EOF")},
+		{ID: "m-2029", Owner: "900", Date: "2029-03-04", Number: 1, Kind: "Einladung", Filename: "2029.pdf", Data: []byte("%PDF-1.4\n2029\n%%EOF")},
+	} {
+		must(t, c.meetings.SaveContext(t.Context(), pub))
+		must(t, c.meetings.PublishContext(t.Context(), pub.ID, pub.Owner))
 	}
-	doc := records[0].Documents[0]
-	pdf := historicalTestPDF(doc.File)
-	must(t, objects.Upload(t.Context(), "meetings/historical/"+doc.SHA256, bytes.NewReader(pdf), int64(len(pdf)), "application/pdf"))
-	path := documentView(doc).URL()
+	ref, err := c.meetings.PublicID(t.Context(), "m-2030")
+	must(t, err)
+	path := "/documents/" + ref
 	for _, method := range []string{"GET", "HEAD"} {
 		w := contentRequest(c, method, path, nil, nil)
 		if w.Code != 303 || w.Header().Get("Location") != "/login" || w.Header().Get("Cache-Control") != "private, no-store" {
-			t.Errorf("historical PDF without login: %s %d %v", method, w.Code, w.Header())
+			t.Errorf("meeting PDF without login: %s %d %v", method, w.Code, w.Header())
 		}
 	}
-	w := contentRequest(c, "GET", path, s, nil)
-	if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), pdf) || w.Header().Get("Content-Type") != "application/pdf" || w.Header().Get("Cache-Control") != "private, no-store" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
-		t.Fatalf("historical PDF download: %d %v", w.Code, w.Header())
+	for _, tc := range []struct {
+		query, want string
+		status      int
+	}{{"", "05.04.2030", 200}, {"?year=2029", "04.03.2029", 200}, {"?year=1999", "", 404}, {"?year=invalid", "", 404}} {
+		w := contentRequest(c, "GET", "/meetings"+tc.query, s, nil)
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
+			t.Errorf("year %q: %d, want %d and %q", tc.query, w.Code, tc.status, tc.want)
+		}
 	}
 }
 
@@ -98,19 +101,5 @@ func TestMeetingDraftUsesStableAccountOwner(t *testing.T) {
 	expectHTTP(t, contentForm(c, check, owner, map[string][]string{"csrf": {owner.CSRF}}), 303, headerIs("Location", "/admin/meetings"))
 	if w := contentRequest(c, "GET", path, other, nil); w.Code != 200 || !bytes.Equal(w.Body.Bytes(), p.Data) {
 		t.Fatalf("published PDF unavailable to another account: %d", w.Code)
-	}
-}
-
-func TestMeetingYears(t *testing.T) {
-	c, _ := testApplication(t)
-	s := contentSession(t, c, 900)
-	for _, tc := range []struct {
-		query, want string
-		status      int
-	}{{"", "05.04.2030", 200}, {"?year=2029", "04.03.2029", 200}, {"?year=1999", "", 404}, {"?year=invalid", "", 404}} {
-		w := contentRequest(c, "GET", "/meetings"+tc.query, s, nil)
-		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
-			t.Errorf("year %q: %d, want %d and %q", tc.query, w.Code, tc.status, tc.want)
-		}
 	}
 }

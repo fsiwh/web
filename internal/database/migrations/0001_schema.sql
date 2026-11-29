@@ -336,7 +336,7 @@ CREATE TABLE "programs" (
 
 CREATE TABLE "program_versions"(
     program_id INTEGER NOT NULL REFERENCES programs(id) ON DELETE RESTRICT,
-    name INTEGER NOT NULL CHECK("name" BETWEEN 1000 AND 9999),
+    name TEXT NOT NULL CHECK(length(name) = 4 AND name GLOB '[0-9][0-9][0-9][0-9]'),
     PRIMARY KEY (program_id, name)
 ) STRICT;
 
@@ -345,7 +345,7 @@ CREATE TABLE "archive"(
     group_id     INTEGER NOT NULL,
     user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     module_id    INTEGER NOT NULL REFERENCES modules(id) ON DELETE RESTRICT,
-    version INTEGER NOT NULL CHECK("version" BETWEEN 1000 AND 9999), -- PO version 
+    version      TEXT NOT NULL CHECK(length(version) = 4 AND version GLOB '[0-9][0-9][0-9][0-9]'),
     exam_date    TEXT NOT NULL,
     comment      TEXT,
     edit_version INTEGER NOT NULL DEFAULT 1,
@@ -362,7 +362,7 @@ CREATE TABLE "archive"(
 CREATE TABLE "archive_assignments"(
     archive_id INTEGER NOT NULL REFERENCES archive(id) ON DELETE CASCADE,
     module_id INTEGER NOT NULL REFERENCES modules(id) ON DELETE RESTRICT,
-    version INTEGER NOT NULL CHECK("version" BETWEEN 1000 AND 9999),
+    version TEXT NOT NULL CHECK(length(version) = 4 AND version GLOB '[0-9][0-9][0-9][0-9]'),
     PRIMARY KEY(archive_id,module_id,version)
 ) STRICT;
 

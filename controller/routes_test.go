@@ -176,7 +176,7 @@ func TestCanonicalMetadataAllowlist(t *testing.T) {
 }
 
 func TestMeetingYearCanonicalAndEmptyCatalogue(t *testing.T) {
-	c, db := testApplication(t)
+	c, _ := testApplication(t)
 	for _, path := range []string{"/meetings", "/meetings?year=2029"} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			w := contentRequest(c, method, path, nil, nil)
@@ -184,7 +184,9 @@ func TestMeetingYearCanonicalAndEmptyCatalogue(t *testing.T) {
 		}
 	}
 	s := contentSession(t, c, 900)
-	expectHTTP(t, contentRequest(c, "GET", "/meetings?year=2029", s, nil), 200, hasText(`rel="canonical" href="/meetings?year=2029"`))
-	fixtureExec(t, db, `DELETE FROM historical_meeting_documents`)
 	expectHTTP(t, contentRequest(c, "GET", "/meetings", s, nil), 200)
+	pub := model.Publication{ID: "m-2029", Owner: "900", Date: "2029-03-04", Number: 1, Kind: "Einladung", Filename: "2029.pdf", Data: []byte("%PDF-1.4\n2029\n%%EOF")}
+	must(t, c.meetings.SaveContext(t.Context(), pub))
+	must(t, c.meetings.PublishContext(t.Context(), pub.ID, pub.Owner))
+	expectHTTP(t, contentRequest(c, "GET", "/meetings?year=2029", s, nil), 200, hasText(`rel="canonical" href="/meetings?year=2029"`))
 }

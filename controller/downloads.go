@@ -31,20 +31,10 @@ func (c *Handler) downloadError(w http.ResponseWriter, r *http.Request, err erro
 	}
 }
 
-func (c *Handler) HistoricalDocument(w http.ResponseWriter, r *http.Request) {
-	object, err := c.meetings.HistoricalDocumentByID(r.Context(), r.PathValue("id"))
-	if err != nil {
-		c.downloadError(w, r, err, "Die Datei konnte nicht geladen werden.")
-		return
-	}
-	defer object.Close()
-	servePDF(w, r, object, "dokument.pdf")
-}
-
 func (c *Handler) Document(w http.ResponseWriter, r *http.Request) {
 	internal, err := c.meetings.ResolvePublicID(r.Context(), r.PathValue("id"))
 	if errors.Is(err, sql.ErrNoRows) {
-		c.HistoricalDocument(w, r)
+		http.NotFound(w, r)
 		return
 	}
 	if err != nil {
@@ -112,7 +102,7 @@ func (c *Handler) CalendarCover(w http.ResponseWriter, r *http.Request) {
 	c.serveMediaObject(w, r, object)
 }
 
-func (c *Handler) MediaFile(w http.ResponseWriter, r *http.Request) { c.mediaImageFile(w, r, false) }
+func (c *Handler) MediaFile(w http.ResponseWriter, r *http.Request)  { c.mediaImageFile(w, r, false) }
 func (c *Handler) AlbumCover(w http.ResponseWriter, r *http.Request) { c.mediaImageFile(w, r, true) }
 
 func (c *Handler) mediaImageFile(w http.ResponseWriter, r *http.Request, cover bool) {

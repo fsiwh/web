@@ -248,11 +248,6 @@ type smtpCapture struct {
 	message  []byte
 }
 
-func captureEmail(t *testing.T, org *model.OrganizationStore, send func(*Sender) error) []byte {
-	t.Helper()
-	return captureSMTP(t, org, send).message
-}
-
 func captureSMTP(t *testing.T, org *model.OrganizationStore, send func(*Sender) error) smtpCapture {
 	t.Helper()
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})

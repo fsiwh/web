@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/database"
@@ -207,4 +208,156 @@ func TestInvitationPromotionRevokesExistingSessions(t *testing.T) {
 	}
 }
 
+func TestSessionTimeoutsAndRememberedPrivileges(t *testing.T) {
+	s, db := testService(t)
+	ctx := t.Context()
+	execFixture(t, db, `INSERT INTO users(id,email,name,password,role,active,verified) VALUES(42,'test@council.example.invalid','Test','unused','user',1,1)`)
+	for _, role := range []string{"user", "editor", "admin"} {
+		t.Run(role, func(t *testing.T) {
+			execFixture(t, db, "UPDATE users SET role=? WHERE id=42", role)
+			remembered, err := s.CreateLoginSession(ctx, 42, true)
+			mustSucceed(t, err)
+			if role == "user" {
+				if !remembered.Remembered || !remembered.IdleExpires.IsZero() || time.Until(remembered.Expires) < 13*24*time.Hour {
+					t.Fatal("ordinary remembered login not persisted")
+				}
+				execFixture(t, db, "UPDATE users SET role='admin' WHERE id=42")
+				if loaded, err := s.Session(ctx, remembered.ID); err != nil || loaded != nil {
+					t.Fatal("remembered login acquired elevated privileges", err)
+				}
+			} else if remembered.Remembered || remembered.IdleExpires.IsZero() || time.Until(remembered.Expires) > 8*time.Hour {
+				t.Fatal("privileged login can be remembered")
+			}
+		})
+	}
+	session, err := s.CreateSession(ctx, 42)
+	mustSucceed(t, err)
+	near := FormatUTC(time.Now().Add(time.Minute))
+	execFixture(t, db, "UPDATE web_sessions SET idle_expires_at=? WHERE id=?", near, digest(session.ID))
+	loaded, err := s.Session(ctx, session.ID)
+	if err != nil || loaded == nil {
+		t.Fatal("live session rejected", err)
+	}
+	var after string
+	if err := db.QueryRow("SELECT idle_expires_at FROM web_sessions WHERE id=?", digest(session.ID)).Scan(&after); err != nil || after != near {
+		t.Fatal("status lookup extended inactivity", err)
+	}
+	mustSucceed(t, s.TouchSession(ctx, loaded))
+	if time.Until(loaded.IdleExpires) < 29*time.Minute || !loaded.Expires.Equal(session.Expires) {
+		t.Fatal("activity did not renew idle timeout or changed absolute timeout")
+	}
+	execFixture(t, db, "UPDATE web_sessions SET expires_at=?,idle_expires_at=? WHERE id=?", near, near, digest(session.ID))
+	loaded, err = s.Session(ctx, session.ID)
+	if err != nil || loaded == nil {
+		t.Fatal(err)
+	}
+	if err := s.TouchSession(ctx, loaded); err != nil || !loaded.Deadline().Equal(loaded.Expires) {
+		t.Fatal("absolute timeout was extended", err)
+	}
+	execFixture(t, db, "UPDATE web_sessions SET idle_expires_at='2000-01-01T00:00:00Z' WHERE id=?", digest(session.ID))
+	if err := s.TouchSession(ctx, loaded); err == nil {
+		t.Fatal("expired idle session revived")
+	}
+	if current, err := s.Session(ctx, session.ID); err != nil || current != nil {
+		t.Fatal("expired idle session accepted", err)
+	}
+}
 
+func TestConcurrentVerificationConsumersAreSingleUse(t *testing.T) {
+	s, db := testService(t)
+	preferenceUser(t, db)
+	if _, err := db.Exec("UPDATE users SET verified=0 WHERE id=42"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := s.queueToken(ctx, tx, 42, "old@students.example.invalid", "Example", "verify"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	value := queuedToken(t, db, "verify")
+	var path string
+	if err := db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	otherDB, err := database.NewConnection(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer otherDB.Close()
+	other := NewUsers(otherDB, "https://example.org", s.Domains())
+	start := make(chan struct{})
+	finished := make(chan error, 2)
+	for _, service := range []*Users{s, other} {
+		go func() { <-start; finished <- service.ConsumeToken(ctx, value, "verify", "") }()
+	}
+	close(start)
+	successes, rejected := 0, 0
+	for range 2 {
+		select {
+		case err := <-finished:
+			if err == nil {
+				successes++
+			} else if errors.Is(err, ErrToken) {
+				rejected++
+			} else {
+				t.Fatalf("concurrent consumption returned a database failure: %v", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("token consumers did not finish")
+		}
+	}
+	if successes != 1 || rejected != 1 {
+		t.Fatalf("consumption was not single-use: successes=%d rejected=%d", successes, rejected)
+	}
+	var verified, tokens int
+	if err := db.QueryRow("SELECT verified FROM users WHERE id=42").Scan(&verified); err != nil || verified != 1 {
+		t.Fatal("account not verified", verified, err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM user_tokens").Scan(&tokens); err != nil || tokens != 0 {
+		t.Fatal("consumed token retained", tokens, err)
+	}
+}
+
+func TestAccountSQLInputsCannotSelectOrModifyAnotherUser(t *testing.T) {
+	s, db := testService(t)
+	preferenceUser(t, db)
+	if _, err := db.Exec(`INSERT INTO users(id,email,name,password,role,active,verified) VALUES(43,'admin@council.example.invalid','Administrator','hash','admin',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, payload := range []string{"' OR 1=1 --", "x'; DROP TABLE users; --", "x\x00' OR '1'='1", "＇ OR 1=1 --"} {
+		if _, err := database.New(db).GetUserByEmail(ctx, payload); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("SQL-looking lookup was not treated as data: %q: %v", payload, err)
+		}
+		err := s.ChangeName(ctx, 42, payload)
+		if NameError(payload) != "" {
+			if err == nil {
+				t.Fatal("invalid name accepted")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal("bound value failed to round-trip", err)
+		}
+		var name, role string
+		if err := db.QueryRow("SELECT name,role FROM users WHERE id=42").Scan(&name, &role); err != nil || name != payload || role != "user" {
+			t.Fatal("input changed SQL semantics", name, role, err)
+		}
+	}
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM users").Scan(&count); err != nil || count != 2 {
+		t.Fatal("input damaged account table", count, err)
+	}
+	var name, role string
+	if err := db.QueryRow("SELECT name,role FROM users WHERE id=43").Scan(&name, &role); err != nil || name != "Administrator" || role != "admin" {
+		t.Fatal("input modified another account", name, role, err)
+	}
+}

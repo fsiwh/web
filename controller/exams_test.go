@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,13 +12,6 @@ import (
 	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/internal/testobjects"
 )
-
-func examInternalID(t *testing.T, db *sql.DB, namespace, id string) string {
-	t.Helper()
-	value, err := publicid.Resolve(context.Background(), db, namespace, id)
-	must(t, err)
-	return value
-}
 
 func TestExamsFilterRetainsStableValuesAndExplicitAll(t *testing.T) {
 	program := publicid.New()

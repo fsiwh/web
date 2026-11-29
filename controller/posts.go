@@ -228,7 +228,6 @@ func postsUser(w http.ResponseWriter) int64 {
 	return 0
 }
 
-
 func (c *Handler) Comment(w http.ResponseWriter, r *http.Request) {
 	comment, err := c.posts.SaveComment(r.Context(), postsUser(w), r.PathValue("post"), r.PathValue("comment"), r.PostForm.Get("text"))
 	if err != nil {
