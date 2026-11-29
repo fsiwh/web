@@ -14,7 +14,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	"github.com/fachschaftinformatik/web/internal/config"
 	"github.com/fachschaftinformatik/web/storage"
@@ -74,22 +73,6 @@ func (c *Client) CheckBucket(ctx context.Context) error {
 	return err
 }
 
-func (c *Client) EnsureBucket(ctx context.Context) error {
-	_, err := c.s3.HeadBucket(ctx, &awss3.HeadBucketInput{Bucket: aws.String(c.bucket)})
-	if err == nil {
-		return nil
-	}
-	if !hasCode(err, "NotFound", "NoSuchBucket") {
-		return err
-	}
-	input := &awss3.CreateBucketInput{Bucket: aws.String(c.bucket)}
-	if region := c.s3.Options().Region; region != "us-east-1" {
-		input.CreateBucketConfiguration = &types.CreateBucketConfiguration{LocationConstraint: types.BucketLocationConstraint(region)}
-	}
-	_, err = c.s3.CreateBucket(ctx, input)
-	return err
-}
-
 func (c *Client) Upload(ctx context.Context, key string, reader io.Reader, size int64, contentType string) error {
 	if err := validateKey(key); err != nil {
 		return err
@@ -133,20 +116,6 @@ func (c *Client) Delete(ctx context.Context, key string) error {
 		return err
 	}
 	_, err := c.s3.DeleteObject(ctx, &awss3.DeleteObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(key)})
-	return err
-}
-
-func (c *Client) CopyObject(ctx context.Context, srcKey, dstKey string) error {
-	if err := validateKey(srcKey); err != nil {
-		return err
-	}
-	if err := validateKey(dstKey); err != nil {
-		return err
-	}
-	_, err := c.s3.CopyObject(ctx, &awss3.CopyObjectInput{
-		Bucket: aws.String(c.bucket), Key: aws.String(dstKey),
-		CopySource: aws.String(strings.ReplaceAll(url.QueryEscape(c.bucket+"/"+srcKey), "+", "%20")),
-	})
 	return err
 }
 
