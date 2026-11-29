@@ -29,8 +29,8 @@ addresses such as
 `person@example.invalid` in tests. See the [test suite assessment](testing.md)
 for guidance on which layer to test.
 
-Use clear English names in code and [URLs](urls.md) and consistent German terms
-in the UI. Follow [Effective Go](https://go.dev/doc/effective_go#names) and run
+Use clear English names in code, lowercase English URL paths, and consistent
+German terms in the UI. Follow [Effective Go](https://go.dev/doc/effective_go#names) and run
 `go fmt ./...`. Keep comments short and reserve them for non-obvious constraints.
 Use separate lines instead of semicolons to join shell commands.
 

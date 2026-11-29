@@ -1,8 +1,8 @@
 # Temporary proxy redirects
 
-This is the redirect inventory for the [target URL convention](urls.md), reviewed
-against the current route registrations, controller dispatch, URL builders and
-templates on 2026-10-18. It is a deployment plan, not active proxy configuration.
+This redirect inventory was reviewed against the route registrations, controller
+dispatch, URL builders and templates on 2026-10-18. It is a deployment plan, not
+active proxy configuration.
 The application migration and proxy rollout are separate work.
 
 The proxy owns compatibility. The new application exposes canonical routes only.
