@@ -16,6 +16,7 @@ import (
 
 	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/testdb"
+	"github.com/fachschaftinformatik/web/internal/testdb/fixture"
 	"github.com/fachschaftinformatik/web/model/organization"
 )
 
@@ -40,7 +41,7 @@ func TestEmailPreviews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO organization(id,data) VALUES(1,?)`, string(details)); err != nil {
+	if err := fixture.New(db).SeedOrganizationDetails(t.Context(), string(details)); err != nil {
 		t.Fatal(err)
 	}
 	org, err := organization.NewStore(context.Background(), db)

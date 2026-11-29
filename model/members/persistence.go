@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/model/users"
 )
@@ -114,6 +115,10 @@ func (s *Store) ResolvePublicID(ctx context.Context, value string) (string, erro
 }
 
 func (s *Store) InviteAccount(ctx context.Context, identity *users.Service, name, email, role string, functions []string) (map[string]string, error) {
+	return s.inviteAccount(ctx, identity, name, email, role, functions, (*database.Queries).AssignMember)
+}
+
+func (s *Store) inviteAccount(ctx context.Context, identity *users.Service, name, email, role string, functions []string, assign func(*database.Queries, context.Context, database.AssignMemberParams) error) (map[string]string, error) {
 	fields := map[string]string{}
 	name = strings.TrimSpace(name)
 	if message := users.NameError(name); message != "" {
@@ -138,6 +143,7 @@ func (s *Store) InviteAccount(ctx context.Context, identity *users.Service, name
 		return nil, err
 	}
 	defer tx.Rollback()
+	q := database.New(tx)
 	var ids []string
 	for _, value := range functions {
 		id, err := publicid.Resolve(ctx, tx, "roles", value)
@@ -147,8 +153,8 @@ func (s *Store) InviteAccount(ctx context.Context, identity *users.Service, name
 			}
 			return nil, err
 		}
-		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM functions WHERE id=?)`, id).Scan(&exists); err != nil {
+		exists, err := q.FunctionExists(ctx, id)
+		if err != nil {
 			return nil, err
 		}
 		if !exists {
@@ -164,7 +170,7 @@ func (s *Store) InviteAccount(ctx context.Context, identity *users.Service, name
 		return nil, err
 	}
 	for position, id := range ids {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO user_functions(user_id,function_id,position) VALUES(?,?,?) ON CONFLICT DO NOTHING`, user.ID, id, position); err != nil {
+		if err := assign(q, ctx, database.AssignMemberParams{UserID: user.ID, FunctionID: id, Position: int64(position)}); err != nil {
 			return nil, err
 		}
 	}

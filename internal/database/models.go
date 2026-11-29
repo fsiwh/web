@@ -199,6 +199,15 @@ type Event struct {
 	DeletedAt *string `json:"deleted_at"`
 }
 
+type Function struct {
+	ID             string `json:"id"`
+	GroupName      string `json:"group_name"`
+	Title          string `json:"title"`
+	Email          string `json:"email"`
+	Position       int64  `json:"position"`
+	OrganizationID int64  `json:"organization_id"`
+}
+
 type GlobalConfig struct {
 	ID             int64  `json:"id"`
 	OfficeOccupied int64  `json:"office_occupied"`
@@ -360,14 +369,6 @@ type RegulationDocument struct {
 	ImportedAt string `json:"imported_at"`
 }
 
-type Responsibility struct {
-	ID        string `json:"id"`
-	GroupName string `json:"group_name"`
-	Title     string `json:"title"`
-	Email     string `json:"email"`
-	Position  int64  `json:"position"`
-}
-
 type ResponsibilityMember struct {
 	ResponsibilityID string `json:"responsibility_id"`
 	PersonID         string `json:"person_id"`
@@ -433,6 +434,12 @@ type UserArchivePreference struct {
 	Programs string `json:"programs"`
 	Degrees  string `json:"degrees"`
 	Versions string `json:"versions"`
+}
+
+type UserFunction struct {
+	UserID     int64  `json:"user_id"`
+	FunctionID string `json:"function_id"`
+	Position   int64  `json:"position"`
 }
 
 type UserToken struct {
