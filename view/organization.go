@@ -2,18 +2,12 @@ package view
 
 import (
 	"strings"
+
+	"github.com/fachschaftinformatik/web/model"
 )
 
-type Link struct{ Title, URL string }
-type Organization struct {
-	Name, FormalName, ShortName, Institution             string
-	City, Street, PostalCode, Country, Office            string
-	ContactEmail, ChairRole, PublicityRole, LegalUpdated string
-	HostingName, HostingURL, PrivacyURL                  string
-	SupervisionName, SupervisionURL                      string
-	PrivacyAuthorityName, PrivacyAuthorityURL            string
-	SocialLinks, ElectionLinks, RegulationLinks          []Link
-}
+type Link = model.Link
+type Organization = model.OrganizationDetails
 
 type OrganizationSettingsSection struct{ ID, Title, Description string }
 

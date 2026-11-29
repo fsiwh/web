@@ -75,6 +75,18 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 	return i, err
 }
 
+const getEditorialRole = `-- name: GetEditorialRole :one
+SELECT role FROM users WHERE id = ?1 AND active = 1 AND verified = 1 AND deleted_at IS NULL
+  AND role IN ('admin', 'editor')
+`
+
+func (q *Queries) GetEditorialRole(ctx context.Context, userID int64) (string, error) {
+	row := q.db.QueryRowContext(ctx, getEditorialRole, userID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const getUser = `-- name: GetUser :one
 SELECT id, email, name, password, role, active, verified, verified_at, verification_token, program_id, theme, private, avatar_url, created_at, updated_at, deleted_at, password_reset_token, password_reset_expires, public_email, public_name, invitation_pending
 FROM users

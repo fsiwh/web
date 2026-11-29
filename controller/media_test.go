@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fachschaftinformatik/web/model/media"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/storage"
 )
 
@@ -46,19 +46,15 @@ func liveMediaHandler(t *testing.T, objects storage.Provider) (*Handler, *sql.DB
 INSERT INTO events (id,title,created_at,deleted_at) VALUES (10,'Live Album','2026-01-01T00:00:00Z',NULL),(20,'Other Album','2025-01-01T00:00:00Z',NULL),(30,'Deleted Album','2027-01-01T00:00:00Z','2027-02-01T00:00:00Z');
 INSERT INTO media(id,event_id,user_id,title,description,access_key,mime_type,nbytes,created_at,deleted_at) VALUES (101,10,900,'Live Title','Real alt','101','image/jpeg',11,'2026-01-01T00:00:00Z',NULL),(102,10,900,'Hidden','Hidden','102','image/jpeg',11,'2026-01-01T00:00:00Z','2026-02-01T00:00:00Z'),(103,30,900,'Hidden','Hidden','103','image/jpeg',11,'2026-01-01T00:00:00Z',NULL),(104,10,900,'Unsafe','Unsafe','104','image/svg+xml',11,'2026-01-01T00:00:00Z',NULL);
 UPDATE events SET cover_path='events/' || id || '/cover/source' WHERE id IN (10,30);`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.media = media.NewService(db, objects)
+	must(t, err)
+	c.media = model.NewMedia(db, objects)
 	return c, db
 }
 
 func TestLiveMediaPaginationAndViewer(t *testing.T) {
 	c, db := liveMediaHandler(t, nil)
 	for id := 110; id < 180; id++ {
-		if _, err := db.Exec(`INSERT INTO media(id,event_id,user_id,title,access_key,mime_type,nbytes,created_at,homepage_visible) VALUES (?,10,900,?,?,'image/jpeg',11,'2025-01-01T00:00:00Z',1)`, id, "Bild "+strconv.Itoa(id), strconv.Itoa(id)); err != nil {
-			t.Fatal(err)
-		}
+		fixtureExec(t, db, `INSERT INTO media(id,event_id,user_id,title,access_key,mime_type,nbytes,created_at,homepage_visible) VALUES (?,10,900,?,?,'image/jpeg',11,'2025-01-01T00:00:00Z',1)`, id, "Bild "+strconv.Itoa(id), strconv.Itoa(id))
 	}
 	seedPublicRefs(t, db)
 	album := "/media/albums/" + publicRef(t, db, "albums", "10")
@@ -113,9 +109,7 @@ func TestMediaDownloadHeaders(t *testing.T) {
 			if w := contentRequest(c, "GET", image+"/original", nil, nil, "Range", "bytes=2-5"); w.Code != 206 || w.Body.String() != "age " {
 				t.Errorf("original range: %d %q", w.Code, w.Body.String())
 			}
-			if w := contentRequest(c, "GET", image+"/400", nil, nil, "Range", "bytes=100-"); w.Code != 416 {
-				t.Errorf("unsatisfiable range: %d", w.Code)
-			}
+			expectHTTP(t, contentRequest(c, "GET", image+"/400", nil, nil, "Range", "bytes=100-"), 416)
 		})
 	}
 }
@@ -134,14 +128,8 @@ func TestMediaDownloadVisibilityAndErrors(t *testing.T) {
 		"/media/albums/" + publicRef(t, db, "albums", "30") + "/cover/400":      404,
 		"/media/albums/" + publicRef(t, db, "albums", "10") + "/cover/original": 404,
 	} {
-		if w := contentRequest(c, http.MethodGet, path, nil, nil); w.Code != want {
-			t.Errorf("%s: status %d, want %d", path, w.Code, want)
-		}
+		expectHTTP(t, contentRequest(c, http.MethodGet, path, nil, nil), want)
 	}
-	if _, err := db.Exec("UPDATE media SET deleted_at='2026-10-31T13:00:00Z' WHERE id=101"); err != nil {
-		t.Fatal(err)
-	}
-	if w := contentRequest(c, "GET", image+"/400", nil, nil, "If-None-Match", `"photo-v1"`); w.Code != 404 || w.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("deleted image remained cacheable: %d %v", w.Code, w.Header())
-	}
+	fixtureExec(t, db, "UPDATE media SET deleted_at='2026-10-31T13:00:00Z' WHERE id=101")
+	expectHTTP(t, contentRequest(c, "GET", image+"/400", nil, nil, "If-None-Match", `"photo-v1"`), 404, headerIs("Cache-Control", "no-store"))
 }

@@ -1,4 +1,3 @@
-{{ define "sidebar" }}{{ end }}
 {{ define "content" }}
   <p class="govuk-body-l">
     Wir vertreten deine Interessen im Informatikstudium, helfen bei Fragen und organisieren Veranstaltungen.
@@ -11,53 +10,9 @@
   </p>
   <hr class="govuk-section-break govuk-section-break--l govuk-section-break--visible" />
   <div class="app-community-cards">
-    <section class="app-community-card" aria-labelledby="about-team">
-      <img
-        class="app-community-card__image"
-        src="/assets/community/discuss-and-give-feedback.svg"
-        alt=""
-        width="320"
-        height="180"
-        loading="lazy"
-      />
-      <h2 class="govuk-heading-m" id="about-team"><a class="govuk-link" href="/team">Mitglieder</a></h2>
-      <p class="govuk-body">
-        Wer kümmert sich um welches Thema? Finde deine Ansprechpersonen und ihre
-        Kontaktmöglichkeiten.
-      </p>
-    </section>
-    <section class="app-community-card" aria-labelledby="about-meetings">
-      <img
-        class="app-community-card__image"
-        src="/assets/community/share-your-examples-and-research.svg"
-        alt=""
-        width="320"
-        height="180"
-        loading="lazy"
-      />
-      <h2 class="govuk-heading-m" id="about-meetings">
-        <a class="govuk-link" href="/meetings">Sitzungen und Protokolle</a>
-      </h2>
-      <p class="govuk-body">
-        Informiere dich über Sitzungstermine und die Arbeit der Fachschaftsvertretung.
-      </p>
-    </section>
-    <section class="app-community-card" aria-labelledby="about-elections">
-      <img
-        class="app-community-card__image"
-        src="/assets/community/propose-a-change-to-pages.svg"
-        alt=""
-        width="320"
-        height="180"
-        loading="lazy"
-      />
-      <h2 class="govuk-heading-m" id="about-elections">
-        <a class="govuk-link" href="/elections">Wahlen</a>
-      </h2>
-      <p class="govuk-body">
-        Entscheide mit, wer dich vertritt, oder kandidiere selbst für die Fachschaftsvertretung.
-      </p>
-    </section>
+    {{ template "about-card" (card "discuss-and-give-feedback.svg" 320 180 "Mitglieder" "Wer kümmert sich um welches Thema? Finde deine Ansprechpersonen und ihre Kontaktmöglichkeiten." "/team" "" "about-team") }}
+    {{ template "about-card" (card "share-your-examples-and-research.svg" 320 180 "Sitzungen und Protokolle" "Informiere dich über Sitzungstermine und die Arbeit der Fachschaftsvertretung." "/meetings" "" "about-meetings") }}
+    {{ template "about-card" (card "propose-a-change-to-pages.svg" 320 180 "Wahlen" "Entscheide mit, wer dich vertritt, oder kandidiere selbst für die Fachschaftsvertretung." "/elections" "" "about-elections") }}
   </div>
   <hr class="govuk-section-break govuk-section-break--l govuk-section-break--visible" />
   <h2 class="govuk-heading-m">

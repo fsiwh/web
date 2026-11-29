@@ -9,7 +9,7 @@ import (
 
 	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/users"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
@@ -49,16 +49,10 @@ func (c *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	status := http.StatusOK
 	if r.Method == http.MethodPost {
-		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-		if err := r.ParseForm(); err != nil {
-			c.pageError(w, "Das Formular konnte nicht gelesen werden. Lade die Seite neu und versuche es noch einmal.", http.StatusBadRequest)
-			return
-		}
 		data.Forgot.Email = strings.TrimSpace(r.PostForm.Get("email"))
 		data.Forgot.EmailError = c.identity.EmailError(data.Forgot.Email)
 		if data.Forgot.EmailError != "" {
 			audit.Audit(r.Context(), "account.password_reset_requested", "invalid_email", 0)
-			data.DocumentTitle = "Fehler: Passwort vergessen"
 			status = http.StatusUnprocessableEntity
 		} else {
 			if err := c.identity.RequestReset(r.Context(), data.Forgot.Email); err != nil {
@@ -72,32 +66,6 @@ func (c *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 
 	}
 	c.renderStatus(w, "forgot", false, data, status)
-}
-
-func (c *Handler) ResendInvitation(w http.ResponseWriter, r *http.Request) {
-	internal, err := c.members.ResolvePublicID(r.Context(), r.PathValue("id"))
-	if errors.Is(err, sql.ErrNoRows) {
-		c.notFound(w, r)
-		return
-	}
-	if err != nil {
-		c.serverError(w, err)
-		return
-	}
-	queued, err := c.members.Resend(r.Context(), c.identity, internal)
-	if errors.Is(err, sql.ErrNoRows) {
-		c.notFound(w, r)
-		return
-	}
-	if err != nil {
-		c.serverError(w, err)
-		return
-	}
-	target := urls.AdminMembersPath
-	if queued {
-		flash(w, "Die Einladung wurde zum Versand vorgemerkt.")
-	}
-	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 func (c *Handler) Invitation(w http.ResponseWriter, r *http.Request) {
@@ -116,41 +84,33 @@ func (c *Handler) Invitation(w http.ResponseWriter, r *http.Request) {
 	}
 	invitation, err := c.identity.Invitation(r.Context(), form.Value)
 	status := http.StatusOK
-	if errors.Is(err, users.ErrToken) {
+	switch {
+	case errors.Is(err, model.ErrToken):
 		form.Error = err.Error()
 		status = http.StatusUnprocessableEntity
-	} else {
-		if err != nil {
-			c.serverError(w, err)
-			return
-		} else {
-			form.Name, form.Email = invitation.Name, invitation.Email
-			if r.Method == http.MethodPost {
-				password := r.PostForm.Get("password")
-				form.PasswordError = users.PasswordError(password)
-				if form.PasswordError == "" {
-					err := c.identity.AcceptInvitation(r.Context(), form.Value, password)
-					if errors.Is(err, users.ErrToken) {
-						form.Error = err.Error()
-					} else {
-						if err != nil {
-							c.serverError(w, err)
-							return
-						} else {
-							flash(w, "invitation-accepted")
-							http.Redirect(w, r, urls.AcceptInvitationPath, http.StatusSeeOther)
-							return
-						}
-					}
-				}
-				if form.Error != "" || form.PasswordError != "" {
-					status = http.StatusUnprocessableEntity
+	case err != nil:
+		c.serverError(w, err)
+		return
+	default:
+		form.Name, form.Email = invitation.Name, invitation.Email
+		if r.Method == http.MethodPost {
+			status = http.StatusUnprocessableEntity
+			password := r.PostForm.Get("password")
+			if form.PasswordError = model.PasswordError(password); form.PasswordError == "" {
+				err := c.identity.AcceptInvitation(r.Context(), form.Value, password)
+				switch {
+				case errors.Is(err, model.ErrToken):
+					form.Error = err.Error()
+				case err != nil:
+					c.serverError(w, err)
+					return
+				default:
+					flash(w, "invitation-accepted")
+					http.Redirect(w, r, urls.AcceptInvitationPath, http.StatusSeeOther)
+					return
 				}
 			}
 		}
-	}
-	if status != http.StatusOK {
-		page.DocumentTitle = "Fehler: Einladung annehmen"
 	}
 	c.renderStatus(w, "invite", false, page, status)
 }
@@ -160,11 +120,6 @@ func (c *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	data := view.Page{Title: "Anmelden", Active: "login"}
 	status := http.StatusOK
 	if r.Method == http.MethodPost {
-		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-		if err := r.ParseForm(); err != nil {
-			c.pageError(w, "Das Formular konnte nicht gelesen werden. Lade die Seite neu und versuche es noch einmal.", http.StatusBadRequest)
-			return
-		}
 		data.Login.Email = strings.TrimSpace(r.PostForm.Get("email"))
 		data.Login.Remember = r.PostForm.Get("remember") == "yes"
 
@@ -174,17 +129,15 @@ func (c *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		}
 		if data.Login.EmailError != "" || data.Login.PasswordError != "" {
 			audit.Audit(r.Context(), "account.login", "invalid_form", 0)
-			data.DocumentTitle = "Fehler: Anmelden"
 			status = http.StatusUnprocessableEntity
 		} else {
 			userID, err := c.identity.Login(r.Context(), data.Login.Email, r.PostForm.Get("password"))
 			if err != nil {
-				if !errors.Is(err, users.ErrCredentials) && !errors.Is(err, users.ErrInactive) && !errors.Is(err, users.ErrUnverified) {
+				if !errors.Is(err, model.ErrCredentials) && !errors.Is(err, model.ErrInactive) && !errors.Is(err, model.ErrUnverified) {
 					c.serverError(w, err)
 					return
 				}
 				data.Login.PasswordError = err.Error()
-				data.DocumentTitle = "Fehler: Anmelden"
 				status = http.StatusUnprocessableEntity
 			} else {
 				response := w.(*sessionResponse)
@@ -200,12 +153,8 @@ func (c *Handler) Login(w http.ResponseWriter, r *http.Request) {
 				c.setSessionCookie(w, r, s)
 				response.session = s
 				target := urls.HomePath
-				if s.CanAdmin() {
+				if s.CanReview() {
 					target = urls.AdminPath
-				} else {
-					if s.CanReview() {
-						target = urls.AdminPath
-					}
 				}
 				http.Redirect(w, r, target, http.StatusSeeOther)
 				return
@@ -225,7 +174,7 @@ func (c *Handler) Register(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	programs, err := c.identity.Programs(r.Context())
-	data.Register.Programs = mapRecords(programs, programView)
+	data.Register.Programs = programs
 	if err != nil {
 		c.serverError(w, err)
 		return
@@ -238,11 +187,6 @@ func (c *Handler) Register(w http.ResponseWriter, r *http.Request) {
 
 	status := http.StatusOK
 	if r.Method == http.MethodPost {
-		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-		if err := r.ParseForm(); err != nil {
-			c.pageError(w, "Das Formular konnte nicht gelesen werden. Lade die Seite neu und versuche es noch einmal.", http.StatusBadRequest)
-			return
-		}
 		form := &data.Register
 		form.Name = strings.TrimSpace(r.PostForm.Get("name"))
 		form.Email = strings.TrimSpace(r.PostForm.Get("email"))
@@ -259,7 +203,7 @@ func (c *Handler) Register(w http.ResponseWriter, r *http.Request) {
 			if form.Degree != "bachelor" && form.Degree != "master" {
 				form.DegreeError = "Bitte wähle deinen Abschluss aus."
 			} else if form.ProgramError == "" {
-				if _, err := c.identity.RegistrationQualification(r.Context(), form.ProgramID, form.Degree); errors.Is(err, users.ErrQualification) {
+				if _, err := c.identity.RegistrationQualification(r.Context(), form.ProgramID, form.Degree); errors.Is(err, model.ErrQualification) {
 					form.DegreeError = "Dieser Abschluss wird für den gewählten Studiengang nicht angeboten."
 				} else if err != nil {
 					c.serverError(w, err)
@@ -268,7 +212,7 @@ func (c *Handler) Register(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if form.Version != "" && form.ProgramError == "" && form.DegreeError == "" {
-			if err := c.identity.RegistrationVersion(r.Context(), form.ProgramID, form.Degree, form.Version); errors.Is(err, users.ErrProgramVersion) {
+			if err := c.identity.RegistrationVersion(r.Context(), form.ProgramID, form.Degree, form.Version); errors.Is(err, model.ErrProgramVersion) {
 				form.VersionError = err.Error()
 			} else if err != nil {
 				c.serverError(w, err)
@@ -278,23 +222,20 @@ func (c *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		form.NameError, form.EmailError, form.PasswordError = c.identity.RegistrationErrors(form.Name, form.Email, r.PostForm.Get("password"))
 		if form.NameError != "" || form.EmailError != "" || form.PasswordError != "" || form.ProgramError != "" || form.DegreeError != "" || form.VersionError != "" {
 			audit.Audit(r.Context(), "account.register", "invalid_form", 0)
-			data.DocumentTitle = "Fehler: Konto erstellen"
 			status = http.StatusUnprocessableEntity
 		} else {
 			err := c.identity.Register(r.Context(), form.Name, form.Email, r.PostForm.Get("password"), form.ProgramID, form.Degree, form.Version)
-			if errors.Is(err, users.ErrEmailExists) {
+			switch {
+			case errors.Is(err, model.ErrEmailExists):
 				form.EmailError = err.Error()
-				data.DocumentTitle = "Fehler: Konto erstellen"
 				status = http.StatusUnprocessableEntity
-			} else {
-				if err != nil {
-					c.serverError(w, err)
-					return
-				} else {
-					flash(w, "registration-submitted")
-					http.Redirect(w, r, urls.RegisterPath, http.StatusSeeOther)
-					return
-				}
+			case err != nil:
+				c.serverError(w, err)
+				return
+			default:
+				flash(w, "registration-submitted")
+				http.Redirect(w, r, urls.RegisterPath, http.StatusSeeOther)
+				return
 			}
 		}
 
@@ -324,26 +265,24 @@ func (c *Handler) Token(w http.ResponseWriter, r *http.Request) {
 		page.Token.Value = r.PostForm.Get("token")
 		password := r.PostForm.Get("password")
 		if kind == "reset" {
-			page.Token.Error = users.PasswordError(password)
+			page.Token.Error = model.PasswordError(password)
 		}
 		if page.Token.Error == "" {
 			err := c.identity.ConsumeToken(r.Context(), page.Token.Value, kind, password)
-			if errors.Is(err, users.ErrToken) || errors.Is(err, users.ErrEmailExists) {
+			switch {
+			case errors.Is(err, model.ErrToken), errors.Is(err, model.ErrEmailExists):
 				page.Token.Error = err.Error()
-			} else {
-				if err != nil {
-					c.serverError(w, err)
-					return
-				} else {
-					flash(w, "account-token-"+kind)
-					http.Redirect(w, r, r.URL.Path, http.StatusSeeOther)
-					return
-				}
+			case err != nil:
+				c.serverError(w, err)
+				return
+			default:
+				flash(w, "account-token-"+kind)
+				http.Redirect(w, r, r.URL.Path, http.StatusSeeOther)
+				return
 			}
 		}
 		if page.Token.Error != "" {
 			status = http.StatusUnprocessableEntity
-			page.DocumentTitle = "Fehler: " + title
 		}
 	}
 	c.renderStatus(w, "token", false, page, status)

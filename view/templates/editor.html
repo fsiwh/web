@@ -1,17 +1,7 @@
-{{ define "sidebar" }}{{ end }}
 {{ define "content" }}
   {{ with .Editor }}
     {{ if .Errors }}
-      <div class="govuk-error-summary" data-module="govuk-error-summary">
-        <div role="alert">
-          <h2 class="govuk-error-summary__title">Es gibt ein Problem</h2>
-          <div class="govuk-error-summary__body">
-            <ul class="govuk-list govuk-error-summary__list">
-              {{ range .Errors }}<li><a href="#{{ .Field }}">{{ .Message }}</a></li>{{ end }}
-            </ul>
-          </div>
-        </div>
-      </div>
+      {{ template "field-error-summary" .Problems }}
     {{ end }}
     {{ if .Unavailable }}
       <div
@@ -39,24 +29,8 @@
       {{ if .Event }}enctype="multipart/form-data"{{ end }}
       novalidate
     >
-      <input type="hidden" name="csrf" value="{{ $.CSRF }}" />
-      <div class="govuk-form-group {{ if .Error "title" }}govuk-form-group--error{{ end }}">
-        <label class="govuk-label govuk-label--s" for="title">Titel</label>
-        <div class="govuk-hint" id="title-hint">Fasse kurz zusammen, worum es geht.</div>
-        {{ if .Error "title" }}
-          <p class="govuk-error-message" id="title-error">
-            <span class="govuk-visually-hidden">Fehler:</span> {{ .Error "title" }}
-          </p>
-        {{ end }}
-        <input
-          class="govuk-input {{ if .Error "title" }}govuk-input--error{{ end }}"
-          id="title"
-          name="title"
-          value="{{ .Draft.Title }}"
-          aria-describedby="title-hint{{ if .Error "title" }}title-error{{ end }}"
-          {{ if .Error "title" }}aria-invalid="true"{{ end }}
-        />
-      </div>
+      {{ template "csrf-input" $.CSRF }}
+      {{ template "input-field" (((inputField "title" "Titel" "" "" .Draft.Title (.Error "title")).WithHint "Fasse kurz zusammen, worum es geht.").WithClasses "govuk-label--s" "") }}
       <div class="govuk-form-group {{ if .Error "body" }}govuk-form-group--error{{ end }}">
         <label class="govuk-label govuk-label--s" for="body">Text</label>
         <div class="govuk-hint" id="body-hint">
@@ -101,128 +75,14 @@
               <option value="h2">Überschrift 2</option>
               <option value="h3">Überschrift 3</option>
             </select>
-            <button
-              class="govuk-button govuk-button--secondary"
-              type="button"
-              data-editor-command="Bold"
-              aria-label="Fett"
-              aria-pressed="false"
-              title="Fett"
-              tabindex="-1"
-            >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="3"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <path d="M7 4h6a4 4 0 0 1 0 8H7V4Zm0 8h7a4 4 0 0 1 0 8H7v-8Z" />
-              </svg>
-            </button>
-            <button
-              class="govuk-button govuk-button--secondary"
-              type="button"
-              data-editor-command="Italic"
-              aria-label="Kursiv"
-              aria-pressed="false"
-              title="Kursiv"
-              tabindex="-1"
-            >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2.5"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <path d="M10 4h9M5 20h9M15 4 9 20" />
-              </svg>
-            </button>
-            <button
-              class="govuk-button govuk-button--secondary"
-              type="button"
-              data-editor-command="InsertUnorderedList"
-              aria-label="Aufzählung"
-              aria-pressed="false"
-              title="Aufzählung"
-              tabindex="-1"
-            >
-              <img src="/assets/icons/bullet-list.svg" width="20" height="20" alt="" />
-            </button>
-            <button
-              class="govuk-button govuk-button--secondary"
-              type="button"
-              data-editor-command="InsertOrderedList"
-              aria-label="Nummerierte Liste"
-              aria-pressed="false"
-              title="Nummerierte Liste"
-              tabindex="-1"
-            >
-              <img src="/assets/icons/ordered-list.svg" width="20" height="20" alt="" />
-            </button>
-            <button
-              class="govuk-button govuk-button--secondary"
-              type="button"
-              data-editor-command="quote"
-              aria-label="Zitat"
-              aria-pressed="false"
-              title="Zitat"
-              tabindex="-1"
-            >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <path
-                  d="M3 5h7v8H6c0 3 1 4 3 5v2c-5-1-6-4-6-8V5Zm11 0h7v8h-4c0 3 1 4 3 5v2c-5-1-6-4-6-8V5Z"
-                />
-              </svg>
-            </button>
-            <button
-              class="govuk-button govuk-button--secondary"
-              type="button"
-              data-editor-command="link"
-              aria-label="Link einfügen oder bearbeiten"
-              aria-controls="editor-link-panel"
-              aria-expanded="false"
-              title="Link einfügen oder bearbeiten"
-              tabindex="-1"
-            >
-              <img src="/assets/icons/link.svg" width="20" height="20" alt="" />
-            </button>
-            <button
-              class="govuk-button govuk-button--secondary"
-              type="button"
-              data-editor-command="Undo"
-              aria-label="Rückgängig"
-              aria-disabled="true"
-              title="Rückgängig"
-              tabindex="-1"
-            >
-              <img src="/assets/icons/undo.svg" width="20" height="20" alt="" />
-            </button>
-            <button
-              class="govuk-button govuk-button--secondary"
-              type="button"
-              data-editor-command="Redo"
-              aria-label="Wiederholen"
-              aria-disabled="true"
-              title="Wiederholen"
-              tabindex="-1"
-            >
-              <img src="/assets/icons/redo.svg" width="20" height="20" alt="" />
-            </button>
+            {{ template "editor-toolbar-button" (editorButton "Bold" "Fett" "" "M7 4h6a4 4 0 0 1 0 8H7V4Zm0 8h7a4 4 0 0 1 0 8H7v-8Z" "3") }}
+            {{ template "editor-toolbar-button" (editorButton "Italic" "Kursiv" "" "M10 4h9M5 20h9M15 4 9 20" "2.5") }}
+            {{ template "editor-toolbar-button" (editorButton "InsertUnorderedList" "Aufzählung" "bullet-list.svg" "" "") }}
+            {{ template "editor-toolbar-button" (editorButton "InsertOrderedList" "Nummerierte Liste" "ordered-list.svg" "" "") }}
+            {{ template "editor-toolbar-button" (editorButton "quote" "Zitat" "" "M3 5h7v8H6c0 3 1 4 3 5v2c-5-1-6-4-6-8V5Zm11 0h7v8h-4c0 3 1 4 3 5v2c-5-1-6-4-6-8V5Z" "") }}
+            {{ template "editor-toolbar-button" (editorButton "link" "Link einfügen oder bearbeiten" "link.svg" "" "") }}
+            {{ template "editor-toolbar-button" (editorButton "Undo" "Rückgängig" "undo.svg" "" "") }}
+            {{ template "editor-toolbar-button" (editorButton "Redo" "Wiederholen" "redo.svg" "" "") }}
           </div>
           <div class="app-editor-link-panel" id="editor-link-panel" hidden>
             <fieldset class="govuk-fieldset">
@@ -283,97 +143,8 @@
       {{ if .Event }}
         <fieldset class="govuk-fieldset govuk-!-margin-bottom-6">
           <legend class="govuk-fieldset__legend govuk-fieldset__legend--m">Termin und Ort</legend>
-          <div class="govuk-form-group {{ if .Error "date" }}govuk-form-group--error{{ end }}">
-            <fieldset
-              class="govuk-fieldset"
-              role="group"
-              aria-describedby="date-hint{{ if .Error "date" }}{{ " date-error" }}{{ end }}"
-            >
-              <legend class="govuk-fieldset__legend">Datum (optional)</legend>
-              <div class="govuk-hint" id="date-hint">Zum Beispiel 30 1 2027</div>
-              {{ if .Error "date" }}
-                <p class="govuk-error-message" id="date-error">
-                  <span class="govuk-visually-hidden">Fehler:</span> {{ .Error "date" }}
-                </p>
-              {{ end }}
-              <div class="govuk-date-input" id="date">
-                <div class="govuk-date-input__item">
-                  <div class="govuk-form-group">
-                    <label class="govuk-label govuk-date-input__label" for="date-day">Tag</label>
-                    <input
-                      class="govuk-input govuk-date-input__input govuk-input--width-2 {{ if .Error "date" }}
-                        govuk-input--error
-                      {{ end }}"
-                      id="date-day"
-                      name="date-day"
-                      type="text"
-                      inputmode="numeric"
-                      value="{{ .DateDay }}"
-                      {{ if .Error "date" }}aria-invalid="true"{{ end }}
-                    />
-                  </div>
-                </div>
-                <div class="govuk-date-input__item">
-                  <div class="govuk-form-group">
-                    <label class="govuk-label govuk-date-input__label" for="date-month"
-                      >Monat</label
-                    >
-                    <input
-                      class="govuk-input govuk-date-input__input govuk-input--width-2 {{ if .Error "date" }}
-                        govuk-input--error
-                      {{ end }}"
-                      id="date-month"
-                      name="date-month"
-                      type="text"
-                      inputmode="numeric"
-                      value="{{ .DateMonth }}"
-                      {{ if .Error "date" }}aria-invalid="true"{{ end }}
-                    />
-                  </div>
-                </div>
-                <div class="govuk-date-input__item">
-                  <div class="govuk-form-group">
-                    <label class="govuk-label govuk-date-input__label" for="date-year">Jahr</label>
-                    <input
-                      class="govuk-input govuk-date-input__input govuk-input--width-4 {{ if .Error "date" }}
-                        govuk-input--error
-                      {{ end }}"
-                      id="date-year"
-                      name="date-year"
-                      type="text"
-                      inputmode="numeric"
-                      value="{{ .DateYear }}"
-                      {{ if .Error "date" }}aria-invalid="true"{{ end }}
-                    />
-                  </div>
-                </div>
-              </div>
-            </fieldset>
-          </div>
-          <div class="govuk-form-group {{ if .Error "time" }}govuk-form-group--error{{ end }}">
-            <label class="govuk-label" for="time">Uhrzeit (optional)</label>
-            <div class="govuk-hint" id="time-hint">
-              Im 24-Stunden-Format, zum Beispiel 17:00. Ortszeit Berlin. Eine Uhrzeit benötigt ein
-              Datum.
-            </div>
-            {{ if .Error "time" }}
-              <p class="govuk-error-message" id="time-error">
-                <span class="govuk-visually-hidden">Fehler:</span> {{ .Error "time" }}
-              </p>
-            {{ end }}
-            <input
-              class="govuk-input govuk-input--width-5 {{ if .Error "time" }}
-                govuk-input--error
-              {{ end }}"
-              id="time"
-              name="time"
-              type="text"
-              spellcheck="false"
-              value="{{ .Draft.Time }}"
-              aria-describedby="time-hint{{ if .Error "time" }}{{ " time-error" }}{{ end }}"
-              {{ if .Error "time" }}aria-invalid="true"{{ end }}
-            />
-          </div>
+          {{ template "date-field" .DateControl }}
+          {{ template "input-field" ((((inputField "time" "Uhrzeit (optional)" "text" "" .Draft.Time (.Error "time")).WithHint "Im 24-Stunden-Format, zum Beispiel 17:00. Ortszeit Berlin. Eine Uhrzeit benötigt ein Datum.").WithClasses "" "govuk-input--width-5").WithoutSpellcheck) }}
           <div class="govuk-form-group">
             <label class="govuk-label" for="location">Ort (optional)</label
             ><input
@@ -468,4 +239,21 @@
       </section>
     {{ end }}
   {{ end }}
+{{ end }}
+
+{{ define "editor-toolbar-button" }}
+  <button class="govuk-button govuk-button--secondary" type="button" data-editor-command="{{ .Command }}"
+    aria-label="{{ .Label }}" title="{{ .Label }}" tabindex="-1"
+    {{ if eq .Command "link" }}aria-controls="editor-link-panel" aria-expanded="false"
+    {{ else if or (eq .Command "Undo") (eq .Command "Redo") }}aria-disabled="true"
+    {{ else }}aria-pressed="false"{{ end }}>
+    {{ if .Image }}
+      <img src="/assets/icons/{{ .Image }}" width="20" height="20" alt="" />
+    {{ else }}
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false"
+        {{ if .Stroke }}fill="none" stroke="currentColor" stroke-width="{{ .Stroke }}"{{ else }}fill="currentColor"{{ end }}>
+        <path d="{{ .Path }}" />
+      </svg>
+    {{ end }}
+  </button>
 {{ end }}

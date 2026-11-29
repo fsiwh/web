@@ -78,7 +78,7 @@
         "commands": ["node .github/renovate/update-locks.mjs --go"],
         "installTools": { "nix": {}, "golang": {} },
         "executionMode": "branch",
-        "fileFilters": ["flake.nix", "flake.lock", "go.mod", "go.sum", "tools/go.mod", "tools/go.sum", "internal/database/**", ".github/release/bun.lock"]
+        "fileFilters": ["flake.nix", "flake.lock", "go.mod", "go.sum", "tools/go.mod", "tools/go.sum", "internal/database/**", "internal/publicid/registry/**", "internal/testdb/fixture/**", ".github/release/bun.lock"]
       }
     },
     {

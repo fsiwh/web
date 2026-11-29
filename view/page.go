@@ -41,6 +41,27 @@ type Breadcrumb struct {
 	Title, URL string
 }
 
+type navigationLink struct {
+	Title, URL, Current string
+}
+
+func navItem(title, url string, active, nested bool) navigationLink {
+	current := "false"
+	if active {
+		current = "page"
+		if nested {
+			current = "true"
+		}
+	}
+	return navigationLink{title, url, current}
+}
+
+var footerLinks = []Breadcrumb{
+	{"Impressum", "/legal"}, {"Barrierefreiheit", "/accessibility"},
+	{"Seitenübersicht", "/sitemap"}, {"Datenschutz", "/privacy"},
+	{"Cookies", "/cookies"}, {"Kontakt", "/contact"},
+}
+
 func (p Page) Breadcrumbs() []Breadcrumb {
 	if p.Active == "home" {
 		return nil
@@ -153,8 +174,6 @@ type Page struct {
 	Submission                                                      *SubmissionPage
 	SubmissionList                                                  SubmissionListPage
 	Invite                                                          InvitationPage
-	UserID                                                          int64
-	Role                                                            string
 	CSRF                                                            string
 	SessionDeadline, SessionAbsolute, SessionNow                    int64
 	Admin                                                           *AdminPage

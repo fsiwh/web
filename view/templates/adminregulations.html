@@ -1,42 +1,11 @@
 {{ define "admin-regulations" }}
-  <form action="/admin/regulations" method="get" class="govuk-!-margin-bottom-6">
-    <div class="govuk-form-group govuk-!-margin-bottom-3">
-      <label class="govuk-label" for="regulation-search">Studiengang oder PO</label>
-      <input class="govuk-input" id="regulation-search" name="search" type="search" value="{{ .Query }}" />
-    </div>
-    <div class="app-user-filters">
-      <div class="govuk-form-group">
-        <label class="govuk-label" for="regulation-program">Studiengang</label>
-        <select class="govuk-select" id="regulation-program" name="program">
-          <option value="">Alle</option>
-          {{ range .RegulationProgramOptions }}<option value="{{ .Value }}" {{ if .Selected }}selected{{ end }}>{{ .Label }}</option>{{ end }}
-        </select>
-      </div>
-      <div class="govuk-form-group">
-        <label class="govuk-label" for="regulation-degree">Abschluss</label>
-        <select class="govuk-select" id="regulation-degree" name="degree">
-          <option value="">Alle</option>
-          <option value="bachelor" {{ if eq .RegulationDegree "bachelor" }}selected{{ end }}>Bachelor</option>
-          <option value="master" {{ if eq .RegulationDegree "master" }}selected{{ end }}>Master</option>
-        </select>
-      </div>
-      <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit">Anwenden</button>
-    </div>
-    {{ if .RegulationFiltersActive }}<p class="govuk-body govuk-!-margin-top-3 govuk-!-margin-bottom-0"><a class="govuk-link" href="/admin/regulations">Suche und Filter zurücksetzen</a></p>{{ end }}
-  </form>
+  {{ template "admin-list-filters" . }}
   <h2 class="govuk-heading-m">{{ .Total }} {{ if eq .Total 1 }}Prüfungsordnung{{ else }}Prüfungsordnungen{{ end }} gefunden</h2>
   {{ if .Regulations }}
     <table class="govuk-table app-admin-table app-exams-upload-table" role="table">
       <caption class="govuk-visually-hidden">Prüfungsordnungen und Modulhandbücher</caption>
       <colgroup><col class="app-admin-regulations__version" /><col class="app-admin-regulations__program" /><col class="app-admin-regulations__degree" /><col class="app-admin-regulations__documents" /></colgroup>
-      <thead class="govuk-table__head" role="rowgroup">
-        <tr class="govuk-table__row" role="row">
-          <th class="govuk-table__header" scope="col" role="columnheader">PO</th>
-          <th class="govuk-table__header" scope="col" role="columnheader">Studiengang</th>
-          <th class="govuk-table__header" scope="col" role="columnheader">Abschluss</th>
-          <th class="govuk-table__header" scope="col" role="columnheader">Dokumente</th>
-        </tr>
-      </thead>
+      {{ template "table-head" (tableHead true "" "PO" "Studiengang" "Abschluss" "Dokumente") }}
       <tbody class="govuk-table__body" role="rowgroup">
         {{ range .Regulations }}
           <tr class="govuk-table__row" role="row">

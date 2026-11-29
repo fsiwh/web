@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/fachschaftinformatik/web/model/exams"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
@@ -20,7 +20,7 @@ func (c *Handler) AdminStudyPrograms(w http.ResponseWriter, r *http.Request, a *
 		a.ProgramDegree = degree
 	}
 	page, ok := directory.Filter(a.Query, a.ProgramDegree, a.Page)
-	if !c.validPageRange(w, r, page.Total, exams.StudyProgramsPerPage) {
+	if !c.validPageRange(w, r, page.Total, model.StudyProgramsPerPage) {
 		return
 	}
 	if !ok {
@@ -31,7 +31,7 @@ func (c *Handler) AdminStudyPrograms(w http.ResponseWriter, r *http.Request, a *
 	for _, program := range page.Programs {
 		row := view.AdminStudyProgram{Name: program.Name, Modules: program.Modules}
 		for _, degree := range program.Degrees {
-			row.Degrees = append(row.Degrees, exams.DegreeLabel(degree))
+			row.Degrees = append(row.Degrees, model.DegreeLabel(degree))
 		}
 		a.StudyPrograms = append(a.StudyPrograms, row)
 	}

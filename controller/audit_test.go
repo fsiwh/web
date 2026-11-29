@@ -20,16 +20,10 @@ func TestAccountAuditCorrelatesRequestsWithoutLeakingSecrets(t *testing.T) {
 	const email = "private-student@students.example.invalid"
 	const password = "private student password"
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO users(id,email,name,password,role,active,verified) VALUES(1442,?,'Student',?,'user',1,1)`, email, string(hash)); err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
+	fixtureExec(t, db, `INSERT INTO users(id,email,name,password,role,active,verified) VALUES(1442,?,'Student',?,'user',1,1)`, email, string(hash))
 	session, err := handler.identity.CreateSession(context.Background(), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	var logs bytes.Buffer
 	ctx := audit.WithLogger(context.Background(), slog.New(slog.NewJSONHandler(&logs, nil)))
 	ctx = audit.WithRecorder(ctx, audit.NewStore(db))
@@ -51,9 +45,7 @@ func TestAccountAuditCorrelatesRequestsWithoutLeakingSecrets(t *testing.T) {
 	decoder := json.NewDecoder(strings.NewReader(logs.String()))
 	for decoder.More() {
 		var record map[string]any
-		if err := decoder.Decode(&record); err != nil {
-			t.Fatal(err)
-		}
+		must(t, decoder.Decode(&record))
 		if record["request_id"] != requestID || record["route"] != "POST /login" || record["user_id"] != float64(1442) {
 			t.Fatalf("missing request or account correlation: %v", record)
 		}
@@ -65,9 +57,7 @@ func TestAccountAuditCorrelatesRequestsWithoutLeakingSecrets(t *testing.T) {
 		}
 	}
 	var stored string
-	if err := db.QueryRow(`SELECT json_group_array(json_object('event',event,'details',details,'route',route,'request_id',request_id)) FROM audit_events`).Scan(&stored); err != nil {
-		t.Fatal(err)
-	}
+	must(t, db.QueryRow(`SELECT json_group_array(json_object('event',event,'details',details,'route',route,'request_id',request_id)) FROM audit_events`).Scan(&stored))
 	var count int
 	if err := db.QueryRow(`SELECT count(*) FROM audit_events WHERE request_id=?`, requestID).Scan(&count); err != nil || count != 3 {
 		t.Fatal("request audit was not persisted", err)
@@ -103,9 +93,7 @@ func TestCSRFAuditIncludesRejectedOutcomeWithoutFormData(t *testing.T) {
 func TestAdminRecoveryAuditDistinguishesActorFromAccount(t *testing.T) {
 	handler, db := testApplication(t)
 	session, err := handler.identity.CreateSession(context.Background(), 900)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	var logs bytes.Buffer
 	ctx := audit.WithLogger(context.Background(), slog.New(slog.NewJSONHandler(&logs, nil)))
 	form := url.Values{"csrf": {session.CSRF}}
@@ -122,9 +110,7 @@ func TestAdminRecoveryAuditDistinguishesActorFromAccount(t *testing.T) {
 	decoder := json.NewDecoder(strings.NewReader(logs.String()))
 	for decoder.More() {
 		var record map[string]any
-		if err := decoder.Decode(&record); err != nil {
-			t.Fatal(err)
-		}
+		must(t, decoder.Decode(&record))
 		if record["event"] == "account.password_reset_requested" {
 			found = true
 			if record["actor_user_id"] != float64(900) || record["user_id"] != float64(42) {

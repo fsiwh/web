@@ -5,7 +5,7 @@ import (
 	"slices"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/members"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
@@ -14,7 +14,7 @@ func (c *Handler) InviteUser(w http.ResponseWriter, r *http.Request) {
 		c.serverError(w, err)
 		return
 	}
-	var functions []members.MemberRole
+	var functions []model.MemberRole
 	for _, kind := range []string{"board", "departments", "project"} {
 		for _, f := range c.members.Roles(kind) {
 			if f.OrganizationID == 1 {
@@ -36,7 +36,7 @@ func (c *Handler) InviteUser(w http.ResponseWriter, r *http.Request) {
 	fields := map[string]string{}
 	validRole := role == "editor" || role == "admin"
 	validKind := kind == "board" || kind == "departments" || kind == "project"
-	var available []members.MemberRole
+	var available []model.MemberRole
 	for _, f := range functions {
 		if f.Group == kind {
 			available = append(available, f)
@@ -44,7 +44,7 @@ func (c *Handler) InviteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	validAssignments := len(assigned) > 0
 	for _, id := range assigned {
-		if !slices.ContainsFunc(functions, func(f members.MemberRole) bool { return f.PublicID == id }) {
+		if !slices.ContainsFunc(functions, func(f model.MemberRole) bool { return f.PublicID == id }) {
 			validAssignments = false
 		}
 	}
@@ -81,7 +81,7 @@ func (c *Handler) InviteUser(w http.ResponseWriter, r *http.Request) {
 					fields["functions"] = "Wähle mindestens eine Funktion aus."
 				}
 				for _, id := range selected {
-					if !slices.ContainsFunc(available, func(f members.MemberRole) bool { return f.PublicID == id }) {
+					if !slices.ContainsFunc(available, func(f model.MemberRole) bool { return f.PublicID == id }) {
 						fields["functions"] = "Wähle Funktionen der gewählten Art aus."
 					}
 				}

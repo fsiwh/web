@@ -10,7 +10,7 @@ import (
 	"github.com/fachschaftinformatik/web/internal/content"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/events"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
@@ -23,7 +23,7 @@ func (c *Handler) Events(w http.ResponseWriter, r *http.Request) {
 	if id := r.PathValue("event"); id != "" {
 		event, err := c.events.Lookup(r.Context(), id)
 		if err != nil {
-			c.eventError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
 		page.Detail = ptr(eventView(event))
@@ -35,7 +35,7 @@ func (c *Handler) Events(w http.ResponseWriter, r *http.Request) {
 		c.serverError(w, err)
 		return
 	}
-	upcoming, past := events.Group(records, time.Now())
+	upcoming, past := model.GroupEvents(records, time.Now())
 	if !c.validPageRange(w, r, total, eventsPageSize) {
 		return
 	}
@@ -54,7 +54,7 @@ func (c *Handler) EditEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := c.events.CanPublish(r.Context(), user); err != nil {
-		c.eventError(w, r, err)
+		c.handleError(w, r, err)
 		return
 	}
 	id := r.PathValue("event")
@@ -63,7 +63,7 @@ func (c *Handler) EditEvent(w http.ResponseWriter, r *http.Request) {
 	if id != "" {
 		event, err := c.events.Lookup(r.Context(), id)
 		if err != nil {
-			c.eventError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
 		editor.Editing = true
@@ -77,20 +77,6 @@ func (c *Handler) EditEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	status := http.StatusOK
 	if r.Method == http.MethodPost {
-		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
-		var err error
-		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-			err = r.ParseMultipartForm(1 << 20)
-			if r.MultipartForm != nil {
-				defer r.MultipartForm.RemoveAll()
-			}
-		} else {
-			err = r.ParseForm()
-		}
-		if err != nil {
-			c.pageError(w, "Das Formular konnte nicht gelesen werden. Das Titelbild darf höchstens 6 MB groß sein.", http.StatusBadRequest)
-			return
-		}
 		editor.Draft = view.EditorDraft{Type: "event", Title: r.PostForm.Get("title"), Body: r.PostForm.Get("body"), Date: eventFormDate(r), Time: r.PostForm.Get("time"), Location: r.PostForm.Get("location")}
 		editor.RichBody = content.PlainRichText(editor.Draft.Body)
 		if r.PostForm.Has("rich_body") {
@@ -98,30 +84,30 @@ func (c *Handler) EditEvent(w http.ResponseWriter, r *http.Request) {
 			editor.Draft.Body = content.RichTextVisible(editor.RichBody)
 		}
 		editor.CoverAlt = r.PostForm.Get("cover_alt")
-		cover := events.CoverUpload{Alt: editor.CoverAlt, Remove: r.PostForm.Get("remove_cover") == "1"}
+		cover := model.CoverUpload{Alt: editor.CoverAlt, Remove: r.PostForm.Get("remove_cover") == "1"}
 		file, _, err := r.FormFile("cover")
 		if err == nil {
-			cover.Data, err = io.ReadAll(io.LimitReader(file, events.MaxCoverBytes+1))
+			cover.Data, err = io.ReadAll(io.LimitReader(file, model.MaxCoverBytes+1))
 			file.Close()
 		}
 		if err != nil && !errors.Is(err, http.ErrMissingFile) && !errors.Is(err, http.ErrNotMultipart) {
 			editor.Errors = append(editor.Errors, content.FieldError{Field: "cover", Message: "Das Titelbild konnte nicht gelesen werden."})
 		}
 		if len(editor.Errors) == 0 {
-			event, err := c.events.Save(r.Context(), user, id, events.Draft{Title: editor.Draft.Title, Body: editor.Draft.Body, Date: editor.Draft.Date, Time: editor.Draft.Time, Location: editor.Draft.Location}, editor.RichBody, &cover)
+			event, err := c.events.Save(r.Context(), user, id, model.EventDraft{Title: editor.Draft.Title, Body: editor.Draft.Body, Date: editor.Draft.Date, Time: editor.Draft.Time, Location: editor.Draft.Location}, editor.RichBody, &cover)
 			if err == nil {
 				http.Redirect(w, r, urls.Event(event), http.StatusSeeOther)
 				return
 			}
-			var validation *events.ValidationError
+			var validation *model.ValidationError
 			if errors.As(err, &validation) {
 				editor.Errors = validation.Fields
 			} else {
-				if errors.Is(err, events.ErrCoverStorage) {
+				if errors.Is(err, model.ErrStorage) {
 					editor.Unavailable = true
 					status = http.StatusServiceUnavailable
 				} else {
-					c.eventError(w, r, err)
+					c.handleError(w, r, err)
 					return
 				}
 			}
@@ -144,16 +130,4 @@ func eventFormDate(r *http.Request) string {
 		return ""
 	}
 	return day + "." + month + "." + year
-}
-
-func (c *Handler) eventError(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, events.ErrNotFound) {
-		c.notFound(w, r)
-	} else {
-		if errors.Is(err, events.ErrCoverStorage) {
-			c.pageError(w, "Das Titelbild konnte nicht gespeichert oder geladen werden.", http.StatusServiceUnavailable)
-		} else {
-			c.postsError(w, r, err)
-		}
-	}
 }

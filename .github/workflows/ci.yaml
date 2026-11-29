@@ -130,8 +130,8 @@ jobs:
           nix develop -c go mod tidy
           nix develop -c go mod tidy -C tools
           git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
-          nix develop -c go generate ./internal/database ./internal/testdb
-          git diff --exit-code -- internal/database internal/testdb
+          nix develop -c go generate ./internal/database ./internal/testdb ./internal/publicid
+          git diff --exit-code -- internal/database internal/testdb internal/publicid
       - name: Verify dependency hashes
         run: nix develop -c node .github/renovate/update-locks.mjs --assets --go --check
       - name: Race tests

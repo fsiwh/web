@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/fachschaftinformatik/web/internal/audit"
-	"github.com/fachschaftinformatik/web/model/users"
+	"github.com/fachschaftinformatik/web/model"
 )
 
 const sessionCookie = "web-session"
 
-type session = users.Session
+type session = model.Session
 
 type routePolicy struct {
 	session, authenticated, admin, reviewer, csrf, private bool

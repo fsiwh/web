@@ -1,20 +1,7 @@
-{{ define "sidebar" }}{{ end }}
 {{ define "content" }}
   {{ if .Token.Error }}
-    <div class="govuk-error-summary" data-module="govuk-error-summary">
-      <div role="alert">
-        <h2 class="govuk-error-summary__title">Es gibt ein Problem</h2>
-        <div class="govuk-error-summary__body">
-          <ul class="govuk-list govuk-error-summary__list">
-            <li>
-              <a href="#{{- if eq .Token.Kind "reset" -}}password{{- else -}}confirm{{- end -}}"
-                >{{ .Token.Error }}</a
-              >
-            </li>
-          </ul>
-        </div>
-      </div>
-    </div>
+    {{ $errorID := "confirm" }}{{ if eq .Token.Kind "reset" }}{{ $errorID = "password" }}{{ end }}
+    {{ template "field-error-summary" (problems (problem $errorID .Token.Error)) }}
   {{ end }}
   <h1 class="govuk-heading-l">{{ .Title }}</h1>
   {{ if .Token.Done }}
@@ -36,25 +23,10 @@
       method="post"
       novalidate
     >
-      <input type="hidden" name="csrf" value="{{ .CSRF }}" />
+      {{ template "csrf-input" .CSRF }}
       <input type="hidden" name="token" value="{{ .Token.Value }}" />
       {{ if eq .Token.Kind "reset" }}
-        <div class="govuk-form-group {{ if .Token.Error }}govuk-form-group--error{{ end }}">
-          <label class="govuk-label" for="password">Neues Passwort</label>
-          <div class="govuk-hint" id="password-hint">Verwende mindestens 8 Zeichen.</div>
-          {{ if .Token.Error }}
-            <p class="govuk-error-message" id="password-error">{{ .Token.Error }}</p>
-          {{ end }}
-          <input
-            class="govuk-input"
-            id="password"
-            name="password"
-            type="password"
-            autocomplete="new-password"
-            aria-describedby="password-hint{{ if .Token.Error }}password-error{{ end }}"
-            {{ if .Token.Error }}aria-invalid="true"{{ end }}
-          />
-        </div>
+        {{ template "input-field" (((inputField "password" "Neues Passwort" "password" "new-password" "" .Token.Error).WithHint "Verwende mindestens 8 Zeichen.").WithoutToggle) }}
       {{ else }}
         <p class="govuk-body">Bestätige, dass du Zugriff auf diese E-Mail-Adresse hast.</p>
       {{ end }}

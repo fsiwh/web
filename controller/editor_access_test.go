@@ -26,39 +26,27 @@ func TestEditorContentAccessDoesNotGrantAccountAdministration(t *testing.T) {
 			t.Errorf("editor content controls at %s: %d", path, w.Code)
 		}
 	}
-	if w := contentForm(c, member, s, url.Values{"csrf": {s.CSRF}, "name": {"Editorial display name"}}); w.Code != 303 {
-		t.Fatalf("public profile save: %d", w.Code)
-	}
+	expectHTTP(t, contentForm(c, member, s, url.Values{"csrf": {s.CSRF}, "name": {"Editorial display name"}}), 303)
 	account, err := q.GetUser(t.Context(), 800)
 	if err != nil || account.Name != "Example Chair" || account.Email != "chair@example.org" {
 		t.Fatalf("editing public profile changed account: %v", err)
 	}
-	if w := contentRequest(c, "GET", "/team", nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), "Editorial display name") {
-		t.Fatalf("public name not persisted: %d", w.Code)
-	}
+	expectHTTP(t, contentRequest(c, "GET", "/team", nil, nil), 200, hasText("Editorial display name"))
 	user := "/admin/users/" + ref
 	for _, path := range []string{"/admin/users", user, user + "/reset", "/admin/users/create"} {
-		if w := contentRequest(c, "GET", path, s, nil); w.Code != 403 {
-			t.Errorf("editor account GET %s: %d", path, w.Code)
-		}
+		expectHTTP(t, contentRequest(c, "GET", path, s, nil), 403)
 	}
 	for _, path := range []string{"/admin/users/create", user + "/edit", user + "/confirm", user + "/reset"} {
-		if w := contentForm(c, path, s, url.Values{"csrf": {s.CSRF}}); w.Code != 403 {
-			t.Errorf("editor account POST %s: %d", path, w.Code)
-		}
+		expectHTTP(t, contentForm(c, path, s, url.Values{"csrf": {s.CSRF}}), 403)
 	}
 	for _, field := range []string{"identity", "legal", "links"} {
 		path := "/admin/settings/" + field
 		want := 303
 		if field != "links" {
 			want = 403
-			if w := contentRequest(c, "GET", path, s, nil); w.Code != 200 || strings.Contains(w.Body.String(), `id="admin-form"`) {
-				t.Errorf("editor restricted settings at %s: %d", path, w.Code)
-			}
+			expectHTTP(t, contentRequest(c, "GET", path, s, nil), 200, lacksText(`id="admin-form"`))
 		}
-		if w := contentForm(c, path, s, url.Values{"csrf": {s.CSRF}, "SocialLinksTitle": {"Editorial"}, "SocialLinksURL": {"https://example.org/editorial"}}); w.Code != want {
-			t.Errorf("editor settings POST %s: %d, want %d", path, w.Code, want)
-		}
+		expectHTTP(t, contentForm(c, path, s, url.Values{"csrf": {s.CSRF}, "SocialLinksTitle": {"Editorial"}, "SocialLinksURL": {"https://example.org/editorial"}}), want)
 	}
 }
 
@@ -70,9 +58,7 @@ func TestEditorActivitiesExcludeAccountsSecurityAndDrafts(t *testing.T) {
 	s := contentSession(t, c, 900)
 	store := audit.NewStore(db)
 	for _, event := range []string{"account.login", "submission.draft_saved", "content.unapproved_future_event"} {
-		if err := store.Record(t.Context(), audit.Record{Time: time.Now(), Event: event, Outcome: "security-only-outcome", ActorUserID: 42, Details: []slog.Attr{slog.String("content_label", "Private draft title")}}); err != nil {
-			t.Fatal(err)
-		}
+		must(t, store.Record(t.Context(), audit.Record{Time: time.Now(), Event: event, Outcome: "security-only-outcome", ActorUserID: 42, Details: []slog.Attr{slog.String("content_label", "Private draft title")}}))
 	}
 	ctx := audit.WithRecorder(t.Context(), store)
 	for range 21 {
@@ -85,10 +71,6 @@ func TestEditorActivitiesExcludeAccountsSecurityAndDrafts(t *testing.T) {
 			t.Errorf("editor audit visibility at %s: %d", query, w.Code)
 		}
 	}
-	if w := contentRequest(c, "GET", "/admin/audit?search=Private+draft+title", s, nil); w.Code != 200 || !strings.Contains(w.Body.String(), "0 Aktivitäten") {
-		t.Fatalf("editor search disclosed private drafts: %d", w.Code)
-	}
-	if w := contentRequest(c, "GET", "/admin/audit?page=3", s, nil); w.Code != 404 {
-		t.Fatalf("editor pagination included hidden rows: %d", w.Code)
-	}
+	expectHTTP(t, contentRequest(c, "GET", "/admin/audit?search=Private+draft+title", s, nil), 200, hasText("0 Aktivitäten"))
+	expectHTTP(t, contentRequest(c, "GET", "/admin/audit?page=3", s, nil), 404)
 }

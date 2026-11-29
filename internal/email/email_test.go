@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/fachschaftinformatik/web/internal/config"
-	"github.com/fachschaftinformatik/web/model/organization"
+	"github.com/fachschaftinformatik/web/model"
 )
 
 const mailOrigin = "https://portal.example.invalid"
@@ -57,7 +57,7 @@ func TestMessageMIMEAndEnvelope(t *testing.T) {
 	t.Run("Unicode and feedback", func(t *testing.T) {
 		const to, from, team = "person@example.org", "web@example.org", "Beispielrat"
 		n := notification{
-			Organization: organization.Details{Name: "Beispiel & Partner", ShortName: team},
+			Organization: model.OrganizationDetails{Name: "Beispiel & Partner", ShortName: team},
 			Name:         "Jörg <Team>", Domain: mailOrigin, Title: "Rückmeldung bestätigen",
 			Intro: "Erste Zeile\r\nContent-Type: Beispiel\r\nGrüße", Action: "Seite ansehen",
 			Link: mailOrigin + "/news?edition=2&source=email", Validity: "Der Link ist 24 Stunden gültig.",
@@ -248,12 +248,7 @@ type smtpCapture struct {
 	message  []byte
 }
 
-func captureEmail(t *testing.T, org *organization.Store, send func(*Sender) error) []byte {
-	t.Helper()
-	return captureSMTP(t, org, send).message
-}
-
-func captureSMTP(t *testing.T, org *organization.Store, send func(*Sender) error) smtpCapture {
+func captureSMTP(t *testing.T, org *model.OrganizationStore, send func(*Sender) error) smtpCapture {
 	t.Helper()
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {

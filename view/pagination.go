@@ -11,6 +11,28 @@ type PaginationItem struct {
 	Current, Ellipsis bool
 }
 
+type numberedNavigation struct {
+	Previous, Next, Label, Class, Ellipsis string
+	Items                                  []PaginationItem
+	HTMX                                   bool
+}
+
+func (a AdminPage) UserNavigation() numberedNavigation {
+	return numberedNavigation{a.PreviousURL, a.NextURL, "Benutzerseiten", "app-user-pagination", "…", a.Pagination(), false}
+}
+
+func (m MediaPage) AlbumNavigation() numberedNavigation {
+	p := numberedNavigation{Previous: m.Previous, Next: m.Next, Label: "Albumseiten", Class: "app-media-pagination", Ellipsis: "⋯"}
+	for _, page := range m.PageNumbers {
+		p.Items = append(p.Items, PaginationItem{Number: page, URL: m.Album.PageURL(page), Current: page == m.Page, Ellipsis: page == 0})
+	}
+	return p
+}
+
+func (e ExamsPage) ResultNavigation() numberedNavigation {
+	return numberedNavigation{e.PreviousURL(), e.NextURL(), "Ergebnisseiten", "", "⋯", e.Pagination(), true}
+}
+
 func paginationItems(page, pages int, pageURL func(int) string) []PaginationItem {
 	var result []PaginationItem
 	var previous int

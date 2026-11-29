@@ -23,3 +23,69 @@
     {{ end }}
   </nav>
 {{ end }}
+
+{{ define "admin-list-filters" }}
+  {{ $id := "" }}{{ $search := "" }}{{ $active := false }}
+  {{ $programs := .ModuleProgramOptions }}{{ $degrees := .ModuleDegreeOptions }}{{ $degree := "" }}
+  {{ if eq .View "programs" }}
+    {{ $id = "program" }}{{ $search = "Studiengang" }}{{ $active = .ProgramFiltersActive }}{{ $degree = .ProgramDegree }}
+  {{ else if eq .View "modules" }}
+    {{ $id = "module" }}{{ $search = "Modulname" }}{{ $active = .ModuleFiltersActive }}
+  {{ else if eq .View "regulations" }}
+    {{ $id = "regulation" }}{{ $search = "Studiengang oder PO" }}{{ $active = .RegulationFiltersActive }}
+    {{ $programs = .RegulationProgramOptions }}{{ $degree = .RegulationDegree }}
+  {{ else if eq .View "users" }}
+    {{ $id = "user" }}{{ $search = "Name oder E-Mail-Adresse" }}{{ $active = .UserFiltersActive }}
+  {{ else if eq .View "audit" }}
+    {{ $id = "audit" }}{{ $search = "Suchen" }}{{ $active = .AuditFiltersActive }}
+  {{ end }}
+  <form action="/admin/{{ .View }}" method="get" class="govuk-!-margin-bottom-6">
+    <div class="govuk-form-group govuk-!-margin-bottom-3">
+      <label class="govuk-label" for="{{ $id }}-search">{{ $search }}</label>
+      <input class="govuk-input" id="{{ $id }}-search" name="search" type="search" value="{{ .Query }}" />
+    </div>
+    <div class="app-user-filters">
+      {{ $count := 2 }}{{ if eq .View "programs" }}{{ $count = 1 }}{{ end }}
+      {{ range $slot := $count }}
+        {{ $name := "degree" }}{{ $label := "Abschluss" }}{{ $options := $degrees }}
+        {{ if eq $.View "users" }}
+          {{ if eq $slot 0 }}
+            {{ $name = "role" }}{{ $label = "Berechtigung" }}{{ $options = $.UserRoleOptions }}
+          {{ else }}
+            {{ $name = "status" }}{{ $label = "Status" }}{{ $options = $.UserStatusOptions }}
+          {{ end }}
+        {{ else if eq $.View "audit" }}
+          {{ if eq $slot 0 }}
+            {{ $name = "event" }}{{ $label = "Aktivität" }}{{ $options = $.AuditEventOptions }}
+          {{ else }}
+            {{ $name = "outcome" }}{{ $label = "Ergebnis" }}{{ $options = $.AuditOutcomeOptions }}
+          {{ end }}
+        {{ else if and (eq $slot 0) (ne $.View "programs") }}
+          {{ $name = "program" }}{{ $label = "Studiengang" }}{{ $options = $programs }}
+        {{ end }}
+        <div class="govuk-form-group">
+          <label class="govuk-label" for="{{ $id }}-{{ $name }}">{{ $label }}</label>
+          <select class="govuk-select" id="{{ $id }}-{{ $name }}" name="{{ $name }}">
+            {{ if ne $name "status" }}<option value="">Alle</option>{{ end }}
+            {{ if and (eq $name "degree") (ne $.View "modules") }}
+              <option value="bachelor" {{ if eq $degree "bachelor" }}selected{{ end }}>Bachelor</option>
+              <option value="master" {{ if eq $degree "master" }}selected{{ end }}>Master</option>
+            {{ else }}
+              {{ template "admin-select-options" $options }}
+            {{ end }}
+          </select>
+        </div>
+      {{ end }}
+      <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit">Anwenden</button>
+    </div>
+    {{ if $active }}
+      <p class="govuk-body govuk-!-margin-top-3 govuk-!-margin-bottom-0"><a class="govuk-link" href="/admin/{{ .View }}">{{ if eq .View "audit" }}Zurücksetzen{{ else }}Suche und Filter zurücksetzen{{ end }}</a></p>
+    {{ end }}
+  </form>
+{{ end }}
+
+{{ define "admin-select-options" }}
+  {{ range . }}
+    <option value="{{ .Value }}" {{ if .Selected }}selected{{ end }}>{{ .Label }}</option>
+  {{ end }}
+{{ end }}

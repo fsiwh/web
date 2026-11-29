@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/fachschaftinformatik/web/internal/audit"
-	"github.com/fachschaftinformatik/web/model/organization"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
@@ -22,7 +22,7 @@ func (c *Handler) OrganizationSettings(w http.ResponseWriter, r *http.Request, a
 		a.View = "settings"
 		roles := append(c.members.Roles("board"), c.members.Roles("departments")...)
 		details := c.organization.Current()
-		a.OrganizationSettings = view.OrganizationSettingsTasks(organizationView(details), mapRecords(roles, memberRoleView), details.Validate())
+		a.OrganizationSettings = view.OrganizationSettingsTasks(details, roles, details.Validate())
 		c.adminRender(w, "Stammdaten", a, http.StatusOK)
 		return
 	}
@@ -81,7 +81,7 @@ func (c *Handler) OrganizationSettings(w http.ResponseWriter, r *http.Request, a
 		}
 		var err error
 		fields, err = c.organization.Save(r.Context(), w.(*sessionResponse).session.UserID, d)
-		if errors.Is(err, organization.ErrForbidden) {
+		if errors.Is(err, model.ErrForbidden) {
 			c.pageError(w, "Du hast keine Berechtigung für die Stammdaten.", http.StatusForbidden)
 			return
 		}
@@ -104,7 +104,7 @@ func (c *Handler) OrganizationSettings(w http.ResponseWriter, r *http.Request, a
 		a.View = "settings-readonly"
 		a.ReadOnly = true
 	}
-	a.Fields = view.OrganizationSettingsFields(id, organizationView(d), mapRecords(roles, memberRoleView))
+	a.Fields = view.OrganizationSettingsFields(id, d, roles)
 	view.AttachErrors(a.Fields, fields)
 	status := http.StatusOK
 	if len(fields) > 0 {
@@ -113,11 +113,11 @@ func (c *Handler) OrganizationSettings(w http.ResponseWriter, r *http.Request, a
 	c.adminRender(w, title, a, status)
 }
 
-func parseLinks(r *http.Request, key string) []organization.Link {
+func parseLinks(r *http.Request, key string) []model.Link {
 	titles, urls := r.PostForm[key+"Title"], r.PostForm[key+"URL"]
-	var links []organization.Link
+	var links []model.Link
 	for i := 0; i < max(len(titles), len(urls)); i++ {
-		var link organization.Link
+		var link model.Link
 		if i < len(titles) {
 			link.Title = strings.TrimSpace(titles[i])
 		}

@@ -21,19 +21,11 @@ import (
 	"github.com/fachschaftinformatik/web/internal/config"
 	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/email"
-	"github.com/fachschaftinformatik/web/model/events"
-	"github.com/fachschaftinformatik/web/model/exams"
-	"github.com/fachschaftinformatik/web/model/media"
-	"github.com/fachschaftinformatik/web/model/meetings"
-	"github.com/fachschaftinformatik/web/model/members"
-	"github.com/fachschaftinformatik/web/model/organization"
-	"github.com/fachschaftinformatik/web/model/posts"
-	"github.com/fachschaftinformatik/web/model/users"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/storage"
 )
 
 var Version = "dev"
-
 var Revision string
 
 func main() {
@@ -137,7 +129,7 @@ func serve(ctx context.Context, listener net.Listener, handler http.Handler) err
 type application struct {
 	handler http.Handler
 	db      *sql.DB
-	exams   *exams.Service
+	exams   *model.Exams
 	cancel  context.CancelFunc
 	done    chan struct{}
 }
@@ -179,34 +171,24 @@ func newApplication(ctx context.Context, databasePath string) (_ *application, e
 		return nil, fmt.Errorf("open SQLite: %w", err)
 	}
 	app.db = db
-	team, err := members.Open(ctx, db)
+	models, err := model.Open(ctx, db, objects, cfg.Domain, model.DomainPolicy{Registration: cfg.RegistrationDomains, Accounts: cfg.AccountDomains})
 	if err != nil {
 		return nil, err
 	}
-	publications, err := meetings.NewStore(db, objects)
-	if err != nil {
-		return nil, err
-	}
-	org, err := organization.NewStore(ctx, db)
-	if err != nil {
-		return nil, err
-	}
-	identity := users.NewService(db, cfg.Domain, users.DomainPolicy{Registration: cfg.RegistrationDomains, Accounts: cfg.AccountDomains})
-	examDocuments := exams.NewService(db, objects)
-	app.exams = examDocuments
+	app.exams = models.Exams
 	buildVersion := Version
 	if cfg.AppVersion != "" {
 		buildVersion = cfg.AppVersion
 	}
 	auditStore := audit.NewStore(db)
+	sender := email.NewSender(cfg, models.Organization)
 	app.handler, err = controller.New(controller.Services{
-		FeedbackMail:  email.NewSender(cfg, org),
+		Models:        models,
+		FeedbackMail:  sender,
 		Audit:         auditStore,
 		BuildVersion:  buildVersion,
 		BuildRevision: Revision,
 		Ready:         app.ready,
-		Users:         identity, Exams: examDocuments, Members: team, Meetings: publications, Organization: org,
-		Posts: posts.NewService(db), Media: media.NewService(db, objects), Events: events.NewService(db, objects),
 	}, origin.Scheme == "https")
 	if err != nil {
 		return nil, err
@@ -217,29 +199,25 @@ func newApplication(ctx context.Context, databasePath string) (_ *application, e
 	})
 	maintenanceCtx, cancel := context.WithCancel(audit.WithRecorder(ctx, auditStore))
 	app.cancel, app.done = cancel, make(chan struct{})
+	maintain := func(label string, operation func() error) {
+		if err := operation(); err != nil && maintenanceCtx.Err() == nil {
+			log.Printf("%s maintenance: %v", label, err)
+		}
+	}
 	go func() {
 		defer close(app.done)
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
-		sender := email.NewSender(cfg, org)
 		for {
-			if err := examDocuments.CleanupBlobs(maintenanceCtx); err != nil && maintenanceCtx.Err() == nil {
-				log.Printf("Exam document maintenance: %v", err)
-			}
-			if err := publications.CleanupBlobs(maintenanceCtx); err != nil && maintenanceCtx.Err() == nil {
-				log.Printf("Meeting file maintenance: %v", err)
-			}
+			maintain("Exam document", func() error { return models.Exams.CleanupBlobs(maintenanceCtx) })
+			maintain("Meeting file", func() error { return models.Meetings.CleanupBlobs(maintenanceCtx) })
 			var err error
 			if cfg.SMTPHost != "" {
-				err = identity.DeliverMail(maintenanceCtx, sender)
-				if err := examDocuments.DeliverSubmissionMail(maintenanceCtx, sender); err != nil && maintenanceCtx.Err() == nil {
-					log.Printf("Submission mail maintenance: %v", err)
-				}
-				if err := examDocuments.DeliverSubmissionDecisionMail(maintenanceCtx, sender); err != nil && maintenanceCtx.Err() == nil {
-					log.Printf("Submission decision mail maintenance: %v", err)
-				}
+				err = models.Users.DeliverMail(maintenanceCtx, sender)
+				maintain("Submission mail", func() error { return models.Exams.DeliverSubmissionMail(maintenanceCtx, sender) })
+				maintain("Submission decision mail", func() error { return models.Exams.DeliverSubmissionDecisionMail(maintenanceCtx, sender) })
 			} else {
-				err = identity.PurgeExpired(maintenanceCtx)
+				err = models.Users.PurgeExpired(maintenanceCtx)
 			}
 			if err != nil && maintenanceCtx.Err() == nil {
 				log.Printf("Account maintenance: %v", err)

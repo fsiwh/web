@@ -1,3 +1,28 @@
+{{ define "sidebar" }}{{ end }}
+
+{{ define "field-error-summary" }}
+  {{ if . }}
+  <div class="govuk-error-summary" data-module="govuk-error-summary">
+    <div role="alert">
+      <h2 class="govuk-error-summary__title">Es gibt ein Problem</h2>
+      <div class="govuk-error-summary__body">
+        <ul class="govuk-list govuk-error-summary__list">
+          {{ range . }}<li><a href="#{{ .ID }}">{{ .Error }}</a></li>{{ end }}
+        </ul>
+      </div>
+    </div>
+  </div>
+  {{ end }}
+{{ end }}
+
+{{ define "csrf-input" }}<input type="hidden" name="csrf" value="{{ . }}" />{{ end }}
+
+{{ define "password-toggle" }}
+  <button class="govuk-button govuk-button--secondary govuk-password-input__toggle govuk-js-password-input-toggle"
+    type="button" data-module="govuk-button" aria-controls="{{ .ID }}"
+    aria-label="{{ if .DescribeToggle }}{{ .Label }}{{ else }}Passwort{{ end }} anzeigen" hidden>Anzeigen</button>
+{{ end }}
+
 {{ define "layout" }}
 <!doctype html>
 <html lang="de" class="govuk-template">
@@ -86,7 +111,7 @@
             >
             {{ end }}
             <form action="/logout" method="post" class="app-logout">
-              <input type="hidden" name="csrf" value="{{ .CSRF }}" /><button
+              {{ template "csrf-input" .CSRF }}<button
                 class="govuk-button govuk-button--inverse app-login"
                 type="submit"
               >
@@ -127,64 +152,13 @@
               Menü
             </button>
             <ul class="govuk-service-navigation__list" id="navigation">
-              <li
-                class="govuk-service-navigation__item {{ if .About }}
-                    govuk-service-navigation__item--active
-                  {{ end }}"
-              >
-                <a
-                  class="govuk-service-navigation__link"
-                  href="/about"
-                  aria-current="{{- if .About -}}{{- if eq .Active `about` -}}
-                        page
-                      {{- else -}}
-                        true
-                      {{- end -}}{{- else -}}false{{- end -}}"
-                  >{{ if .About }}
-                  <strong class="govuk-service-navigation__active-fallback"
-                    >Über uns</strong
-                  >
-                  {{ else }} Über uns {{ end }}</a
-                >
-              </li>
-              <li
-                class="govuk-service-navigation__item {{ if .Community }}
-                    govuk-service-navigation__item--active
-                  {{ end }}"
-              >
-                <a
-                  class="govuk-service-navigation__link"
-                  href="/community"
-                  aria-current="{{- if .Community -}}{{- if eq .Active `community` -}}
-                        page
-                      {{- else -}}
-                        true
-                      {{- end -}}{{- else -}}false{{- end -}}"
-                  >{{ if .Community }}
-                  <strong class="govuk-service-navigation__active-fallback"
-                    >Community</strong
-                  >
-                  {{ else }} Community {{ end }}</a
-                >
-              </li>
-              <li
-                class="govuk-service-navigation__item {{ if eq .Active `exams` }}
-                    govuk-service-navigation__item--active
-                  {{ end }}"
-              >
-                <a
-                  class="govuk-service-navigation__link"
-                  href="/exams"
-                  aria-current="{{ if eq .Active `exams` }}page{{ else }}false{{ end }}"
-                  >{{ if eq .Active "exams" }}
-                  <strong class="govuk-service-navigation__active-fallback"
-                    >Lernmaterial</strong
-                  >
-                  {{ else }} Lernmaterial {{ end }}</a
-                >
-              </li>
+              {{ template "service-navigation-item" (navItem "Über uns" "/about" .About (ne .Active "about")) }}
+              {{ template "service-navigation-item" (navItem "Community" "/community" .Community (ne .Active "community")) }}
+              {{ template "service-navigation-item" (navItem "Lernmaterial" "/exams" (eq .Active "exams") false) }}
             </ul>
             <script>
+              // Match the mobile menu's enhanced geometry before first paint.
+              // Reveal the fallback links if the module cannot initialize.
               (() => {
                 const nav = document.getElementById("navigation");
                 if (!nav || !window.matchMedia("(max-width: 40.0525em)").matches) return;
@@ -316,28 +290,9 @@
           <div class="govuk-footer__meta-item govuk-footer__meta-item--grow">
             <h2 class="govuk-visually-hidden">Weiterführende Links</h2>
             <ul class="govuk-footer__inline-list">
-              <li class="govuk-footer__inline-list-item">
-                <a class="govuk-footer__link" href="/legal">Impressum</a>
-              </li>
-              <li class="govuk-footer__inline-list-item">
-                <a class="govuk-footer__link" href="/accessibility"
-                  >Barrierefreiheit</a
-                >
-              </li>
-              <li class="govuk-footer__inline-list-item">
-                <a class="govuk-footer__link" href="/sitemap"
-                  >Seitenübersicht</a
-                >
-              </li>
-              <li class="govuk-footer__inline-list-item">
-                <a class="govuk-footer__link" href="/privacy">Datenschutz</a>
-              </li>
-              <li class="govuk-footer__inline-list-item">
-                <a class="govuk-footer__link" href="/cookies">Cookies</a>
-              </li>
-              <li class="govuk-footer__inline-list-item">
-                <a class="govuk-footer__link" href="/contact">Kontakt</a>
-              </li>
+              {{ range footerLinks }}
+                <li class="govuk-footer__inline-list-item"><a class="govuk-footer__link" href="{{ .URL }}">{{ .Title }}</a></li>
+              {{ end }}
             </ul>
             <div class="govuk-footer__meta-custom">
               {{ .Organization.ShortName }}<br />
@@ -376,109 +331,159 @@
     {{ end }}
   </ol>
 </nav>
-{{ end }} {{ end }} {{ define "community-navigation" }}
-<nav class="app-section-nav" aria-label="Seiten in Community">
-  <h2 class="app-subnav-theme">Forum</h2>
-  <ul class="govuk-list app-subnav">
-    <li>
-      <a
-        class="govuk-link govuk-link--no-visited-state govuk-link--no-underline"
-        href="/posts"
-        aria-current="{{- if eq .Active `posts` -}}{{- if .PostsNested -}}true{{- else -}}page{{- end -}}{{- else -}}false{{- end -}}"
-        >Forum</a
-      >
-    </li>
-    <li>
-      <a
-        class="govuk-link govuk-link--no-visited-state govuk-link--no-underline"
-        href="/news"
-        aria-current="{{- if eq .Active `news` -}}{{- if .PostsNested -}}true{{- else -}}page{{- end -}}{{- else -}}false{{- end -}}"
-        >Ankündigungen</a
-      >
-    </li>
-  </ul>
-  <h2 class="app-subnav-theme">Events</h2>
-  <ul class="govuk-list app-subnav">
-    <li>
-      <a
-        class="govuk-link govuk-link--no-visited-state govuk-link--no-underline"
-        href="/events"
-        aria-current="{{- if eq .Active `events` -}}{{- if .EventsNested -}}
-              true
-            {{- else -}}
-              page
-            {{- end -}}{{- else -}}false{{- end -}}"
-        >Veranstaltungen</a
-      >
-    </li>
-    <li>
-      <a
-        class="govuk-link govuk-link--no-visited-state govuk-link--no-underline"
-        href="/media"
-        aria-current="{{- if eq .Active `media` -}}{{- if .MediaNested -}}true{{- else -}}page{{- end -}}{{- else -}}false{{- end -}}"
-        >Fotos</a
-      >
-    </li>
-  </ul>
-</nav>
-{{ end }} {{ define "about-navigation" }}
-<nav class="app-section-nav" aria-label="Seiten der Fachschaft">
-  <h2 class="govuk-visually-hidden">Seiten der Fachschaft</h2>
-  <h3 class="app-subnav-theme">Die Fachschaft</h3>
-  <ul class="govuk-list app-subnav">
-    <li>
-      <a
-        class="govuk-link govuk-link--no-visited-state govuk-link--no-underline"
-        href="/about"
-        aria-current="{{ if eq .Active `about` }}page{{ else }}false{{ end }}"
-        >Über uns</a
-      >
-    </li>
-    <li>
-      <a
-        class="govuk-link govuk-link--no-visited-state govuk-link--no-underline"
-        href="/team"
-        aria-current="{{ if eq .Active `team` }}page{{ else }}false{{ end }}"
-        >Mitglieder</a
-      >
-      {{ if eq .Active "team" }}
-      <ul class="govuk-list app-subnav app-subnav--nested">
-        {{ range .TeamLinks }}
-        <li>
-          <a
-            class="govuk-link govuk-link--no-visited-state govuk-link--no-underline"
-            href="{{ .URL }}"
-            >{{ .Title }}</a
-          >
-        </li>
+{{ end }} {{ end }}
+
+{{ define "service-navigation-item" }}
+  <li class="govuk-service-navigation__item{{ if ne .Current "false" }} govuk-service-navigation__item--active{{ end }}">
+    <a class="govuk-service-navigation__link" href="{{ .URL }}" aria-current="{{ .Current }}">{{ if eq .Current "false" }}{{ .Title }}{{ else }}<strong class="govuk-service-navigation__active-fallback">{{ .Title }}</strong>{{ end }}</a>
+  </li>
+{{ end }}
+
+{{ define "subnavigation-link" }}
+  <a class="govuk-link govuk-link--no-visited-state govuk-link--no-underline"
+    href="{{ .URL }}"{{ if .Current }} aria-current="{{ .Current }}"{{ end }}>{{ .Title }}</a>
+{{ end }}
+
+{{ define "community-navigation" }}
+  <nav class="app-section-nav" aria-label="Seiten in Community">
+    <h2 class="app-subnav-theme">Forum</h2>
+    <ul class="govuk-list app-subnav">
+      <li>{{ template "subnavigation-link" (navItem "Forum" "/posts" (eq .Active "posts") .PostsNested) }}</li>
+      <li>{{ template "subnavigation-link" (navItem "Ankündigungen" "/news" (eq .Active "news") .PostsNested) }}</li>
+    </ul>
+    <h2 class="app-subnav-theme">Events</h2>
+    <ul class="govuk-list app-subnav">
+      <li>{{ template "subnavigation-link" (navItem "Veranstaltungen" "/events" (eq .Active "events") .EventsNested) }}</li>
+      <li>{{ template "subnavigation-link" (navItem "Fotos" "/media" (eq .Active "media") .MediaNested) }}</li>
+    </ul>
+  </nav>
+{{ end }}
+
+{{ define "about-navigation" }}
+  <nav class="app-section-nav" aria-label="Seiten der Fachschaft">
+    <h2 class="govuk-visually-hidden">Seiten der Fachschaft</h2>
+    <h3 class="app-subnav-theme">Die Fachschaft</h3>
+    <ul class="govuk-list app-subnav">
+      <li>{{ template "subnavigation-link" (navItem "Über uns" "/about" (eq .Active "about") false) }}</li>
+      <li>
+        {{ template "subnavigation-link" (navItem "Mitglieder" "/team" (eq .Active "team") false) }}
+        {{ if eq .Active "team" }}
+          <ul class="govuk-list app-subnav app-subnav--nested">
+            {{ range .TeamLinks }}<li>{{ template "subnavigation-link" (navLink .Title .URL "") }}</li>{{ end }}
+          </ul>
         {{ end }}
-      </ul>
+      </li>
+      <li>{{ template "subnavigation-link" (navItem "Wahlen" "/elections" (eq .Active "elections") false) }}</li>
+      <li>{{ template "subnavigation-link" (navItem "Sitzungen und Protokolle" "/meetings" (eq .Active "meetings") false) }}</li>
+      <li>{{ template "subnavigation-link" (navItem "Satzung und Ordnungen" "/regulations" (eq .Active "regulations") false) }}</li>
+    </ul>
+  </nav>
+{{ end }}
+
+{{ define "community-card" }}
+  <div class="app-community-card">
+    {{ template "community-card-image" . }}
+    <h3 class="govuk-heading-m">{{ .Title }}</h3>
+    <p class="govuk-body">{{ .Description }}</p>
+    <p class="govuk-body"><a class="govuk-link" href="{{ .URL }}">{{ .LinkLabel }}</a></p>
+  </div>
+{{ end }}
+
+{{ define "about-card" }}
+  <section class="app-community-card" aria-labelledby="{{ .ID }}">
+    {{ template "community-card-image" . }}
+    <h2 class="govuk-heading-m" id="{{ .ID }}"><a class="govuk-link" href="{{ .URL }}">{{ .Title }}</a></h2>
+    <p class="govuk-body">{{ .Description }}</p>
+  </section>
+{{ end }}
+
+{{ define "community-card-image" }}
+  <img class="app-community-card__image" src="/assets/community/{{ .Image }}" alt="" width="{{ .Width }}" height="{{ .Height }}" loading="lazy" />
+{{ end }}
+
+{{ define "input-field" }}
+  <div class="govuk-form-group{{ if .Error }} govuk-form-group--error{{ end }}{{ if .Toggle }} govuk-password-input{{ end }}"
+    {{ if .Toggle }}data-module="govuk-password-input"{{ end }}
+    {{ if .DescribeToggle }}data-i18n-show-password-aria-label="{{ .Label }} anzeigen" data-i18n-hide-password-aria-label="{{ .Label }} verbergen"{{ end }}>
+    <label class="govuk-label{{ if .LabelClass }} {{ .LabelClass }}{{ end }}" for="{{ .ID }}">{{ .Label }}</label>
+    {{ if .Hint }}<div class="govuk-hint" id="{{ .ID }}-hint">{{ .Hint }}{{ if .HintEmphasis }} <strong class="govuk-!-font-weight-bold">{{ .HintEmphasis }}</strong>.{{ end }}</div>{{ end }}
+    {{ if .BarePassword }}
+      {{ if .Error }}<p class="govuk-error-message" id="{{ .ID }}-error">{{ .Error }}</p>{{ end }}
+    {{ else }}{{ template "field-error" . }}{{ end }}
+    {{ if .Toggle }}<div class="govuk-input__wrapper govuk-password-input__wrapper">{{ end }}
+    <input class="govuk-input{{ if and .Error (not .BarePassword) }} govuk-input--error{{ end }}{{ if .Toggle }} govuk-password-input__input govuk-js-password-input-input{{ end }}{{ if .InputClass }} {{ .InputClass }}{{ end }}"
+      id="{{ .ID }}" name="{{ .ID }}"{{ if .Type }} type="{{ .Type }}"{{ end }}
+      {{ if .Autocomplete }}autocomplete="{{ .Autocomplete }}"{{ end }}
+      {{ if .QuietText }}spellcheck="false" autocapitalize="none"{{ end }}
+      {{ if ne .Type "password" }}value="{{ .Value }}"{{ end }}
+      {{ with fieldDescription .ID .Hint .Error }}aria-describedby="{{ . }}"{{ end }}
+      {{ if .Error }}aria-invalid="true"{{ end }} />
+    {{ if .Toggle }}{{ template "password-toggle" . }}</div>{{ end }}
+  </div>
+{{ end }}
+
+{{ define "summary-row" }}
+  <div class="govuk-summary-list__row">
+    <dt class="govuk-summary-list__key">{{ .Label }}</dt>
+    <dd class="govuk-summary-list__value{{ if .Class }} {{ .Class }}{{ end }}">{{ .Value }}</dd>
+    {{ if .URL }}
+      <dd class="govuk-summary-list__actions"><a class="govuk-link" href="{{ .URL }}">Ändern<span class="govuk-visually-hidden">: {{ .Label }}</span></a></dd>
+    {{ end }}
+  </div>
+{{ end }}
+
+{{ define "date-field" }}
+  <div class="govuk-form-group{{ if .Error }} govuk-form-group--error{{ end }}">
+    <fieldset class="govuk-fieldset" role="group"{{ with fieldDescription .ID .Hint .Error }} aria-describedby="{{ . }}"{{ end }}>
+      <legend class="govuk-fieldset__legend">{{ .Label }}</legend>
+      {{ if .Hint }}<div class="govuk-hint" id="{{ .ID }}-hint">{{ .Hint }}</div>{{ end }}
+      {{ template "field-error" . }}
+      {{ template "date-input" . }}
+    </fieldset>
+  </div>
+{{ end }}
+
+{{ define "date-input" }}
+  <div class="govuk-date-input"{{ if .PrefixedNames }} id="{{ .ID }}"{{ end }}>
+    {{ range .Parts }}
+      {{ $id := printf "%s-%s" $.ID .ID }}
+      <div class="govuk-date-input__item">
+        <div class="govuk-form-group">
+          <label class="govuk-label govuk-date-input__label" for="{{ $id }}">{{ .Label }}</label>
+          <input class="govuk-input govuk-date-input__input govuk-input--width-{{ .Width }}{{ if .Invalid }} govuk-input--error{{ end }}"
+            id="{{ $id }}" name="{{ if $.PrefixedNames }}{{ $id }}{{ else }}{{ .ID }}{{ end }}"
+            type="text" inputmode="numeric" value="{{ .Value }}"
+            {{ if and .Invalid $.PrefixedNames }}aria-invalid="true"{{ end }}
+            {{ if and .Invalid $.DescribeEachError }}aria-describedby="{{ $.ID }}-error"{{ end }} />
+        </div>
+      </div>
+    {{ end }}
+  </div>
+{{ end }}
+
+{{ define "field-error" }}
+  {{ if .Error }}
+    <p class="govuk-error-message" id="{{ .ID }}-error"><span class="govuk-visually-hidden">Fehler:</span> {{ .Error }}</p>
+  {{ end }}
+{{ end }}
+
+{{ define "registration-select" }}
+  <div class="govuk-form-group{{ if .Error }} govuk-form-group--error{{ end }}">
+    <label class="govuk-label" for="{{ .ID }}">{{ .Label }}</label>
+    {{ template "field-error" (problem .ErrorID .Error) }}
+    <select class="govuk-select app-register-select{{ if .Error }} govuk-select--error{{ end }}"
+      id="{{ .ID }}" name="{{ .ID }}"{{ if .Error }} aria-describedby="{{ .ErrorID }}-error" aria-invalid="true"{{ end }}>
+      {{ template "admin-select-options" .Options }}
+    </select>
+  </div>
+{{ end }}
+
+{{ define "table-head" }}
+  <thead class="govuk-table__head"{{ if .Responsive }} role="rowgroup"{{ end }}>
+    <tr class="govuk-table__row"{{ if .Responsive }} role="row"{{ end }}>
+      {{ range .Columns }}
+        <th class="govuk-table__header{{ if eq . $.Numeric }} govuk-table__header--numeric{{ end }}" scope="col"{{ if $.Responsive }} role="columnheader"{{ end }}>{{ . }}</th>
       {{ end }}
-    </li>
-    <li>
-      <a
-        class="govuk-link govuk-link--no-visited-state govuk-link--no-underline"
-        href="/elections"
-        aria-current="{{ if eq .Active `elections` }}page{{ else }}false{{ end }}"
-        >Wahlen</a
-      >
-    </li>
-    <li>
-      <a
-        class="govuk-link govuk-link--no-visited-state govuk-link--no-underline"
-        href="/meetings"
-        aria-current="{{ if eq .Active `meetings` }}page{{ else }}false{{ end }}"
-        >Sitzungen und Protokolle</a
-      >
-    </li>
-    <li>
-      <a
-        class="govuk-link govuk-link--no-visited-state govuk-link--no-underline"
-        href="/regulations"
-        aria-current="{{ if eq .Active `regulations` }}page{{ else }}false{{ end }}"
-        >Satzung und Ordnungen</a
-      >
-    </li>
-  </ul>
-</nav>
+    </tr>
+  </thead>
 {{ end }}

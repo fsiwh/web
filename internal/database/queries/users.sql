@@ -12,6 +12,10 @@ INSERT INTO users (
 )
 RETURNING *;
 
+-- name: GetEditorialRole :one
+SELECT role FROM users WHERE id = sqlc.arg(user_id) AND active = 1 AND verified = 1 AND deleted_at IS NULL
+  AND role IN ('admin', 'editor');
+
 -- name: GetUser :one
 SELECT *
 FROM users

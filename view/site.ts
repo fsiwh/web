@@ -8,7 +8,9 @@ function initCookies() {
     try {
       const secure = location.protocol === "https:" ? "; Secure" : "";
       document.cookie = `cookie-notice=dismissed-v1; Path=/; Max-Age=15552000; SameSite=Lax${secure}`;
-    } catch {}
+    } catch {
+      // Dismissing the notice still works for this page without cookie storage.
+    }
     banner.hidden = true;
     requireElement("#main-content").focus();
   });
@@ -64,6 +66,7 @@ const frontendOptions = {
   },
 } satisfies FrontendOptions;
 
+// These selectors describe required children of our server-rendered components.
 function requireElement<T extends HTMLElement = HTMLElement>(
   selector: string,
   root: ParentNode = document,
@@ -179,6 +182,8 @@ function initVote(form: HTMLFormElement) {
   });
 }
 
+// GOV.UK 6.6.0 references a hidden comma before the visible upload label.
+// Remove it so the accessible name follows the visible text's order.
 function fixUploadLabels(root: ParentNode) {
   for (const button of root.querySelectorAll(".govuk-file-upload-button")) {
     const separatorId = `${button.id}-comma`;
@@ -367,6 +372,8 @@ function restoreFiles(root: ParentNode, files: readonly File[]) {
   input.files = transfer.files;
 }
 
+// Retain local files across a validation response; they never leave the browser
+// until the form is submitted again.
 function initUploadResponses() {
   const filesByRequest = new WeakMap<XMLHttpRequest, File[]>();
   document.addEventListener("htmx:beforeRequest", ({ detail }) => {
@@ -436,6 +443,7 @@ function initDialog(trigger: HTMLElement) {
   cancel.replaceWith(close);
   close.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => trigger.focus());
+  // Wrap explicitly so Chromium does not move Tab focus into browser chrome.
   dialog.addEventListener("keydown", (event) => wrapDialogFocus(dialog, event));
 }
 
@@ -465,6 +473,7 @@ function createSlideTrack(slides: readonly HTMLElement[]) {
     );
     track.append(slide);
   });
+  // Bookends make wrapping seamless without exposing duplicate links.
   track.prepend(cloneSlide(last));
   track.append(cloneSlide(first));
   return track;
@@ -552,6 +561,7 @@ function createCarouselNavigation(
       return;
     }
     moving = true;
+    // Commit the resting position before enabling the next transition.
     void track.offsetWidth;
     track.classList.remove("app-event-carousel__track--instant");
     position(index + 1);
@@ -856,6 +866,7 @@ function initSessionWarning() {
       capture: true,
     });
   }
+  // Rich-text editors use same-origin iframes; typing there is activity too.
   document.addEventListener(
     "load",
     (event) => {
@@ -867,7 +878,9 @@ function initSessionWarning() {
             passive: true,
           });
         }
-      } catch {}
+      } catch {
+        /* Cross-origin frames are not part of the editing interface. */
+      }
     },
     true,
   );
@@ -893,11 +906,10 @@ function initPageFeedback() {
   const panel = requireElement(".app-page-feedback__panel", section);
   let busy = false;
   let lastButton: HTMLButtonElement | null = null;
-  const show = async (response: Response) => {
-    const doc = new DOMParser().parseFromString(
-      await response.text(),
-      "text/html",
-    );
+  const parser = new DOMParser();
+  const parse = async (response: Response) =>
+    parser.parseFromString(await response.text(), "text/html");
+  const show = (doc: Document) => {
     const result = doc.querySelector<HTMLElement>("[data-feedback-result]");
     if (!result) throw new Error("Feedback response unavailable");
     const thanks = result.querySelector<HTMLElement>("[data-feedback-thanks]");
@@ -920,6 +932,19 @@ function initPageFeedback() {
       .querySelector<HTMLElement>(".govuk-error-summary, h2, textarea")
       ?.focus();
   };
+  const showError = (container: HTMLElement, prependTo?: HTMLElement) => {
+    let error = container.querySelector<HTMLElement>("[data-feedback-error]");
+    if (!error) {
+      error = document.createElement("p");
+      error.dataset.feedbackError = "";
+      error.className = "govuk-error-message";
+      error.setAttribute("role", "alert");
+      if (prependTo) prependTo.prepend(error);
+      else container.append(error);
+    }
+    error.textContent =
+      "Deine Rückmeldung konnte nicht gesendet werden. Versuche es später erneut.";
+  };
   section
     .querySelectorAll<HTMLFormElement>("[data-page-feedback]")
     .forEach((form) => {
@@ -939,14 +964,11 @@ function initPageFeedback() {
         try {
           const response = await fetch(target);
           if (!response.ok) throw new Error("Feedback form unavailable");
+          const doc = await parse(response);
           if (button.value === "problem") {
-            await show(response);
+            show(doc);
           } else {
-            if (button.value === "no") await show(response.clone());
-            const doc = new DOMParser().parseFromString(
-              await response.text(),
-              "text/html",
-            );
+            if (button.value === "no") show(doc);
             const token =
               doc.querySelector<HTMLInputElement>('input[name="csrf"]')?.value;
             if (!token) throw new Error("Missing feedback token");
@@ -956,22 +978,10 @@ function initPageFeedback() {
               body: params,
             });
             if (!sent.ok) throw new Error("Feedback delivery failed");
-            await show(sent);
+            show(await parse(sent));
           }
         } catch {
-          const container = panel.hidden ? prompt : panel;
-          let error = container.querySelector<HTMLElement>(
-            "[data-feedback-error]",
-          );
-          if (!error) {
-            error = document.createElement("p");
-            error.dataset.feedbackError = "";
-            error.className = "govuk-error-message";
-            error.setAttribute("role", "alert");
-            container.append(error);
-          }
-          error.textContent =
-            "Deine Rückmeldung konnte nicht gesendet werden. Versuche es später erneut.";
+          showError(panel.hidden ? prompt : panel);
         } finally {
           busy = false;
         }
@@ -1006,18 +1016,9 @@ function initPageFeedback() {
       const response = await fetch(form.action, { method: "POST", body: data });
       if (!response.ok && response.status !== 422)
         throw new Error("Feedback delivery failed");
-      await show(response);
+      show(await parse(response));
     } catch {
-      let error = panel.querySelector<HTMLElement>("[data-feedback-error]");
-      if (!error) {
-        error = document.createElement("p");
-        error.dataset.feedbackError = "";
-        error.className = "govuk-error-message";
-        error.setAttribute("role", "alert");
-        form.prepend(error);
-      }
-      error.textContent =
-        "Deine Rückmeldung konnte nicht gesendet werden. Versuche es später erneut.";
+      showError(panel, form);
     } finally {
       busy = false;
       if (button) button.disabled = false;

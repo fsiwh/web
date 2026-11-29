@@ -9,15 +9,13 @@ import (
 	"time"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
+	"github.com/fachschaftinformatik/web/model"
 )
 
 type Assignment struct {
 	ModuleID, ProgramID, Version, Title, Program, Degree, Value string
 }
-type ExamsFilter struct {
-	Query                       string
-	Programs, Versions, Degrees []string
-}
+type ExamsFilter = model.ExamFilter
 type DateInput struct {
 	Day, Month, Year string
 	Invalid          map[string]bool
@@ -191,6 +189,8 @@ func UploadOptions(values, selected []string) []FilterOption {
 	return options
 }
 
+// UploadGroups organizes resolved assignments for display; it does not select
+// which combinations are valid for a submission.
 func UploadGroups(available, selected []Assignment) []AssignmentGroup {
 	var groups []AssignmentGroup
 	indices := map[string]int{}
@@ -208,18 +208,11 @@ func UploadGroups(available, selected []Assignment) []AssignmentGroup {
 	return groups
 }
 
-type datePart struct {
-	ID, Label, Value, Width string
-	Invalid                 bool
-}
-
 func (u UploadPage) DateParts() []datePart {
 	d := u.DateInput
-	parts := []datePart{{ID: "day", Label: "Tag", Value: d.Day, Width: "2"}, {ID: "month", Label: "Monat", Value: d.Month, Width: "2"}, {ID: "year", Label: "Jahr", Value: d.Year, Width: "4"}}
-	for i := range parts {
-		parts[i].Invalid = u.Errors["date"] != "" && (len(d.Invalid) == 0 || d.Invalid[parts[i].ID])
-	}
-	return parts
+	return dateParts(d.Day, d.Month, d.Year, func(id string) bool {
+		return u.Errors["date"] != "" && (len(d.Invalid) == 0 || d.Invalid[id])
+	})
 }
 
 func (u UploadPage) DateAnchor() string {
@@ -283,6 +276,8 @@ func (p ExamsPage) querySuffix() string {
 			}
 		}
 	}
+	// An explicit all-programs selection must not restore saved defaults when
+	// following a module or pagination link after clearing the filters.
 	if len(p.Filter.Programs)+len(p.Filter.Degrees)+len(p.Filter.Versions) == 0 {
 		q.Set("program", "all")
 	}
@@ -345,6 +340,8 @@ type SubmissionPage struct {
 	EditURL   string
 }
 
+// DisplayScope keeps submitted filter identities out of the human-readable
+// check-answers summary. Each label comes from the resolved assignments.
 func (s Submission) DisplayScope() ExamsFilter {
 	var scope ExamsFilter
 	for _, document := range s.Documents {

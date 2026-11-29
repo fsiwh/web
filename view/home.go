@@ -1,5 +1,7 @@
 package view
 
+// LandingContent is the homepage body contract. Shared document and session
+// details remain with the layout; components receive only their own data.
 type LandingContent struct {
 	Organization               Organization
 	ChairEmail, PublicityEmail string
@@ -12,6 +14,23 @@ type LandingContent struct {
 type HomeForumPost struct {
 	HomePost
 	Vote VoteControl
+}
+
+type homeLatestSection struct {
+	ID, Title, Empty, URL, All string
+	Forum                      bool
+	Posts                      []HomeForumPost
+}
+
+func homeLatest(data LandingContent, forum bool) homeLatestSection {
+	if forum {
+		return homeLatestSection{"home-forum", "Aktuelle Beiträge", "Noch keine Themen veröffentlicht.", "/posts", "Alle Beiträge im Forum", true, data.Posts}
+	}
+	section := homeLatestSection{ID: "home-announcements", Title: "Ankündigungen", Empty: "Noch keine Ankündigungen veröffentlicht.", URL: "/news", All: "Alle Ankündigungen"}
+	for _, post := range data.Announcements {
+		section.Posts = append(section.Posts, HomeForumPost{HomePost: post})
+	}
+	return section
 }
 
 func (p Page) LandingContent() LandingContent {

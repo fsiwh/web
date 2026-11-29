@@ -2,16 +2,13 @@ package view
 
 import (
 	"fmt"
-	"github.com/fachschaftinformatik/web/internal/urls"
 	"time"
+
+	"github.com/fachschaftinformatik/web/internal/urls"
+	"github.com/fachschaftinformatik/web/model"
 )
 
-type Document struct {
-	Kind, File, Note, SHA256, PublicID string
-	Bytes                              int
-	Sources                            []string
-	Stored                             bool
-}
+type Document model.Document
 type Meeting struct {
 	Year, Number int
 	Date         string

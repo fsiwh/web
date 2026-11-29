@@ -58,19 +58,7 @@
           {{ if .Ellipsis }}
             <li class="govuk-pagination__item govuk-pagination__item--ellipsis">⋯</li>
           {{ else }}
-            <li
-              class="govuk-pagination__item {{ if .Current }}
-                govuk-pagination__item--current
-              {{ end }}"
-            >
-              <a
-                class="govuk-link govuk-pagination__link"
-                href="{{ .URL }}"
-                aria-label="Seite {{ .Number }}"
-                {{ if .Current }}aria-current="page"{{ end }}
-                >{{ .Number }}</a
-              >
-            </li>
+            {{ template "pagination-number" . }}
           {{ end }}
         {{ end }}
       </ul>
@@ -84,3 +72,116 @@
     </nav>
   {{ end }}
 {{ end }}
+
+{{ define "pagination-number" }}
+  <li class="govuk-pagination__item{{ if .Current }} govuk-pagination__item--current{{ end }}">
+    <a class="govuk-link govuk-pagination__link" href="{{ .URL }}" aria-label="Seite {{ .Number }}"
+      {{ if .Current }}aria-current="page"{{ end }}>{{ .Number }}</a>
+  </li>
+{{ end }}
+
+{{ define "numbered-navigation" }}
+  <nav class="govuk-pagination{{ if .Class }} {{ .Class }}{{ end }}" aria-label="{{ .Label }}"
+    {{ if .HTMX }}hx-target="#exams-results" hx-swap="outerHTML" hx-push-url="true" hx-params="none" hx-trigger="click"{{ end }}>
+    {{ if .Previous }}
+      <div class="govuk-pagination__prev">
+        <a class="govuk-link govuk-pagination__link" href="{{ .Previous }}" rel="prev"{{ if .HTMX }} hx-get="{{ .Previous }}"{{ end }}
+          >{{ template "pagination-arrow-prev" (not .HTMX) }}{{ template "pagination-previous-title" }}</a>
+      </div>
+    {{ end }}
+    <ul class="govuk-pagination__list">
+      {{ range .Items }}
+        {{ if .Ellipsis }}
+          <li class="govuk-pagination__item govuk-pagination__item--ellipsis">{{ $.Ellipsis }}</li>
+        {{ else if $.HTMX }}
+          <li class="govuk-pagination__item{{ if .Current }} govuk-pagination__item--current{{ end }}">
+            <a class="govuk-link govuk-pagination__link" href="{{ .URL }}" hx-get="{{ .URL }}" aria-label="Seite {{ .Number }}"
+              {{ if .Current }}aria-current="page"{{ end }}>{{ .Number }}</a>
+          </li>
+        {{ else }}
+          {{ template "pagination-number" . }}
+        {{ end }}
+      {{ end }}
+    </ul>
+    {{ if .Next }}
+      <div class="govuk-pagination__next">
+        <a class="govuk-link govuk-pagination__link" href="{{ .Next }}" rel="next"{{ if .HTMX }} hx-get="{{ .Next }}"{{ end }}
+          >{{ template "pagination-next-title" }}{{ template "pagination-arrow-next" (not .HTMX) }}</a>
+      </div>
+    {{ end }}
+  </nav>
+{{ end }}
+
+{{ define "pagination-previous-title" }}<span class="govuk-pagination__link-title">Zurück<span class="govuk-visually-hidden"> zur vorherigen Seite</span></span>{{ end }}
+{{ define "pagination-next-title" }}<span class="govuk-pagination__link-title">Weiter<span class="govuk-visually-hidden"> zur nächsten Seite</span></span>{{ end }}
+
+{{ define "pagination-arrow-prev" }}
+  <svg
+    class="govuk-pagination__icon govuk-pagination__icon--prev"
+    {{ if . }}xmlns="http://www.w3.org/2000/svg"{{ end }}
+    height="13"
+    width="15"
+    aria-hidden="true"
+    focusable="false"
+    viewBox="0 0 15 13"
+  >
+    <path
+      d="m6.5938-0.0078125-6.7266 6.7266 6.7441 6.4062 1.377-1.449-4.1856-3.9768h12.896v-2h-12.984l4.2931-4.293-1.414-1.414z"
+    ></path>
+  </svg>
+{{ end }}
+{{ define "pagination-arrow-next" }}
+  <svg
+    class="govuk-pagination__icon govuk-pagination__icon--next"
+    {{ if . }}xmlns="http://www.w3.org/2000/svg"{{ end }}
+    height="13"
+    width="15"
+    aria-hidden="true"
+    focusable="false"
+    viewBox="0 0 15 13"
+  >
+    <path
+      d="m8.107-0.0078125-1.4136 1.414 4.2926 4.293h-12.986v2h12.896l-4.1855 3.9766 1.377 1.4492 6.7441-6.4062-6.7246-6.7266z"
+    ></path>
+  </svg>
+{{ end }}
+
+{{ define "post-search" }}
+  <form action="{{ .URL }}" method="get" role="search" aria-label="{{ .Name }}"
+    class="{{ if .Forum }}govuk-!-margin-top-6 {{ end }}govuk-!-margin-bottom-6">
+    <div class="govuk-form-group govuk-!-margin-bottom-0">
+      <label class="govuk-label" for="{{ .ID }}">{{ .Label }}</label>
+      <div class="app-posts-search">
+        <input class="govuk-input" id="{{ .ID }}" name="search" type="search" value="{{ .Query }}" />
+        <button class="govuk-button govuk-button--secondary" type="submit" data-module="govuk-button">Suchen</button>
+      </div>
+    </div>
+    {{ if .Query }}
+      <p class="govuk-body govuk-!-margin-top-3 govuk-!-margin-bottom-0"><a class="govuk-link" href="{{ .URL }}">Suche zurücksetzen</a></p>
+    {{ end }}
+  </form>
+{{ end }}
+
+{{ define "post-list-item" }}
+  <li>
+    <h3 class="govuk-heading-m govuk-!-margin-bottom-2">
+      <a class="govuk-link" href="{{ .URL }}{{ if .Query }}?search={{ .Query }}{{ end }}">{{ .Title }}</a>
+    </h3>
+    {{ if or .AlwaysSummary .Summary }}<p class="govuk-body govuk-!-margin-bottom-2">{{ .Summary }}</p>{{ end }}
+    <div class="app-post-meta">
+      {{ template "vote" .Vote }}
+      <p class="govuk-body-s govuk-!-margin-bottom-0">{{ template "relative-post-time" .Post }}</p>
+      <a class="app-comment-link" href="{{ .URL }}{{ if .Query }}?search={{ .Query }}{{ end }}#comments-heading"
+        aria-label="{{ .Comments }} {{ if eq .Comments 1 }}Kommentar{{ else }}Kommentare{{ end }} zu: {{ .Title }}" title="Kommentare ansehen"
+        ><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M21 11.5c0 4.7-4 8.5-9 8.5-1.4 0-2.8-.3-4-.9L3 21l1.6-4.3A8.1 8.1 0 0 1 3 11.5C3 6.8 7 3 12 3s9 3.8 9 8.5Z"
+            fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+        </svg><span>{{ .Comments }}</span></a>
+    </div>
+  </li>
+{{ end }}
+
+{{ define "relative-post-time" -}}
+  {{ $relative := .RelativeTime -}}
+  <time datetime="{{ .Created }}" title="{{ .PostedLabel }}" aria-label="{{ $relative }}, {{ .PostedLabel }}">{{ $relative }}</time>
+{{- end }}

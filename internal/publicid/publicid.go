@@ -7,29 +7,25 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+
+	"github.com/fachschaftinformatik/web/internal/publicid/registry"
 )
 
-type Querier interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
+//go:generate go -C ../../tools tool sqlc generate -f ../internal/publicid/sqlc.yaml
 
-type DB interface {
-	Querier
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}
+type Querier = registry.DBTX
 
 var ErrRetired = errors.New("public ID record has been retired")
 
 var ErrIntegerExhausted = errors.New("public ID integer sequence exhausted")
 
-// Allocate, insert, and assign the public ID in one transaction.
 func NextInteger(ctx context.Context, tx *sql.Tx, namespace string) (int64, error) {
-	var id int64
-	err := tx.QueryRowContext(ctx, `UPDATE public_id_sequences SET last_id=last_id+1 WHERE namespace=? AND last_id<9223372036854775807 RETURNING last_id`, namespace).Scan(&id)
+	q := registry.New(tx)
+	id, err := q.ReserveInteger(ctx, namespace)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return id, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT last_id FROM public_id_sequences WHERE namespace=?`, namespace).Scan(&id)
+	_, err = q.LastInteger(ctx, namespace)
 	if err != nil {
 		return 0, err
 	}
@@ -52,33 +48,28 @@ func Valid(value string) bool {
 	return err == nil && len(raw) == 8 && base64.RawURLEncoding.EncodeToString(raw) == value
 }
 
-func Ensure(ctx context.Context, db DB, namespace, recordID string) (string, error) {
+func Ensure(ctx context.Context, db Querier, namespace, recordID string) (string, error) {
 	return ensure(ctx, db, namespace, recordID, New)
 }
 
-func ensure(ctx context.Context, db DB, namespace, recordID string, generate func() string) (string, error) {
+func ensure(ctx context.Context, db Querier, namespace, recordID string, generate func() string) (string, error) {
 	if namespace == "" || recordID == "" {
 		return "", errors.New("public ID namespace and record ID must not be empty")
 	}
+	q := registry.New(db)
 	for range 32 {
-		var value string
-		var retired int
-		err := db.QueryRowContext(ctx, `SELECT public_id,retired FROM public_ids WHERE namespace=? AND record_id=?`, namespace, recordID).Scan(&value, &retired)
+		reservation, err := q.FindReservation(ctx, registry.FindReservationParams{Namespace: namespace, RecordID: recordID})
 		if err == nil {
-			if retired != 0 {
+			if reservation.Retired != 0 {
 				return "", ErrRetired
 			}
-			return value, nil
+			return reservation.PublicID, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return "", err
 		}
-		value = generate()
-		result, err := db.ExecContext(ctx, `INSERT INTO public_ids(namespace,record_id,public_id) VALUES(?,?,?) ON CONFLICT DO NOTHING`, namespace, recordID, value)
-		if err != nil {
-			return "", err
-		}
-		n, err := result.RowsAffected()
+		value := generate()
+		n, err := q.InsertReservation(ctx, registry.InsertReservationParams{Namespace: namespace, RecordID: recordID, PublicID: value})
 		if err != nil {
 			return "", err
 		}
@@ -93,13 +84,9 @@ func Resolve(ctx context.Context, db Querier, namespace, value string) (string, 
 	if !Valid(value) {
 		return "", sql.ErrNoRows
 	}
-	var recordID string
-	err := db.QueryRowContext(ctx, `SELECT record_id FROM public_ids WHERE namespace=? AND public_id=? AND retired=0`, namespace, value).Scan(&recordID)
-	return recordID, err
+	return registry.New(db).ResolveReference(ctx, registry.ResolveReferenceParams{Namespace: namespace, PublicID: value})
 }
 
 func Lookup(ctx context.Context, db Querier, namespace, recordID string) (string, error) {
-	var value string
-	err := db.QueryRowContext(ctx, `SELECT public_id FROM public_ids WHERE namespace=? AND record_id=? AND retired=0`, namespace, recordID).Scan(&value)
-	return value, err
+	return registry.New(db).LookupReference(ctx, registry.LookupReferenceParams{Namespace: namespace, RecordID: recordID})
 }

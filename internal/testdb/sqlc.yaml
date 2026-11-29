@@ -1,7 +1,7 @@
 version: "2"
 sql:
   - engine: sqlite
-    schema: ["../database/migrations", "../database/schema.sql", "schema.sql"]
+    schema: ["../database/migrations", "../database/schema.sql"]
     queries: queries
     gen:
       go:

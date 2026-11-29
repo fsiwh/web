@@ -6,8 +6,7 @@ import (
 	"strings"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/exams"
-	"github.com/fachschaftinformatik/web/model/users"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
@@ -51,7 +50,7 @@ func (c *Handler) AccountPreferences(w http.ResponseWriter, r *http.Request) {
 			c.serverError(w, err)
 			return
 		}
-		catalog, err := c.exams.Catalog(r.Context())
+		catalog, err := c.exams.CatalogOptions(r.Context())
 		if err != nil {
 			c.serverError(w, err)
 			return
@@ -61,7 +60,7 @@ func (c *Handler) AccountPreferences(w http.ResponseWriter, r *http.Request) {
 			programs = append(programs, catalog.ProgramLabel(program))
 		}
 		for _, degree := range filter.Degrees {
-			degrees = append(degrees, exams.DegreeLabel(degree))
+			degrees = append(degrees, model.DegreeLabel(degree))
 		}
 		form.StudyPrograms = strings.Join(programs, ", ")
 		form.StudyDegrees = strings.Join(degrees, ", ")
@@ -77,7 +76,7 @@ func (c *Handler) AccountPreferences(w http.ResponseWriter, r *http.Request) {
 			switch f.ID {
 			case "name":
 				f.Value = strings.TrimSpace(r.PostForm.Get(f.ID))
-				f.Error = users.NameError(f.Value)
+				f.Error = model.NameError(f.Value)
 			case "email":
 				f.Value = strings.TrimSpace(r.PostForm.Get(f.ID))
 				f.Error = c.identity.EmailError(f.Value)
@@ -86,7 +85,7 @@ func (c *Handler) AccountPreferences(w http.ResponseWriter, r *http.Request) {
 					f.Error = "Gib dein aktuelles Passwort ein."
 				}
 			case "password":
-				f.Error = users.PasswordError(r.PostForm.Get(f.ID))
+				f.Error = model.PasswordError(r.PostForm.Get(f.ID))
 			}
 		}
 		if !form.HasErrors() {
@@ -110,9 +109,9 @@ func (c *Handler) AccountPreferences(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			field := ""
-			if errors.Is(err, users.ErrCurrentPassword) {
+			if errors.Is(err, model.ErrCurrentPassword) {
 				field = "current-password"
-			} else if errors.Is(err, users.ErrEmailExists) || errors.Is(err, users.ErrEmailUnchanged) {
+			} else if errors.Is(err, model.ErrEmailExists) || errors.Is(err, model.ErrEmailUnchanged) {
 				field = "email"
 			} else {
 				c.serverError(w, err)

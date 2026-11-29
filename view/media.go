@@ -2,14 +2,12 @@ package view
 
 import (
 	"fmt"
+
 	"github.com/fachschaftinformatik/web/internal/urls"
+	"github.com/fachschaftinformatik/web/model"
 )
 
-type Image struct {
-	ID, Title, Description string
-	Width, Height          int
-	AlbumCover             bool
-}
+type Image model.Image
 
 type GalleryItem struct {
 	Image

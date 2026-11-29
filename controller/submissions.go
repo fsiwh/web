@@ -9,17 +9,16 @@ import (
 	"time"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/exams"
-	"github.com/fachschaftinformatik/web/model/meetings"
+	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
 )
 
-func selectedAssignments(values []string) []exams.Assignment {
-	var result []exams.Assignment
+func selectedAssignments(values []string) []model.Assignment {
+	var result []model.Assignment
 	for _, value := range values {
 		module, version, ok := strings.Cut(value, "|")
 		if ok {
-			result = append(result, exams.Assignment{ModuleID: module, Version: version})
+			result = append(result, model.Assignment{ModuleID: module, Version: version})
 		}
 	}
 	return result
@@ -29,7 +28,7 @@ func (c *Handler) ExamsSubmissions(w http.ResponseWriter, r *http.Request) {
 
 	submissions, err := c.exams.Submissions(r.Context(), w.(*sessionResponse).session.UserID, false)
 	if err != nil {
-		c.examsWriteError(w, r, err)
+		c.handleError(w, r, err)
 		return
 	}
 	c.render(w, "submissions", false, view.Page{Title: "Meine Einreichungen", Active: "exams", SubmissionList: view.SubmissionListPage{Submissions: mapRecords(submissions, submissionView)}})
@@ -40,22 +39,22 @@ func (c *Handler) ExamsSubmission(w http.ResponseWriter, r *http.Request) {
 	userID := w.(*sessionResponse).session.UserID
 	submission, err := c.exams.Submission(r.Context(), userID, r.PathValue("submission"), false)
 	if err != nil {
-		c.examsWriteError(w, r, err)
+		c.handleError(w, r, err)
 		return
 	}
 	if r.Method == http.MethodPost {
 		if err := c.exams.Submit(r.Context(), userID, submission.ID); err != nil {
-			c.examsWriteError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
 		http.Redirect(w, r, urls.Submission(submission.ID), http.StatusSeeOther)
 		return
 	}
 	title := "Deine Einreichung"
-	if submission.Status == exams.Draft {
+	if submission.Status == model.Draft {
 		title = "Prüfe deine Angaben"
 	}
-	if submission.Status == exams.Pending {
+	if submission.Status == model.Pending {
 		title = "Einreichung eingegangen"
 	}
 	c.render(w, "submission", false, view.Page{Title: title, Active: "exams", Submission: &view.SubmissionPage{Entry: submissionView(submission), EditURL: urls.EditSubmission(submission.ID)}})
@@ -66,7 +65,7 @@ func (c *Handler) ReviewExamsSubmission(w http.ResponseWriter, r *http.Request) 
 	session := w.(*sessionResponse).session
 	submission, err := c.exams.Submission(r.Context(), session.UserID, r.PathValue("submission"), true)
 	if err != nil {
-		c.examsWriteError(w, r, err)
+		c.handleError(w, r, err)
 		return
 	}
 	page := view.Page{Title: "Einreichung prüfen", Active: "admin", Admin: &view.AdminPage{Section: "submissions", SectionTitle: "Einreichungen", View: "review", ReviewerOnly: !session.CanAdmin()}, Submission: &view.SubmissionPage{Entry: submissionView(submission), Reviewing: true, EditURL: urls.AdminSubmission(submission.ID) + "/edit"}}
@@ -78,18 +77,17 @@ func (c *Handler) ReviewExamsSubmission(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		err := c.exams.ReviewVersion(r.Context(), session.UserID, submission.ID, decision == "approve", r.PostForm.Get("edit_token"))
-		if errors.Is(err, exams.ErrConflict) {
+		switch {
+		case err == nil:
+			http.Redirect(w, r, urls.AdminSubmission(submission.ID), http.StatusSeeOther)
+			return
+		case errors.Is(err, model.ErrConflict):
 			page.Submission.Error = "Die Einreichung oder die bisherige Revision wurde bereits geändert. Lade die Seite neu und prüfe den aktuellen Stand."
 			page.DocumentTitle = "Fehler: Einreichung prüfen"
 			status = http.StatusConflict
-		} else {
-			if err != nil {
-				c.examsWriteError(w, r, err)
-				return
-			} else {
-				http.Redirect(w, r, urls.AdminSubmission(submission.ID), http.StatusSeeOther)
-				return
-			}
+		default:
+			c.handleError(w, r, err)
+			return
 		}
 	}
 	c.renderStatus(w, "submission", false, page, status)
@@ -98,7 +96,7 @@ func (c *Handler) ReviewExamsSubmission(w http.ResponseWriter, r *http.Request) 
 func (c *Handler) UploadExams(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 
-	catalog, err := c.exams.Catalog(r.Context())
+	catalog, err := c.exams.CatalogOptions(r.Context())
 	if err != nil {
 		c.serverError(w, err)
 		return
@@ -115,60 +113,58 @@ func (c *Handler) UploadExams(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		revisionOf = r.PostForm.Get("revision")
 	}
-	var selected []exams.Assignment
+	var selected []model.Assignment
 	if submissionID != "" {
 		submission, err := c.exams.Submission(r.Context(), userID, submissionID, form.ReviewEditing)
 		if err != nil {
-			c.examsWriteError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
-		if !form.ReviewEditing && submission.Status != exams.Draft {
-			c.examsWriteError(w, r, exams.ErrConflict)
+		if !form.ReviewEditing && submission.Status != model.Draft {
+			c.handleError(w, r, model.ErrConflict)
 			return
 		}
 		form.SubmissionID, form.Existing = submission.ID, mapRecords(submission.Documents, examView)
 		form.EditToken = submission.EditToken
 		form.Date, form.Comment = submissionView(submission).DateLabel(), submission.Comment
 		selected, revisionOf = submission.Assignments, submission.RevisionOf
-	} else {
-		if revisionOf != "" {
-			base, err := c.exams.Revision(r.Context(), userID, revisionOf)
-			if err != nil {
-				c.examsWriteError(w, r, err)
-				return
-			}
-			selected = base.Assignments
-			form.Comment = base.Comment
-			if date, err := time.Parse("2006-01-02", base.Date); err == nil {
-				form.Date = date.Format("02.01.2006")
-			}
-			page.Title = "Neue Revision einreichen"
+	} else if revisionOf != "" {
+		base, err := c.exams.Revision(r.Context(), userID, revisionOf)
+		if err != nil {
+			c.handleError(w, r, err)
+			return
 		}
+		selected = base.Assignments
+		form.Comment = base.Comment
+		if date, err := time.Parse("2006-01-02", base.Date); err == nil {
+			form.Date = date.Format("02.01.2006")
+		}
+		page.Title = "Neue Revision einreichen"
 	}
 	form.Revision = revisionOf != ""
 	form.RevisionID = revisionOf
-	form.Scope = examsFilterView(exams.Scope(selected))
+	scope := model.Scope(selected)
 	if len(selected) == 0 {
 		preferred, err := c.exams.Settings(r.Context(), userID)
 		if err != nil {
-			c.examsWriteError(w, r, err)
+			c.handleError(w, r, err)
 			return
 		}
-		form.Scope = examsFilterView(preferred)
+		scope = preferred
 	}
-	query := r.URL.Query()
+	values := r.URL.Query()
+	if r.Method == http.MethodPost {
+		values = r.PostForm
+	}
 	if form.ReviewEditing && r.Method == http.MethodPost {
 		form.EditToken = r.PostForm.Get("edit_token")
 	}
-	explicitScope := query.Has("program") || query.Has("degree") || query.Has("version") || r.Method == http.MethodPost
+	explicitScope := values.Has("program") || values.Has("degree") || values.Has("version") || r.Method == http.MethodPost
 	if explicitScope {
-		values := query
-		if r.Method == http.MethodPost {
-			values = r.PostForm
-		}
-		form.Scope = view.ExamsFilter{Programs: slices.DeleteFunc(values["program"], func(value string) bool { return value == "all" || value == "" }), Degrees: values["degree"], Versions: values["version"]}
+		scope = model.ExamFilter{Programs: slices.DeleteFunc(values["program"], func(value string) bool { return value == "all" || value == "" }), Degrees: values["degree"], Versions: values["version"]}
 	}
-	form.Scope = examsFilterView(catalog.NormalizeFilter(examsFilterModel(form.Scope)))
+	scope = catalog.NormalizeFilter(scope)
+	form.Scope = scope
 	status := http.StatusOK
 	if r.Method == http.MethodPost {
 		form.Date, form.Comment = strings.TrimSpace(r.PostForm.Get("date")), strings.TrimSpace(r.PostForm.Get("comment"))
@@ -200,17 +196,9 @@ func (c *Handler) UploadExams(w http.ResponseWriter, r *http.Request) {
 			status = 422
 		}
 	}
-	form.Programs = view.UploadOptions(catalog.Programs(), form.Scope.Programs)
-	form.Degrees = view.UploadOptions(catalog.Degrees(), form.Scope.Degrees)
-	form.Versions = view.UploadOptions(catalog.Versions(), form.Scope.Versions)
-	for i := range form.Programs {
-		form.Programs[i].Label = catalog.ProgramLabel(form.Programs[i].Name)
-	}
-	for i := range form.Degrees {
-		form.Degrees[i].Label = exams.DegreeLabel(form.Degrees[i].Name)
-	}
-	available := catalog.Assignments(examsFilterModel(form.Scope))
-	allowed := make(map[string]exams.Assignment, len(available))
+	form.Programs, form.Degrees, form.Versions = examOptions(catalog, scope)
+	available := catalog.Assignments(model.ExamFilter{Programs: scope.Programs, Degrees: scope.Degrees, Versions: scope.Versions})
+	allowed := make(map[string]model.Assignment, len(available))
 	for _, a := range available {
 		allowed[a.Key()] = a
 	}
@@ -219,10 +207,6 @@ func (c *Handler) UploadExams(w http.ResponseWriter, r *http.Request) {
 		form.ChooseScope = true
 		form.Errors["version"] = "Für diese Auswahl gibt es keine passenden Module. Ändere die Auswahl."
 		status = 422
-	}
-	values := query
-	if r.Method == http.MethodPost {
-		values = r.PostForm
 	}
 	form.Modules = values["module"]
 	moduleSelection := r.Method == http.MethodPost && (values.Get("module_selection") == "1" || values.Has("module"))
@@ -237,15 +221,15 @@ func (c *Handler) UploadExams(w http.ResponseWriter, r *http.Request) {
 		form.Groups[i].Selected = slices.Contains(form.Modules, form.Groups[i].Title)
 	}
 	if moduleSelection {
-		var fields exams.ValidationErrors
-		selected, fields = exams.ResolveModules(available, form.Modules)
+		var fields model.ValidationErrors
+		selected, fields = model.ResolveModules(available, form.Modules)
 		for field, message := range fields {
 			form.Errors[field] = message
 		}
 	}
 
 	if r.Method == http.MethodPost && !form.ChooseScope {
-		submission := exams.SubmissionDraft{Comment: form.Comment, RevisionOf: revisionOf, SubmissionID: submissionID}
+		submission := model.SubmissionDraft{Comment: form.Comment, RevisionOf: revisionOf, SubmissionID: submissionID}
 		var dateError string
 		submission.Date, dateError = parseDate(&form.DateInput)
 		if dateError != "" {
@@ -268,7 +252,7 @@ func (c *Handler) UploadExams(w http.ResponseWriter, r *http.Request) {
 		if r.MultipartForm != nil {
 			for _, header := range r.MultipartForm.File["files"] {
 				uploaded = true
-				if header.Size > meetings.MaxPDFBytes {
+				if header.Size > model.MaxPDFBytes {
 					form.Errors["files"] = "Die Datei darf höchstens 8 MB groß sein."
 					break
 				}
@@ -277,14 +261,14 @@ func (c *Handler) UploadExams(w http.ResponseWriter, r *http.Request) {
 					c.serverError(w, err)
 					return
 				}
-				value, err := io.ReadAll(io.LimitReader(file, meetings.MaxPDFBytes+1))
+				value, err := io.ReadAll(io.LimitReader(file, model.MaxPDFBytes+1))
 				file.Close()
 				if err != nil {
 					c.serverError(w, err)
 					return
 				}
 				total += len(value)
-				if total > exams.MaxUploadBytes {
+				if total > model.MaxUploadBytes {
 					form.Errors["files"] = "Wähle genau eine Datei aus."
 					break
 				}
@@ -300,33 +284,32 @@ func (c *Handler) UploadExams(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(form.Errors) == 0 {
-			var result exams.UploadResult
+			var result model.UploadResult
 			var err error
 			if form.ReviewEditing {
 				result, err = c.exams.EditSubmission(r.Context(), userID, submission, form.EditToken)
 			} else {
 				result, err = c.exams.SaveDraft(r.Context(), userID, submission)
 			}
-			var fields exams.ValidationErrors
-			if errors.As(err, &fields) {
+			var fields model.ValidationErrors
+			switch {
+			case errors.As(err, &fields):
 				form.Errors = fields
-			} else {
-				if err != nil {
-					c.examsWriteError(w, r, err)
-					return
-				} else {
-					next := urls.CheckSubmission(result.SubmissionID)
-					if form.ReviewEditing {
-						next = urls.AdminSubmission(result.SubmissionID)
-					}
-					if r.Header.Get("HX-Request") == "true" {
-						w.Header().Set("HX-Redirect", next)
-						w.WriteHeader(200)
-						return
-					}
-					http.Redirect(w, r, next, http.StatusSeeOther)
+			case err != nil:
+				c.handleError(w, r, err)
+				return
+			default:
+				next := urls.CheckSubmission(result.SubmissionID)
+				if form.ReviewEditing {
+					next = urls.AdminSubmission(result.SubmissionID)
+				}
+				if r.Header.Get("HX-Request") == "true" {
+					w.Header().Set("HX-Redirect", next)
+					w.WriteHeader(http.StatusOK)
 					return
 				}
+				http.Redirect(w, r, next, http.StatusSeeOther)
+				return
 			}
 		}
 		if uploaded && form.Errors["files"] == "" && r.Header.Get("HX-Request") != "true" {
@@ -334,28 +317,5 @@ func (c *Handler) UploadExams(w http.ResponseWriter, r *http.Request) {
 		}
 		status = 422
 	}
-	if status == 422 {
-		page.DocumentTitle = "Fehler: " + page.Title
-	}
 	c.renderStatus(w, "upload", false, page, status)
-}
-
-func (c *Handler) examsWriteError(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, exams.ErrConflict) {
-		c.pageError(w, exams.ErrConflict.Error(), http.StatusConflict)
-		return
-	}
-	if errors.Is(err, exams.ErrNotFound) {
-		c.notFound(w, r)
-		return
-	}
-	if errors.Is(err, exams.ErrForbidden) {
-		c.pageError(w, err.Error(), http.StatusForbidden)
-		return
-	}
-	if errors.Is(err, exams.ErrStorage) {
-		c.pageError(w, "Die Dateien konnten nicht gespeichert werden. Versuche es später erneut.", http.StatusServiceUnavailable)
-		return
-	}
-	c.serverError(w, err)
 }

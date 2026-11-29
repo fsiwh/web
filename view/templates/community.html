@@ -1,4 +1,3 @@
-{{ define "sidebar" }}{{ end }}
 {{ define "content" }}
   <p class="govuk-body">
     Ob im Forum, bei Veranstaltungen oder mit einer eigenen Idee: Alle Studierenden können die
@@ -13,54 +12,9 @@
   <hr class="govuk-section-break govuk-section-break--xl govuk-section-break--visible" />
   <h2 class="govuk-heading-l">Austausch und Ideen</h2>
   <div class="app-community-cards">
-    <div class="app-community-card">
-      <img
-        class="app-community-card__image"
-        src="/assets/community/discuss-and-give-feedback.svg"
-        alt=""
-        width="320"
-        height="180"
-        loading="lazy"
-      />
-      <h3 class="govuk-heading-m">Tausch dich im Forum aus</h3>
-      <p class="govuk-body">
-        Du hast Fragen zum Studium oder Tipps für andere? Im Forum kannst du dich mit anderen
-        Studierenden austauschen.
-      </p>
-      <p class="govuk-body"><a class="govuk-link" href="/posts">Zum Forum</a></p>
-    </div>
-    <div class="app-community-card">
-      <img
-        class="app-community-card__image"
-        src="/assets/community/research-interview.png"
-        alt=""
-        width="1220"
-        height="814"
-        loading="lazy"
-      />
-      <h3 class="govuk-heading-m">Bring deine Ideen ein</h3>
-      <p class="govuk-body">
-        Du möchtest eine Veranstaltung organisieren oder ein eigenes Projekt starten? Stell uns
-        deine Idee vor und gestalte die Fachschaft mit.
-      </p>
-      <p class="govuk-body"><a class="govuk-link" href="#mitmachen">So kannst du mitmachen</a></p>
-    </div>
-    <div class="app-community-card">
-      <img
-        class="app-community-card__image"
-        src="/assets/community/workshop.png"
-        alt=""
-        width="1220"
-        height="814"
-        loading="lazy"
-      />
-      <h3 class="govuk-heading-m">Lernmaterial finden und teilen</h3>
-      <p class="govuk-body">
-        Nutze Lernmaterial zur Prüfungsvorbereitung oder reiche selbst ein Dokument ein und hilf
-        anderen beim Lernen.
-      </p>
-      <p class="govuk-body"><a class="govuk-link" href="/exams">Zum Lernmaterial</a></p>
-    </div>
+    {{ template "community-card" (card "discuss-and-give-feedback.svg" 320 180 "Tausch dich im Forum aus" "Du hast Fragen zum Studium oder Tipps für andere? Im Forum kannst du dich mit anderen Studierenden austauschen." "/posts" "Zum Forum") }}
+    {{ template "community-card" (card "research-interview.png" 1220 814 "Bring deine Ideen ein" "Du möchtest eine Veranstaltung organisieren oder ein eigenes Projekt starten? Stell uns deine Idee vor und gestalte die Fachschaft mit." "#mitmachen" "So kannst du mitmachen") }}
+    {{ template "community-card" (card "workshop.png" 1220 814 "Lernmaterial finden und teilen" "Nutze Lernmaterial zur Prüfungsvorbereitung oder reiche selbst ein Dokument ein und hilf anderen beim Lernen." "/exams" "Zum Lernmaterial") }}
   </div>
   <hr class="govuk-section-break govuk-section-break--xl govuk-section-break--visible" />
   <section aria-labelledby="community-events">

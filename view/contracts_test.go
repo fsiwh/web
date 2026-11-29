@@ -125,3 +125,53 @@ func TestExplicitFragmentContracts(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidFormControls(t *testing.T) {
+	renderer, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const problem = "Bitte prüfe die Eingabe."
+	for _, tc := range []struct {
+		page, field, inputType string
+		configure              func(*Page)
+	}{
+		{"login", "password", "password", func(p *Page) { p.Login.PasswordError = problem }},
+		{"upload", "files", "file", func(p *Page) {
+			p.Upload = UploadPage{Action: "/exams/upload", Errors: map[string]string{"files": problem}}
+		}},
+		{"admin", "name", "text", func(p *Page) {
+			p.Admin = &AdminPage{View: "form", Action: "/admin/settings", Fields: []AdminField{{ID: "name", Label: "Name", Kind: "text", Error: problem}}}
+		}},
+		{"preferences", "new-password", "password", func(p *Page) {
+			p.Preferences = PreferencesPage{Section: "password", Action: "/account/password", Fields: []AccountField{{ID: "new-password", Label: "Neues Passwort", Type: "password", Error: problem}}}
+		}},
+	} {
+		t.Run(tc.page, func(t *testing.T) {
+			page := contractPage(tc.page, tc.page != "login")
+			tc.configure(&page)
+			var out strings.Builder
+			if err := renderer.RenderPage(&out, tc.page, page); err != nil {
+				t.Fatal(err)
+			}
+			root, err := html.Parse(strings.NewReader(out.String()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var anchor, field, csrf, toggle bool
+			for node := range root.Descendants() {
+				attrs := make(map[string]string, len(node.Attr))
+				for _, a := range node.Attr {
+					attrs[a.Key] = a.Val
+				}
+				anchor = anchor || node.Data == "a" && attrs["href"] == "#"+tc.field && node.FirstChild != nil && node.FirstChild.Data == problem
+				field = field || node.Data == "input" && attrs["id"] == tc.field && attrs["type"] == tc.inputType
+				csrf = csrf || node.Data == "input" && attrs["name"] == "csrf" && attrs["type"] == "hidden" && attrs["value"] == page.CSRF
+				toggle = toggle || node.Data == "button" && attrs["aria-controls"] == tc.field
+			}
+			if !anchor || !field || !csrf || tc.inputType == "password" && !toggle {
+				t.Fatalf("invalid form: summary link=%t field=%t csrf=%t password toggle=%t", anchor, field, csrf, toggle)
+			}
+		})
+	}
+}

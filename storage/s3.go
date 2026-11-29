@@ -47,7 +47,8 @@ func NewS3(cfg *config.Config) (*Client, error) {
 		Region: region, BaseEndpoint: aws.String(endpoint.String()), UsePathStyle: true,
 		Credentials: credentials.NewStaticCredentialsProvider(cfg.S3AccessKey, cfg.S3SecretKey, ""),
 		HTTPClient: &http.Client{
-			Timeout:       2 * time.Minute,
+			Timeout: 2 * time.Minute,
+			// Do not forward credentials or uploads on redirects.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
