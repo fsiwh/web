@@ -4,9 +4,7 @@ Status: canonical contract for the breaking URL and naming migration. Temporary
 compatibility redirects belong in the front proxy; see the
 [redirect plan](url-redirects.md).
 
-The migration also includes packages, files, identifiers and UI wording. Follow
-the [canonical naming contract](naming.md): code and URLs are English; UI labels
-remain German and use one consistent term per concept.
+Use English for code and URLs. Use consistent German terms in the UI.
 
 ## Principles
 
