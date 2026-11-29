@@ -3,7 +3,6 @@ package model
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
@@ -15,7 +14,6 @@ import (
 	"net/mail"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,13 +26,39 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-var (
-	ErrCredentials = errors.New("E-Mail-Adresse oder Passwort ist falsch.")
-	ErrInactive    = errors.New("Dein Konto ist deaktiviert.")
-	ErrUnverified  = errors.New("Bestätige zuerst deine E-Mail-Adresse.")
-	ErrToken       = errors.New("Der Link ist ungültig oder abgelaufen. Fordere einen neuen Link an.")
-	ErrEmailExists = errors.New("Für diese E-Mail-Adresse besteht bereits ein Konto.")
+const (
+	SessionIdleTimeout = 30 * time.Minute
+	UsersPerPage       = 20
+	dummyArgon2Hash    = "$argon2id$v=19$m=65536,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 )
+
+var (
+	ErrCredentials     = errors.New("E-Mail-Adresse oder Passwort ist falsch.")
+	ErrInactive        = errors.New("Dein Konto ist deaktiviert.")
+	ErrUnverified      = errors.New("Bestätige zuerst deine E-Mail-Adresse.")
+	ErrToken           = errors.New("Der Link ist ungültig oder abgelaufen. Fordere einen neuen Link an.")
+	ErrEmailExists     = errors.New("Für diese E-Mail-Adresse besteht bereits ein Konto.")
+	ErrQualification   = errors.New("Wähle einen gültigen Studiengang und Abschluss aus.")
+	ErrProgramVersion  = errors.New("Wähle eine gültige Prüfungsordnung für deinen Studiengang und Abschluss aus.")
+	ErrCurrentPassword = errors.New("Dein aktuelles Passwort ist falsch.")
+	ErrEmailUnchanged  = errors.New("Gib eine andere E-Mail-Adresse als deine aktuelle ein.")
+	ErrProfileNotFound = errors.New("public profile not found")
+)
+
+type DomainPolicy struct{ Registration, Accounts []string }
+type Program struct{ ID, Name string }
+type Invitation struct{ Name, Email string }
+type Preferences struct{ Name, Email, PendingEmail string }
+type PublicProfile struct {
+	ID             int64
+	PublicID, Name string
+}
+
+type Mailer interface {
+	SendVerificationEmail(to, name, link string) error
+	SendPasswordResetEmail(to, name, link string) error
+	SendAccountChangedEmail(to, name, kind string) error
+}
 
 type Users struct {
 	db      *sql.DB
@@ -44,25 +68,30 @@ type Users struct {
 }
 
 func NewUsers(db *sql.DB, baseURL string, domains DomainPolicy) *Users {
-	domains.Registration = append([]string{}, domains.Registration...)
-	domains.Accounts = append([]string{}, domains.Accounts...)
+	domains.Registration = slices.Clone(domains.Registration)
+	domains.Accounts = slices.Clone(domains.Accounts)
 	return &Users{domains: domains, db: db, queries: database.New(db), baseURL: strings.TrimRight(baseURL, "/")}
 }
 
-type Session struct {
-	ID, CSRF      string
-	UserID        int64
-	Role          string
-	Authenticated bool
-	Expires       time.Time
-	IdleExpires   time.Time
-	Remembered    bool
+func (s *Users) Domains() DomainPolicy {
+	return DomainPolicy{Registration: slices.Clone(s.domains.Registration), Accounts: slices.Clone(s.domains.Accounts)}
 }
 
-func (s Session) CanAdmin() bool { return s.Authenticated && s.Role == "admin" }
+type Session struct {
+	ID, CSRF, Role       string
+	UserID               int64
+	Authenticated        bool
+	Expires, IdleExpires time.Time
+	Remembered           bool
+}
 
-func (s Session) CanReview() bool {
-	return s.Authenticated && (s.Role == "admin" || s.Role == "editor")
+func (s Session) CanAdmin() bool  { return s.Authenticated && s.Role == "admin" }
+func (s Session) CanReview() bool { return s.Authenticated && isEditorial(s.Role) }
+func (s Session) Deadline() time.Time {
+	if !s.IdleExpires.IsZero() && s.IdleExpires.Before(s.Expires) {
+		return s.IdleExpires
+	}
+	return s.Expires
 }
 
 func token() (string, error) {
@@ -73,10 +102,7 @@ func token() (string, error) {
 	return hex.EncodeToString(value[:]), nil
 }
 
-func digest(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
-}
+func digest(value string) string { return sha256Hex([]byte(value)) }
 
 func (s *Users) CreateSession(ctx context.Context, userID int64) (*Session, error) {
 	return s.CreateLoginSession(ctx, userID, false)
@@ -87,20 +113,20 @@ func (s *Users) CreateLoginSession(ctx context.Context, userID int64, remember b
 	if err != nil {
 		return nil, err
 	}
-	expires := time.Now().UTC().Add(8 * time.Hour)
+	now := time.Now().UTC()
+	expires := now.Add(8 * time.Hour)
 	params := database.CreateSessionParams{ID: digest(value)}
 	if userID != 0 {
 		role, err := s.queries.GetAccountLoginRole(ctx, userID)
 		if err != nil {
 			return nil, err
 		}
-		params.UserID = &userID
-		params.LoginRole = role
+		params.UserID, params.LoginRole = &userID, role
 		if remember && role == "user" {
 			params.Remembered = 1
-			expires = time.Now().UTC().Add(14 * 24 * time.Hour)
+			expires = now.Add(14 * 24 * time.Hour)
 		} else {
-			idle := FormatUTC(time.Now().UTC().Add(SessionIdleTimeout))
+			idle := FormatUTC(now.Add(SessionIdleTimeout))
 			params.IdleExpiresAt = &idle
 		}
 	}
@@ -126,7 +152,8 @@ func (s *Users) Session(ctx context.Context, value string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	expires, err := time.Parse(time.RFC3339, row.ExpiresAt)
+	now := time.Now()
+	expires, parseErr := time.Parse(time.RFC3339, row.ExpiresAt)
 	var idleExpiry time.Time
 	if row.IdleExpiresAt != nil {
 		idleExpiry, _ = time.Parse(time.RFC3339, *row.IdleExpiresAt)
@@ -136,29 +163,51 @@ func (s *Users) Session(ctx context.Context, value string) (*Session, error) {
 		userID = *row.UserID
 	}
 	authenticated := row.UserID != nil
-	idleExpired := row.IdleExpiresAt != nil && (idleExpiry.IsZero() || !time.Now().Before(idleExpiry))
-	role, loginRole := row.Role, row.LoginRole
-	roleChanged := authenticated && ((role == "admin" && loginRole != "admin") || (role == "editor" && loginRole != "admin" && loginRole != "editor"))
-	if err != nil || !time.Now().Before(expires) || idleExpired || roleChanged || authenticated && (row.Active != 1 || row.Verified != 1 || role == "") {
+	idleExpired := row.IdleExpiresAt != nil && (idleExpiry.IsZero() || !now.Before(idleExpiry))
+	roleChanged := authenticated && ((row.Role == "admin" && row.LoginRole != "admin") || (row.Role == "editor" && !isEditorial(row.LoginRole)))
+	if parseErr != nil || !now.Before(expires) || idleExpired || roleChanged || authenticated && (row.Active != 1 || row.Verified != 1 || row.Role == "") {
 		if err := s.DeleteSession(ctx, value); err != nil {
 			return nil, err
 		}
 		event, reason := "session.revoked", "account_access_revoked"
-		if err != nil {
+		switch {
+		case parseErr != nil:
 			reason = "invalid_expiry"
-		} else if !time.Now().Before(expires) {
+		case !now.Before(expires):
 			event, reason = "session.expired", "expired"
-		} else if idleExpired {
+		case idleExpired:
 			event, reason = "session.expired", "inactive"
 		}
 		audit.Audit(ctx, event, reason, userID)
 		return nil, nil
 	}
-	return &Session{ID: value, CSRF: digest("csrf:" + value), UserID: userID, Role: role, Authenticated: authenticated, Expires: expires, IdleExpires: idleExpiry, Remembered: row.Remembered == 1}, nil
+	return &Session{
+		ID: value, CSRF: digest("csrf:" + value), UserID: userID, Role: row.Role,
+		Authenticated: authenticated, Expires: expires, IdleExpires: idleExpiry, Remembered: row.Remembered == 1,
+	}, nil
 }
 
 func (s *Users) DeleteSession(ctx context.Context, value string) error {
 	return s.queries.DeleteSession(ctx, digest(value))
+}
+
+func (s *Users) TouchSession(ctx context.Context, session *Session) error {
+	if !session.Authenticated || session.IdleExpires.IsZero() {
+		return nil
+	}
+	now := time.Now().UTC()
+	idle := now.Add(SessionIdleTimeout)
+	if session.Expires.Before(idle) {
+		idle = session.Expires
+	}
+	idleAt := FormatUTC(idle)
+	if err := requireOneRow(s.queries.TouchSession(ctx, database.TouchSessionParams{
+		IdleExpiresAt: &idleAt, ID: digest(session.ID), Now: FormatUTC(now),
+	})); err != nil {
+		return err
+	}
+	session.IdleExpires = idle
+	return nil
 }
 
 func (s *Users) Login(ctx context.Context, email, password string) (int64, error) {
@@ -166,9 +215,9 @@ func (s *Users) Login(ctx context.Context, email, password string) (int64, error
 		audit.Audit(ctx, "account.login", "invalid_email", 0)
 		return 0, ErrCredentials
 	}
-	user, err := s.queries.GetUserByEmail(ctx, strings.ToLower(strings.TrimSpace(email)))
+	user, err := s.queries.GetUserByEmail(ctx, normalizeEmail(email))
 	if errors.Is(err, sql.ErrNoRows) {
-		VerifyPassword("$argon2id$v=19$m=65536,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", password)
+		VerifyPassword(dummyArgon2Hash, password)
 		accountEvent(ctx, "account.login", "account_not_found", 0, email)
 		return 0, ErrCredentials
 	}
@@ -202,8 +251,10 @@ func (s *Users) Directory(ctx context.Context) (*Directory, error) {
 		if err != nil {
 			return nil, err
 		}
-		records[i] = User{ID: row.ID, PublicID: id, Name: row.Name, Email: row.Email, Role: row.Role,
-			Program: row.Program, Degree: row.Degree, Active: row.Active == 1, Verified: row.Verified == 1, InvitationPending: row.InvitationPending == 1}
+		records[i] = User{
+			ID: row.ID, PublicID: id, Name: row.Name, Email: row.Email, Role: row.Role,
+			Program: row.Program, Degree: row.Degree, Active: row.Active == 1, Verified: row.Verified == 1, InvitationPending: row.InvitationPending == 1,
+		}
 	}
 	return NewDirectory(records), nil
 }
@@ -213,11 +264,15 @@ func (s *Users) Programs(ctx context.Context) ([]Program, error) {
 	if err != nil {
 		return nil, err
 	}
-	var result []Program
-	for _, row := range rows {
-		result = append(result, Program{ID: row.PublicID, Name: row.Name})
+	result := make([]Program, len(rows))
+	for i, row := range rows {
+		result[i] = Program{ID: row.PublicID, Name: row.Name}
 	}
 	return result, nil
+}
+
+func (s *Users) ProgramVersions(ctx context.Context) ([]string, error) {
+	return s.queries.ListAccountProgramVersions(ctx)
 }
 
 func (s *Users) RegistrationQualification(ctx context.Context, programID, degree string) (*int64, error) {
@@ -228,27 +283,12 @@ func (s *Users) RegistrationQualification(ctx context.Context, programID, degree
 		return nil, ErrQualification
 	}
 	id, err := s.queries.GetAccountQualification(ctx, database.GetAccountQualificationParams{PublicID: programID, Degree: degree})
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrQualification
-	}
-	return &id, err
+	return &id, mapNoRows(err, ErrQualification)
 }
 
-var ErrQualification = errors.New("Wähle einen gültigen Studiengang und Abschluss aus.")
-
-var ErrProgramVersion = errors.New("Wähle eine gültige Prüfungsordnung für deinen Studiengang und Abschluss aus.")
-
-func (s *Users) ProgramVersions(ctx context.Context) ([]string, error) {
-	return s.queries.ListAccountProgramVersions(ctx)
-}
-
-func (s *Users) RegistrationVersion(ctx context.Context, programID, degree, version string) error {
+func (s *Users) checkProgramVersion(ctx context.Context, program *int64, version string) error {
 	if version == "" {
 		return nil
-	}
-	program, err := s.RegistrationQualification(ctx, programID, degree)
-	if err != nil {
-		return err
 	}
 	if program == nil {
 		return ErrProgramVersion
@@ -263,58 +303,67 @@ func (s *Users) RegistrationVersion(ctx context.Context, programID, degree, vers
 	return nil
 }
 
+func (s *Users) RegistrationVersion(ctx context.Context, programID, degree, version string) error {
+	if version == "" {
+		return nil
+	}
+	program, err := s.RegistrationQualification(ctx, programID, degree)
+	if err != nil {
+		return err
+	}
+	return s.checkProgramVersion(ctx, program, version)
+}
+
 func (s *Users) Register(ctx context.Context, name, email, password, programID, degree, version string) error {
-	a, b, c := s.RegistrationErrors(name, email, password)
-	if a != "" || b != "" || c != "" {
+	if a, b, c := s.RegistrationErrors(name, email, password); a != "" || b != "" || c != "" {
 		return errors.New("Prüfe die Angaben im Formular.")
 	}
 	program, err := s.RegistrationQualification(ctx, programID, degree)
 	if err != nil {
 		return err
 	}
-	if err := s.RegistrationVersion(ctx, programID, degree, version); err != nil {
+	if err := s.checkProgramVersion(ctx, program, version); err != nil {
 		return err
 	}
 	hash, err := HashPassword(password)
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	q := s.queries.WithTx(tx)
-	taken, err := q.AccountEmailInUse(ctx, strings.TrimSpace(email))
-	if err != nil {
-		return err
-	}
-	if taken {
-		if err := tx.Rollback(); err != nil {
-			return err
+	normEmail, trimmedName := normalizeEmail(email), strings.TrimSpace(name)
+	userID, err := withTxVal(ctx, s.db, func(tx *sql.Tx, q *database.Queries) (int64, error) {
+		taken, err := q.AccountEmailInUse(ctx, strings.TrimSpace(email))
+		if err != nil {
+			return 0, err
 		}
+		if taken {
+			return 0, ErrEmailExists
+		}
+		user, err := CreateUserTx(ctx, tx, database.CreateUserParams{
+			Email: normEmail, Name: trimmedName, Password: hash, Role: "user", Active: 1, ProgramID: program,
+		})
+		if err != nil {
+			return 0, err
+		}
+		if version != "" {
+			programs, _ := json.Marshal([]string{programID})
+			degrees, _ := json.Marshal([]string{degree})
+			versions, _ := json.Marshal([]string{version})
+			if err := q.InsertExamPrefs(ctx, database.InsertExamPrefsParams{
+				UserID: user.ID, Programs: string(programs), Degrees: string(degrees), Versions: string(versions),
+			}); err != nil {
+				return 0, err
+			}
+		}
+		return user.ID, s.queueToken(ctx, tx, user.ID, normEmail, trimmedName, "verify")
+	})
+	if errors.Is(err, ErrEmailExists) {
 		accountEvent(ctx, "account.register", "email_exists", 0, email)
 		return ErrEmailExists
 	}
-	user, err := CreateUserTx(ctx, tx, database.CreateUserParams{Email: strings.ToLower(strings.TrimSpace(email)), Name: strings.TrimSpace(name), Password: hash, Role: "user", Active: 1, ProgramID: program})
 	if err != nil {
 		return err
 	}
-	if version != "" {
-		programs, _ := json.Marshal([]string{programID})
-		degrees, _ := json.Marshal([]string{degree})
-		versions, _ := json.Marshal([]string{version})
-		if err := q.InsertExamPrefs(ctx, database.InsertExamPrefsParams{UserID: user.ID, Programs: string(programs), Degrees: string(degrees), Versions: string(versions)}); err != nil {
-			return err
-		}
-	}
-	if err := s.queueToken(ctx, tx, user.ID, strings.ToLower(strings.TrimSpace(email)), strings.TrimSpace(name), "verify"); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	accountEvent(ctx, "account.register", "verification_queued", user.ID, email)
+	accountEvent(ctx, "account.register", "verification_queued", userID, email)
 	return nil
 }
 
@@ -336,13 +385,17 @@ func (s *Users) queueLink(ctx context.Context, tx *sql.Tx, userID int64, email, 
 		duration = 24 * time.Hour
 	}
 	q := s.queries.WithTx(tx)
-	if err := q.UpsertToken(ctx, database.UpsertTokenParams{ID: digest(value), UserID: userID, Kind: kind, ExpiresAt: FormatUTC(time.Now().Add(duration))}); err != nil {
+	if err := q.UpsertToken(ctx, database.UpsertTokenParams{
+		ID: digest(value), UserID: userID, Kind: kind, ExpiresAt: FormatUTC(time.Now().Add(duration)),
+	}); err != nil {
 		return err
 	}
 	if err := q.DeleteUserAccountLinkMailByKind(ctx, database.DeleteUserAccountLinkMailByKindParams{UserID: userID, Kind: kind}); err != nil {
 		return err
 	}
-	return q.InsertAccountLinkMail(ctx, database.InsertAccountLinkMailParams{UserID: userID, Kind: kind, Recipient: email, Name: name, Link: s.baseURL + path + "?token=" + url.QueryEscape(value)})
+	return q.InsertAccountLinkMail(ctx, database.InsertAccountLinkMailParams{
+		UserID: userID, Kind: kind, Recipient: email, Name: name, Link: s.baseURL + path + "?token=" + url.QueryEscape(value),
+	})
 }
 
 func (s *Users) RequestReset(ctx context.Context, email string) error {
@@ -358,19 +411,32 @@ func (s *Users) RequestReset(ctx context.Context, email string) error {
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := s.queueToken(ctx, tx, user.ID, strings.ToLower(user.Email), user.Name, "reset"); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
+	if err := withTx(ctx, s.db, func(tx *sql.Tx, _ *database.Queries) error {
+		return s.queueToken(ctx, tx, user.ID, strings.ToLower(user.Email), user.Name, "reset")
+	}); err != nil {
 		return err
 	}
 	accountEvent(ctx, "account.password_reset_requested", "mail_queued", user.ID, email)
 	return nil
+}
+
+func hashValidPassword(password string) (string, error) {
+	if msg := PasswordError(password); msg != "" {
+		return "", errors.New(msg)
+	}
+	return HashPassword(password)
+}
+
+func revokeAndNotify(ctx context.Context, q *database.Queries, userID int64, kind, previousEmail string) error {
+	if err := q.DeleteUserTokens(ctx, userID); err != nil {
+		return err
+	}
+	if err := q.DeleteUserAccountLinkMail(ctx, userID); err != nil {
+		return err
+	}
+	return q.InsertAccountChangeMail(ctx, database.InsertAccountChangeMailParams{
+		Kind: kind, UserID: userID, PreviousEmail: previousEmail,
+	})
 }
 
 func (s *Users) ConsumeToken(ctx context.Context, value, kind, password string) error {
@@ -395,104 +461,90 @@ func (s *Users) ConsumeToken(ctx context.Context, value, kind, password string) 
 			audit.Audit(ctx, "account.password_reset", "invalid_or_expired_link", 0)
 			return ErrToken
 		}
-		message := PasswordError(password)
-		if message != "" {
-			return errors.New(message)
-		}
-		hash, err = HashPassword(password)
-		if err != nil {
+		if hash, err = hashValidPassword(password); err != nil {
 			return err
 		}
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	q := s.queries.WithTx(tx)
-	tokenID := digest(value)
-	var replacement, previous string
-	if err := q.LockToken(ctx, tokenID); err != nil {
-		return err
-	}
-	if kind == "verify" {
-		change, err := q.GetEmailChange(ctx, tokenID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var userID int64
+	var replacement string
+	var tokenExpired bool
+	err := withTx(ctx, s.db, func(_ *sql.Tx, q *database.Queries) error {
+		tokenID := digest(value)
+		if err := q.LockToken(ctx, tokenID); err != nil {
 			return err
 		}
-		replacement, previous = change.Email, change.PreviousEmail
-		pending, err := q.HasEmailChange(ctx, tokenID)
-		if err != nil {
-			return err
+		var previous string
+		if kind == "verify" {
+			change, err := q.GetEmailChange(ctx, tokenID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			replacement, previous = change.Email, change.PreviousEmail
+			pending, err := q.HasEmailChange(ctx, tokenID)
+			if err != nil {
+				return err
+			}
+			if pending && (replacement == "" || s.EmailError(replacement) != "") {
+				return ErrToken
+			}
 		}
-		if pending && (replacement == "" || s.EmailError(replacement) != "") {
+		var err error
+		userID, err = q.ConsumeToken(ctx, database.ConsumeTokenParams{ID: tokenID, Kind: kind, Now: FormatUTC(time.Now())})
+		if errors.Is(err, sql.ErrNoRows) {
+			tokenExpired = true
 			return ErrToken
 		}
-	}
-	userID, err := q.ConsumeToken(ctx, database.ConsumeTokenParams{ID: tokenID, Kind: kind, Now: FormatUTC(time.Now())})
-	if errors.Is(err, sql.ErrNoRows) {
-		if err := tx.Rollback(); err != nil {
+		if err != nil {
 			return err
 		}
+		switch {
+		case replacement != "":
+			taken, err := q.OtherAccountEmailInUse(ctx, database.OtherAccountEmailInUseParams{Email: replacement, UserID: userID})
+			if err != nil {
+				return err
+			}
+			if taken {
+				return ErrEmailExists
+			}
+			if err := q.ApplyAccountEmailChange(ctx, database.ApplyAccountEmailChangeParams{Email: replacement, UserID: userID, PreviousEmail: previous}); err != nil {
+				return err
+			}
+			if err := revokeAndNotify(ctx, q, userID, "email_changed", previous); err != nil {
+				return err
+			}
+		case kind == "verify":
+			if _, err := q.VerifyUser(ctx, userID); err != nil {
+				return err
+			}
+		default:
+			if _, err := q.UpdateUserPassword(ctx, database.UpdateUserPasswordParams{ID: userID, Password: hash}); err != nil {
+				return err
+			}
+			if err := q.DeleteUserSessions(ctx, &userID); err != nil {
+				return err
+			}
+			if err := revokeAndNotify(ctx, q, userID, "password_changed", ""); err != nil {
+				return err
+			}
+		}
+		return q.DeleteUserAccountLinkMailByKind(ctx, database.DeleteUserAccountLinkMailByKindParams{UserID: userID, Kind: kind})
+	})
+	if tokenExpired {
 		audit.Audit(ctx, "account.token", "invalid_or_expired_link", 0)
-		return ErrToken
 	}
 	if err != nil {
 		return err
 	}
-	if replacement != "" {
-		taken, lookupErr := q.OtherAccountEmailInUse(ctx, database.OtherAccountEmailInUseParams{Email: replacement, UserID: userID})
-		if lookupErr != nil {
-			return lookupErr
-		}
-		if taken {
-			return ErrEmailExists
-		}
-		err = q.ApplyAccountEmailChange(ctx, database.ApplyAccountEmailChangeParams{Email: replacement, UserID: userID, PreviousEmail: previous})
-		if err == nil {
-			err = revokeAccountLinks(ctx, q, userID)
-		}
-		if err == nil {
-			err = queueAccountChange(ctx, q, userID, "email_changed", previous)
-		}
-	} else if kind == "verify" {
-		_, err = q.VerifyUser(ctx, userID)
-	} else {
-		_, err = q.UpdateUserPassword(ctx, database.UpdateUserPasswordParams{ID: userID, Password: hash})
-		if err == nil {
-			err = q.DeleteUserSessions(ctx, &userID)
-		}
-		if err == nil {
-			err = revokeAccountLinks(ctx, q, userID)
-		}
-		if err == nil {
-			err = queueAccountChange(ctx, q, userID, "password_changed", "")
-		}
-	}
-	if err != nil {
-		return err
-	}
-	if err := q.DeleteUserAccountLinkMailByKind(ctx, database.DeleteUserAccountLinkMailByKindParams{UserID: userID, Kind: kind}); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	if replacement != "" {
+	switch {
+	case replacement != "":
 		audit.Audit(ctx, "account.email_changed", "success", userID)
-	} else if kind == "verify" {
+	case kind == "verify":
 		audit.Audit(ctx, "account.email_confirmed", "success", userID)
-	} else {
+	default:
 		audit.Audit(ctx, "account.password_reset", "success", userID)
 		audit.Audit(ctx, "session.revoked", "password_reset", userID)
 	}
 	return nil
-}
-
-type Mailer interface {
-	SendVerificationEmail(to, name, link string) error
-	SendPasswordResetEmail(to, name, link string) error
-	SendAccountChangedEmail(to, name, kind string) error
 }
 
 func (s *Users) DeliverMail(ctx context.Context, mailer Mailer) error {
@@ -508,12 +560,12 @@ func (s *Users) DeliverMail(ctx context.Context, mailer Mailer) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		change := m.Kind == "password_changed" || m.Kind == "email_changed"
-		if change {
+		switch m.Kind {
+		case "password_changed", "email_changed":
 			err = mailer.SendAccountChangedEmail(m.Recipient, m.Name, m.Kind)
-		} else if m.Kind == "verify" {
+		case "verify":
 			err = mailer.SendVerificationEmail(m.Recipient, m.Name, m.Link)
-		} else {
+		default:
 			err = mailer.SendPasswordResetEmail(m.Recipient, m.Name, m.Link)
 		}
 		if err != nil {
@@ -530,107 +582,71 @@ func (s *Users) DeliverMail(ctx context.Context, mailer Mailer) error {
 }
 
 func (s *Users) PurgeExpired(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	now := FormatUTC(time.Now())
-	q := s.queries.WithTx(tx)
-	sessions, err := q.PurgeExpiredSessions(ctx, now)
-	if err != nil {
-		return err
-	}
 	expired := map[int64]int64{}
-	for _, userID := range sessions {
-		if userID == nil {
-			expired[0]++
-		} else {
-			expired[*userID]++
+	var tokenCount, mailCount int64
+	if err := withTx(ctx, s.db, func(_ *sql.Tx, q *database.Queries) error {
+		now := FormatUTC(time.Now())
+		sessions, err := q.PurgeExpiredSessions(ctx, now)
+		if err != nil {
+			return err
 		}
-	}
-	tokens, err := q.PurgeExpiredTokens(ctx, now)
-	if err != nil {
-		return err
-	}
-	mail, err := q.PurgeRevokedAccountLinkMail(ctx)
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
+		for _, uid := range sessions {
+			if uid == nil {
+				expired[0]++
+			} else {
+				expired[*uid]++
+			}
+		}
+		tokens, err := q.PurgeExpiredTokens(ctx, now)
+		if err != nil {
+			return err
+		}
+		tokenCount, _ = tokens.RowsAffected()
+		mail, err := q.PurgeRevokedAccountLinkMail(ctx)
+		if err != nil {
+			return err
+		}
+		mailCount, _ = mail.RowsAffected()
+		return nil
+	}); err != nil {
 		return err
 	}
 	for userID, count := range expired {
 		audit.Audit(ctx, "session.expired", "purged", userID, slog.Int64("count", count))
 	}
-	if count, err := tokens.RowsAffected(); err == nil && count > 0 {
-		audit.Audit(ctx, "account.tokens_expired", "purged", 0, slog.Int64("count", count))
+	if tokenCount > 0 {
+		audit.Audit(ctx, "account.tokens_expired", "purged", 0, slog.Int64("count", tokenCount))
 	}
-	if count, err := mail.RowsAffected(); err == nil && count > 0 {
-		audit.Audit(ctx, "account.mail", "expired_or_revoked", 0, slog.Int64("count", count))
+	if mailCount > 0 {
+		audit.Audit(ctx, "account.mail", "expired_or_revoked", 0, slog.Int64("count", mailCount))
 	}
 	return nil
 }
 
-const SessionIdleTimeout = 30 * time.Minute
-
-func (s Session) Deadline() time.Time {
-	if !s.IdleExpires.IsZero() && s.IdleExpires.Before(s.Expires) {
-		return s.IdleExpires
-	}
-	return s.Expires
-}
-
-func (s *Users) TouchSession(ctx context.Context, session *Session) error {
-	if !session.Authenticated || session.IdleExpires.IsZero() {
-		return nil
-	}
-	now := time.Now().UTC()
-	idle := minTime(now.Add(SessionIdleTimeout), session.Expires)
-	idleAt := FormatUTC(idle)
-	n, err := s.queries.TouchSession(ctx, database.TouchSessionParams{IdleExpiresAt: &idleAt, ID: digest(session.ID), Now: FormatUTC(now)})
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return sql.ErrNoRows
-	}
-	session.IdleExpires = idle
-	return nil
-}
-
-func minTime(a, b time.Time) time.Time {
-	if a.Before(b) {
-		return a
-	}
-	return b
-}
-
-func (s *Users) RegistrationErrors(name, email, password string) (nameError, emailError, passwordError string) {
-	nameError = NameError(name)
-	emailError = validateEmail(email, s.domains.Registration)
-	passwordError = PasswordError(password)
-	return
+func (s *Users) RegistrationErrors(name, email, password string) (string, string, string) {
+	return NameError(name), validateEmail(email, s.domains.Registration), PasswordError(password)
 }
 
 func NameError(name string) string {
-	switch length := utf8.RuneCountInString(strings.TrimSpace(name)); {
-	case length == 0:
+	switch n := utf8.RuneCountInString(strings.TrimSpace(name)); {
+	case n == 0:
 		return "Bitte gib einen Namen an."
-	case length < 2 || length > 64:
+	case n < 2 || n > 64:
 		return "Der Name muss zwischen 2 und 64 Zeichen lang sein."
+	default:
+		return ""
 	}
-	return ""
 }
 
 func PasswordError(password string) string {
-	switch length := utf8.RuneCountInString(password); {
-	case length == 0:
+	switch n := utf8.RuneCountInString(password); {
+	case n == 0:
 		return "Bitte lege ein Passwort fest."
-	case length < 8:
+	case n < 8:
 		return "Das Passwort muss mindestens 8 Zeichen lang sein."
+	default:
+		return ""
 	}
-	return ""
 }
 
 func HashPassword(password string) (string, error) {
@@ -651,16 +667,12 @@ func VerifyPassword(hash, password string) bool {
 	if len(parts) != 6 || parts[1] != "argon2id" || parts[2] != "v=19" || parts[3] != "m=65536,t=3,p=2" {
 		return false
 	}
-	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
-	if err != nil || len(salt) != 16 {
+	salt, err1 := base64.RawStdEncoding.DecodeString(parts[4])
+	key, err2 := base64.RawStdEncoding.DecodeString(parts[5])
+	if err1 != nil || err2 != nil || len(salt) != 16 || len(key) != 32 {
 		return false
 	}
-	key, err := base64.RawStdEncoding.DecodeString(parts[5])
-	if err != nil || len(key) != 32 {
-		return false
-	}
-	actual := argon2.IDKey([]byte(password), salt, 3, 64*1024, 2, 32)
-	return subtle.ConstantTimeCompare(actual, key) == 1
+	return subtle.ConstantTimeCompare(argon2.IDKey([]byte(password), salt, 3, 64*1024, 2, 32), key) == 1
 }
 
 func (s *Users) Invite(ctx context.Context, tx *sql.Tx, name, email string) (database.User, error) {
@@ -668,11 +680,8 @@ func (s *Users) Invite(ctx context.Context, tx *sql.Tx, name, email string) (dat
 }
 
 func (s *Users) InviteAccess(ctx context.Context, tx *sql.Tx, name, email, role string) (database.User, error) {
-	if role != "editor" && role != "admin" {
-		return database.User{}, ErrCredentials
-	}
-	email = strings.ToLower(strings.TrimSpace(email))
-	if s.EmailError(email) != "" {
+	email = normalizeEmail(email)
+	if !isEditorial(role) || s.EmailError(email) != "" {
 		return database.User{}, ErrCredentials
 	}
 	q := database.New(tx)
@@ -695,7 +704,7 @@ func (s *Users) InviteAccess(ctx context.Context, tx *sql.Tx, name, email, role 
 	if err != nil {
 		return database.User{}, err
 	}
-	if _, err := publicid.Ensure(ctx, tx, "users", strconv.FormatInt(user.ID, 10)); err != nil {
+	if _, err := ensureIntID(ctx, tx, "users", user.ID); err != nil {
 		return database.User{}, err
 	}
 	if user.Verified != 1 {
@@ -709,60 +718,42 @@ func (s *Users) InviteAccess(ctx context.Context, tx *sql.Tx, name, email, role 
 	return user, nil
 }
 
-type Invitation struct{ Name, Email string }
-
 func (s *Users) Invitation(ctx context.Context, value string) (Invitation, error) {
 	if len(value) != 64 {
 		return Invitation{}, ErrToken
 	}
 	row, err := s.queries.GetAccountInvitation(ctx, database.GetAccountInvitationParams{ID: digest(value), Now: FormatUTC(time.Now())})
-	if errors.Is(err, sql.ErrNoRows) {
-		return Invitation{}, ErrToken
-	}
-	return Invitation{Name: row.Name, Email: strings.ToLower(row.Email)}, err
+	return Invitation{Name: row.Name, Email: strings.ToLower(row.Email)}, mapNoRows(err, ErrToken)
 }
 
 func (s *Users) AcceptInvitation(ctx context.Context, value, password string) error {
 	if _, err := s.Invitation(ctx, value); err != nil {
 		return err
 	}
-	message := PasswordError(password)
-	if message != "" {
-		return errors.New(message)
-	}
-	hash, err := HashPassword(password)
+	hash, err := hashValidPassword(password)
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	userID, err := withTxVal(ctx, s.db, func(_ *sql.Tx, q *database.Queries) (int64, error) {
+		id, err := q.ConsumeAccountInvitation(ctx, database.ConsumeAccountInvitationParams{ID: digest(value), Now: FormatUTC(time.Now())})
+		if err != nil {
+			return 0, mapNoRows(err, ErrToken)
+		}
+		if _, err := q.UpdateUserPassword(ctx, database.UpdateUserPasswordParams{ID: id, Password: hash}); err != nil {
+			return 0, err
+		}
+		if _, err := q.VerifyUser(ctx, id); err != nil {
+			return 0, err
+		}
+		if err := q.SetAccountInvitationPending(ctx, database.SetAccountInvitationPendingParams{UserID: id, Pending: 0}); err != nil {
+			return 0, err
+		}
+		if err := q.DeleteUserSessions(ctx, &id); err != nil {
+			return 0, err
+		}
+		return id, q.DeleteUserAccountLinkMailByKind(ctx, database.DeleteUserAccountLinkMailByKindParams{UserID: id, Kind: "verify"})
+	})
 	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	q := s.queries.WithTx(tx)
-	userID, err := q.ConsumeAccountInvitation(ctx, database.ConsumeAccountInvitationParams{ID: digest(value), Now: FormatUTC(time.Now())})
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrToken
-	}
-	if err != nil {
-		return err
-	}
-	if _, err := q.UpdateUserPassword(ctx, database.UpdateUserPasswordParams{ID: userID, Password: hash}); err != nil {
-		return err
-	}
-	if _, err := q.VerifyUser(ctx, userID); err != nil {
-		return err
-	}
-	if err := q.SetAccountInvitationPending(ctx, database.SetAccountInvitationPendingParams{UserID: userID, Pending: 0}); err != nil {
-		return err
-	}
-	if err := q.DeleteUserSessions(ctx, &userID); err != nil {
-		return err
-	}
-	if err := q.DeleteUserAccountLinkMailByKind(ctx, database.DeleteUserAccountLinkMailByKindParams{UserID: userID, Kind: "verify"}); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
 		return err
 	}
 	audit.Audit(ctx, "account.invitation_accepted", "success", userID)
@@ -771,38 +762,24 @@ func (s *Users) AcceptInvitation(ctx context.Context, value, password string) er
 }
 
 func (s *Users) ResendConfirmation(ctx context.Context, userID int64) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
+	var email string
+	sent, err := withTxVal(ctx, s.db, func(tx *sql.Tx, q *database.Queries) (bool, error) {
+		user, err := q.GetUser(ctx, userID)
+		if err != nil || user.Verified == 1 {
+			return false, err
+		}
+		email = user.Email
+		path := urls.ConfirmEmailPath
+		if user.InvitationPending == 1 {
+			path = urls.AcceptInvitationPath
+		}
+		return true, s.queueLink(ctx, tx, user.ID, user.Email, user.Name, "verify", path)
+	})
+	if err == nil && sent {
+		accountEvent(ctx, "account.confirmation_resent", "mail_queued", userID, email)
 	}
-	defer tx.Rollback()
-	user, err := database.New(tx).GetUser(ctx, userID)
-	if err != nil {
-		return false, err
-	}
-	if user.Verified == 1 {
-		return false, nil
-	}
-	path := urls.ConfirmEmailPath
-	if user.InvitationPending == 1 {
-		path = urls.AcceptInvitationPath
-	}
-	if err := s.queueLink(ctx, tx, user.ID, user.Email, user.Name, "verify", path); err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	accountEvent(ctx, "account.confirmation_resent", "mail_queued", user.ID, user.Email)
-	return true, nil
+	return sent, err
 }
-
-type Preferences struct {
-	Name, Email, PendingEmail string
-}
-
-var ErrCurrentPassword = errors.New("Dein aktuelles Passwort ist falsch.")
-var ErrEmailUnchanged = errors.New("Gib eine andere E-Mail-Adresse als deine aktuelle ein.")
 
 func (s *Users) Preferences(ctx context.Context, userID int64) (Preferences, error) {
 	p, err := s.queries.GetAccountPreferences(ctx, database.GetAccountPreferencesParams{UserID: userID, Now: FormatUTC(time.Now())})
@@ -811,15 +788,11 @@ func (s *Users) Preferences(ctx context.Context, userID int64) (Preferences, err
 
 func (s *Users) ChangeName(ctx context.Context, userID int64, name string) error {
 	name = strings.TrimSpace(name)
-	if message := NameError(name); message != "" {
-		return errors.New(message)
+	if msg := NameError(name); msg != "" {
+		return errors.New(msg)
 	}
-	n, err := s.queries.UpdateAccountName(ctx, database.UpdateAccountNameParams{UserID: userID, Name: name})
-	if err != nil {
+	if err := requireOneRow(s.queries.UpdateAccountName(ctx, database.UpdateAccountNameParams{UserID: userID, Name: name})); err != nil {
 		return err
-	}
-	if n != 1 {
-		return sql.ErrNoRows
 	}
 	audit.Audit(ctx, "account.name_changed", "success", userID)
 	return nil
@@ -838,46 +811,37 @@ func (s *Users) preferenceCredential(ctx context.Context, userID int64, password
 }
 
 func (s *Users) RequestEmailChange(ctx context.Context, userID int64, email, password string) error {
-	email = strings.ToLower(strings.TrimSpace(email))
-	if message := s.EmailError(email); message != "" {
-		return errors.New(message)
+	email = normalizeEmail(email)
+	if msg := s.EmailError(email); msg != "" {
+		return errors.New(msg)
 	}
 	hash, err := s.preferenceCredential(ctx, userID, password)
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	q := s.queries.WithTx(tx)
-	identity, err := q.GetAccountIdentityWithCredential(ctx, database.GetAccountIdentityWithCredentialParams{UserID: userID, Password: hash})
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrCurrentPassword
-	} else if err != nil {
-		return err
-	}
-	if strings.EqualFold(identity.Email, email) {
-		return ErrEmailUnchanged
-	}
-	taken, err := q.AccountEmailInUse(ctx, email)
-	if err != nil {
-		return err
-	}
-	if taken {
-		return ErrEmailExists
-	}
-	if err := q.DeleteEmailChange(ctx, userID); err != nil {
-		return err
-	}
-	if err := s.queueToken(ctx, tx, userID, email, identity.Name, "verify"); err != nil {
-		return err
-	}
-	if err := q.InsertEmailChange(ctx, database.InsertEmailChangeParams{Email: email, PreviousEmail: identity.Email, UserID: userID}); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
+	if err := withTx(ctx, s.db, func(tx *sql.Tx, q *database.Queries) error {
+		identity, err := q.GetAccountIdentityWithCredential(ctx, database.GetAccountIdentityWithCredentialParams{UserID: userID, Password: hash})
+		if err != nil {
+			return mapNoRows(err, ErrCurrentPassword)
+		}
+		if strings.EqualFold(identity.Email, email) {
+			return ErrEmailUnchanged
+		}
+		taken, err := q.AccountEmailInUse(ctx, email)
+		if err != nil {
+			return err
+		}
+		if taken {
+			return ErrEmailExists
+		}
+		if err := q.DeleteEmailChange(ctx, userID); err != nil {
+			return err
+		}
+		if err := s.queueToken(ctx, tx, userID, email, identity.Name, "verify"); err != nil {
+			return err
+		}
+		return q.InsertEmailChange(ctx, database.InsertEmailChangeParams{Email: email, PreviousEmail: identity.Email, UserID: userID})
+	}); err != nil {
 		return err
 	}
 	audit.Audit(ctx, "account.email_change_requested", "mail_queued", userID)
@@ -885,40 +849,25 @@ func (s *Users) RequestEmailChange(ctx context.Context, userID int64, email, pas
 }
 
 func (s *Users) ChangePassword(ctx context.Context, userID int64, sessionID, current, password string) error {
-	if message := PasswordError(password); message != "" {
-		return errors.New(message)
+	hash, err := hashValidPassword(password)
+	if err != nil {
+		return err
 	}
 	previous, err := s.preferenceCredential(ctx, userID, current)
 	if err != nil {
 		return err
 	}
-	hash, err := HashPassword(password)
-	if err != nil {
-		return err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	q := s.queries.WithTx(tx)
-	n, err := q.UpdateAccountPasswordWithCredential(ctx, database.UpdateAccountPasswordWithCredentialParams{Password: hash, UserID: userID, PreviousPassword: previous})
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return ErrCurrentPassword
-	}
-	if err := q.DeleteOtherUserSessions(ctx, database.DeleteOtherUserSessionsParams{UserID: &userID, SessionID: digest(sessionID)}); err != nil {
-		return err
-	}
-	if err := revokeAccountLinks(ctx, q, userID); err != nil {
-		return err
-	}
-	if err := queueAccountChange(ctx, q, userID, "password_changed", ""); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
+	if err := withTx(ctx, s.db, func(_ *sql.Tx, q *database.Queries) error {
+		if err := requireOneRow(q.UpdateAccountPasswordWithCredential(ctx, database.UpdateAccountPasswordWithCredentialParams{
+			Password: hash, UserID: userID, PreviousPassword: previous,
+		})); err != nil {
+			return mapNoRows(err, ErrCurrentPassword)
+		}
+		if err := q.DeleteOtherUserSessions(ctx, database.DeleteOtherUserSessionsParams{UserID: &userID, SessionID: digest(sessionID)}); err != nil {
+			return err
+		}
+		return revokeAndNotify(ctx, q, userID, "password_changed", "")
+	}); err != nil {
 		return err
 	}
 	audit.Audit(ctx, "account.password_changed", "success", userID)
@@ -926,31 +875,13 @@ func (s *Users) ChangePassword(ctx context.Context, userID int64, sessionID, cur
 	return nil
 }
 
-func revokeAccountLinks(ctx context.Context, q *database.Queries, userID int64) error {
-	if err := q.DeleteUserTokens(ctx, userID); err != nil {
-		return err
-	}
-	return q.DeleteUserAccountLinkMail(ctx, userID)
-}
-
-func queueAccountChange(ctx context.Context, q *database.Queries, userID int64, kind, previousEmail string) error {
-	return q.InsertAccountChangeMail(ctx, database.InsertAccountChangeMailParams{Kind: kind, UserID: userID, PreviousEmail: previousEmail})
-}
-
 type User struct {
-	ID                int64
-	Name, Email, Role string
-	PublicID          string
-	Program           string
-	Degree            string
-	Active            bool
-	Verified          bool
-	InvitationPending bool
+	ID                                           int64
+	Name, Email, Role, PublicID, Program, Degree string
+	Active, Verified, InvitationPending          bool
 }
 
-type Directory struct {
-	users []User
-}
+type Directory struct{ users []User }
 
 func NewDirectory(records []User) *Directory {
 	records = slices.Clone(records)
@@ -961,15 +892,14 @@ func NewDirectory(records []User) *Directory {
 }
 
 func (d *Directory) Get(id string) (User, bool) {
-	for _, user := range d.users {
-		if publicid.Valid(id) && user.PublicID == id {
-			return user, true
-		}
+	if !publicid.Valid(id) {
+		return User{}, false
+	}
+	if i := slices.IndexFunc(d.users, func(u User) bool { return u.PublicID == id }); i >= 0 {
+		return d.users[i], true
 	}
 	return User{}, false
 }
-
-const UsersPerPage = 20
 
 type UserPage struct {
 	Users                []User
@@ -977,94 +907,63 @@ type UserPage struct {
 }
 
 type DirectoryFilter struct {
-	Query  string
-	Roles  []string
-	Status string
+	Query, Status string
+	Roles         []string
 }
 
 func (d *Directory) Filter(filter DirectoryFilter, number int) (UserPage, bool) {
-	records := search(d.users, filter.Query)
-	records = slices.DeleteFunc(records, func(user User) bool {
-		if len(filter.Roles) > 0 && !slices.Contains(filter.Roles, user.Role) {
-			return true
+	query := normalizeEmail(filter.Query)
+	var records []User
+	for _, u := range d.users {
+		if query != "" && !strings.Contains(strings.ToLower(u.Name+" "+u.Email), query) {
+			continue
+		}
+		if len(filter.Roles) > 0 && !slices.Contains(filter.Roles, u.Role) {
+			continue
 		}
 		switch filter.Status {
 		case "verified":
-			return !user.Verified
+			if !u.Verified {
+				continue
+			}
 		case "unverified":
-			return user.Verified
+			if u.Verified {
+				continue
+			}
 		case "active":
-			return !user.Active
+			if !u.Active {
+				continue
+			}
 		case "inactive":
-			return user.Active
+			if u.Active {
+				continue
+			}
 		}
-		return false
-	})
-	page := UserPage{Number: number, Pages: max(1, (len(records)+UsersPerPage-1)/UsersPerPage), Total: len(records)}
-	if number < 1 || number > page.Pages {
-		return page, false
+		records = append(records, u)
 	}
-	start := (number - 1) * UsersPerPage
-	page.Users = records[start:min(start+UsersPerPage, len(records))]
-	return page, true
-}
-
-func search(all []User, query string) []User {
-	var result []User
-	query = strings.ToLower(strings.TrimSpace(query))
-	for _, user := range all {
-		if strings.Contains(strings.ToLower(user.Name+" "+user.Email), query) {
-			result = append(result, user)
-		}
-	}
-	return result
-}
-
-type Program struct{ ID, Name string }
-
-var ErrProfileNotFound = errors.New("public profile not found")
-
-type PublicProfile struct {
-	ID       int64
-	PublicID string
-	Name     string
+	slice, pages, ok := paginateSlice(records, number, UsersPerPage)
+	return UserPage{Users: slice, Number: number, Pages: pages, Total: len(records)}, ok
 }
 
 func (s *Users) PublicProfile(ctx context.Context, value string) (PublicProfile, error) {
-	var profile PublicProfile
 	id, err := s.ResolvePublicID(ctx, value)
-	if errors.Is(err, sql.ErrNoRows) {
-		return profile, ErrProfileNotFound
-	}
 	if err != nil {
-		return profile, err
+		return PublicProfile{}, mapNoRows(err, ErrProfileNotFound)
 	}
 	row, err := s.queries.GetAccountPublicProfile(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = ErrProfileNotFound
-	}
-	return PublicProfile{ID: row.ID, PublicID: value, Name: row.Name}, err
+	return PublicProfile{ID: row.ID, PublicID: value, Name: row.Name}, mapNoRows(err, ErrProfileNotFound)
 }
 
 func (s *Users) PublicID(ctx context.Context, internal int64) (string, error) {
-	return publicid.Ensure(ctx, s.db, "users", strconv.FormatInt(internal, 10))
+	return ensureIntID(ctx, s.db, "users", internal)
 }
 
 func (s *Users) ResolvePublicID(ctx context.Context, value string) (int64, error) {
-	if !publicid.Valid(value) {
+	id, err := resolveIntID(ctx, s.db, "users", value)
+	if errors.Is(err, ErrNotFound) {
 		return 0, sql.ErrNoRows
 	}
-	internal, err := publicid.Resolve(ctx, s.db, "users", value)
-	if err != nil {
-		return 0, err
-	}
-	return strconv.ParseInt(internal, 10, 64)
-}
-
-type DomainPolicy struct{ Registration, Accounts []string }
-
-func (s *Users) Domains() DomainPolicy {
-	return DomainPolicy{Registration: slices.Clone(s.domains.Registration), Accounts: slices.Clone(s.domains.Accounts)}
+	return id, err
 }
 
 func (s *Users) EmailError(email string) string { return validateEmail(email, s.domains.Accounts) }
@@ -1073,15 +972,13 @@ func validateEmail(email string, domains []string) string {
 	if email == "" {
 		return "Gib deine E-Mail-Adresse ein."
 	}
-	address, err := mail.ParseAddress(email)
-	if err != nil || address.Name != "" || (address.Address != email && address.String() != "<"+email+">") {
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Name != "" || (addr.Address != email && addr.String() != "<"+email+">") {
 		return "Gib eine vollständige E-Mail-Adresse ein."
 	}
 	domain := email[strings.LastIndex(email, "@")+1:]
-	for _, allowed := range domains {
-		if strings.EqualFold(domain, allowed) {
-			return ""
-		}
+	if slices.ContainsFunc(domains, func(d string) bool { return strings.EqualFold(domain, d) }) {
+		return ""
 	}
 	if len(domains) == 0 {
 		return "Die Anmeldung mit dieser E-Mail-Domain ist nicht freigeschaltet."
@@ -1099,20 +996,17 @@ func CreateUserTx(ctx context.Context, tx *sql.Tx, params database.CreateUserPar
 		return database.User{}, err
 	}
 	params.ID = userID
-	params.Email = strings.ToLower(strings.TrimSpace(params.Email))
+	params.Email = normalizeEmail(params.Email)
 	user, err := database.New(tx).CreateUser(ctx, params)
 	if err != nil {
 		return database.User{}, err
 	}
-	if _, err := publicid.Ensure(ctx, tx, "users", strconv.FormatInt(userID, 10)); err != nil {
-		return database.User{}, err
-	}
-	return user, nil
+	_, err = ensureIntID(ctx, tx, "users", userID)
+	return user, err
 }
 
 func accountEvent(ctx context.Context, event, outcome string, userID int64, email string) {
-	_, domain, _ := strings.Cut(strings.ToLower(strings.TrimSpace(email)), "@")
-	domain = strings.ReplaceAll(domain, "\r", "")
-	domain = strings.ReplaceAll(domain, "\n", "")
+	_, domain, _ := strings.Cut(normalizeEmail(email), "@")
+	domain = strings.NewReplacer("\r", "", "\n", "").Replace(domain)
 	audit.Audit(ctx, event, outcome, userID, slog.String("email_domain", domain))
 }

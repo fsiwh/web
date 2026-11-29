@@ -2,6 +2,7 @@ package model
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -10,7 +11,7 @@ import (
 	"image/draw"
 	"image/jpeg"
 	_ "image/png"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,14 @@ import (
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 )
+
+const MaxCoverBytes = 6 << 20
+
+type CoverUpload struct {
+	Data   []byte
+	Alt    string
+	Remove bool
+}
 
 type Events struct {
 	db      *sql.DB
@@ -47,6 +56,13 @@ type Event struct {
 	AlbumCoverID                                                       sql.NullInt64 `json:"GalleryCoverID"`
 }
 
+func (e Event) SortDate() string {
+	if e.EventDate != "" {
+		return e.EventDate
+	}
+	return e.SourcePublishedAt
+}
+
 type EventDraft struct{ Title, Body, Date, Time, Location string }
 
 func (d EventDraft) Validate() []FieldError {
@@ -55,36 +71,24 @@ func (d EventDraft) Validate() []FieldError {
 
 func eventFromRow(row database.Event, albumHasPhotos bool) Event {
 	e := Event{
-		InternalID: strconv.FormatInt(row.ID, 10), Title: row.Title, Body: row.Body, BodyFormat: row.BodyFormat,
+		InternalID: strconv.FormatInt(row.ID, 10), Title: row.Title, Body: readRichBody(row.Body, row.BodyFormat), BodyFormat: row.BodyFormat,
 		EventDate: row.EventDate, Location: row.Location, Created: row.CreatedAt, Updated: row.UpdatedAt,
 		CoverKey: row.CoverKey, CoverAlt: row.CoverAlt, CoverWidth: int(row.CoverWidth), CoverHeight: int(row.CoverHeight),
+		LegacyPostID: nullInt64(row.LegacyPostID), AlbumCoverID: nullInt64(row.GalleryCoverID),
 		SourceURL: row.SourceUrl, SourcePublishedAt: row.SourcePublishedAt, SourceStatus: row.SourceStatus,
 	}
-	if row.LegacyPostID != nil {
-		e.LegacyPostID = sql.NullInt64{Int64: *row.LegacyPostID, Valid: true}
-	}
-	if albumHasPhotos && row.GalleryAlbumID != nil {
-		e.AlbumID = sql.NullInt64{Int64: *row.GalleryAlbumID, Valid: true}
-	}
-	if row.GalleryCoverID != nil {
-		e.AlbumCoverID = sql.NullInt64{Int64: *row.GalleryCoverID, Valid: true}
-	}
-	if e.BodyFormat == "html" {
-		e.Body = content.SanitizeRichText(e.Body)
+	if albumHasPhotos {
+		e.AlbumID = nullInt64(row.GalleryAlbumID)
 	}
 	return e
 }
 
 func (s *Events) readEvent(ctx context.Context, row database.GetEventRow, err error) (Event, error) {
-	if errors.Is(err, sql.ErrNoRows) {
-		return Event{}, ErrNotFound
-	}
 	if err != nil {
-		return Event{}, err
+		return Event{}, notFound(err)
 	}
 	e := eventFromRow(row.Event, row.AlbumHasPhotos != 0)
-	err = s.references(ctx, &e)
-	return e, err
+	return e, s.references(ctx, &e)
 }
 
 func (s *Events) Lookup(ctx context.Context, event string) (Event, error) {
@@ -105,51 +109,36 @@ func (s *Events) ForPost(ctx context.Context, post string) (Event, error) {
 	return s.readEvent(ctx, database.GetEventRow(row), err)
 }
 
-func (e Event) SortDate() string {
-	if e.EventDate != "" {
-		return e.EventDate
-	}
-	return e.SourcePublishedAt
+func (s *Events) CanPublish(ctx context.Context, user int64) error {
+	return requireEditorialRole(ctx, s.q, user)
 }
 
 func (s *Events) Save(ctx context.Context, user int64, event string, d EventDraft, rich string, cover *CoverUpload) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-	q := s.q.WithTx(tx)
-	if err := requireEditorialRole(ctx, q, user); err != nil {
+	if err := requireEditorialRole(ctx, s.q, user); err != nil {
 		return "", err
 	}
 	var eventID int64
 	var lockID *int64
 	var current database.GetEventCoverRow
 	if event != "" {
-		eventID, err = resolveIntID(ctx, tx, "events", event)
-		if err != nil {
+		var err error
+		if eventID, err = resolveIntID(ctx, s.db, "events", event); err != nil {
 			return "", err
 		}
 		lockID = &eventID
-		current, err = q.GetEventCover(ctx, eventID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", ErrNotFound
-		}
-		if err != nil {
-			return "", err
+		if current, err = s.q.GetEventCover(ctx, eventID); err != nil {
+			return "", notFound(err)
 		}
 	}
-	body, format := d.Body, "plain"
-	if rich != "" {
-		body, format = content.SanitizeRichText(rich), "html"
-		d.Body = content.RichTextVisible(body)
-	}
+	body, visible, format := prepareRichBody(d.Body, rich)
+	d.Body = visible
 	if fields := d.Validate(); len(fields) > 0 {
 		return "", &ValidationError{Fields: fields}
 	}
-	if err := tx.Rollback(); err != nil {
+	date, err := schedule(d)
+	if err != nil {
 		return "", err
 	}
 	oldKey := current.CoverKey
@@ -157,10 +146,8 @@ func (s *Events) Save(ctx context.Context, user int64, event string, d EventDraf
 	newKey := ""
 	committed := false
 	defer func() {
-		if !committed && newKey != "" {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			_ = s.storage.Delete(cleanup, newKey)
+		if !committed && newKey != "" && s.storage != nil {
+			deleteBlobBestEffort(ctx, nil, s.storage.Delete, newKey)
 		}
 	}()
 	if cover != nil {
@@ -170,10 +157,13 @@ func (s *Events) Save(ctx context.Context, user int64, event string, d EventDraf
 		if cover.Remove {
 			coverKey, coverAlt, width, height = "", "", 0, 0
 		}
-		if len(cover.Data) > 0 {
+		if (len(cover.Data) > 0 || coverKey != "") && !cover.Remove {
 			if strings.TrimSpace(cover.Alt) == "" || utf8.RuneCountInString(cover.Alt) > 500 {
 				return "", &ValidationError{Fields: []FieldError{{Field: "cover_alt", Message: "Beschreibe das Titelbild mit höchstens 500 Zeichen."}}}
 			}
+			coverAlt = strings.TrimSpace(cover.Alt)
+		}
+		if len(cover.Data) > 0 {
 			photo, w, h, err := prepareCover(cover.Data)
 			if err != nil {
 				return "", err
@@ -187,77 +177,56 @@ func (s *Events) Save(ctx context.Context, user int64, event string, d EventDraf
 			}
 			coverKey, width, height = newKey, int64(w), int64(h)
 		}
-		if coverKey != "" && !cover.Remove {
-			if strings.TrimSpace(cover.Alt) == "" || utf8.RuneCountInString(cover.Alt) > 500 {
-				return "", &ValidationError{Fields: []FieldError{{Field: "cover_alt", Message: "Beschreibe das Titelbild mit höchstens 500 Zeichen."}}}
-			}
-			coverAlt = strings.TrimSpace(cover.Alt)
-		}
-	}
-	date, err := schedule(d)
-	if err != nil {
-		return "", err
-	}
-	tx, err = s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-	q = s.q.WithTx(tx)
-	if err := q.LockEventWriter(ctx, lockID); err != nil {
-		return "", err
-	}
-	if err := requireEditorialRole(ctx, q, user); err != nil {
-		return "", err
-	}
-	if event != "" {
-		current, err := q.GetEventCover(ctx, eventID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", ErrNotFound
-		} else if err != nil {
-			return "", err
-		}
-		if current.CoverKey != oldKey {
-			return "", errors.New("Der Termin wurde inzwischen geändert. Lade ihn erneut.")
-		}
 	}
 	title, location := strings.TrimSpace(d.Title), strings.TrimSpace(d.Location)
-	if event == "" {
-		eventID, err = publicid.NextInteger(ctx, tx, "events")
+	ref, err := withTxVal(ctx, s.db, func(tx *sql.Tx, q *database.Queries) (string, error) {
+		if err := q.LockEventWriter(ctx, lockID); err != nil {
+			return "", err
+		}
+		if err := requireEditorialRole(ctx, q, user); err != nil {
+			return "", err
+		}
+		if event != "" {
+			cur, err := q.GetEventCover(ctx, eventID)
+			if err != nil {
+				return "", notFound(err)
+			}
+			if cur.CoverKey != oldKey {
+				return "", errors.New("Der Termin wurde inzwischen geändert. Lade ihn erneut.")
+			}
+		}
+		var err error
+		if event == "" {
+			if eventID, err = publicid.NextInteger(ctx, tx, "events"); err != nil {
+				return "", err
+			}
+			err = q.CreateEvent(ctx, database.CreateEventParams{
+				ID: eventID, Title: title, Body: body, BodyFormat: format, EventDate: date, Location: location, UserID: user,
+				CoverKey: coverKey, CoverAlt: coverAlt, CoverWidth: width, CoverHeight: height,
+			})
+		} else {
+			err = q.UpdateEvent(ctx, database.UpdateEventParams{
+				ID: eventID, Title: title, Body: body, BodyFormat: format, EventDate: date, Location: location,
+				CoverKey: coverKey, CoverAlt: coverAlt, CoverWidth: width, CoverHeight: height,
+			})
+		}
 		if err != nil {
 			return "", err
 		}
-		err = q.CreateEvent(ctx, database.CreateEventParams{
-			ID: eventID, Title: title, Body: body, BodyFormat: format, EventDate: date, Location: location, UserID: user,
-			CoverKey: coverKey, CoverAlt: coverAlt, CoverWidth: width, CoverHeight: height,
-		})
-	} else {
-		err = q.UpdateEvent(ctx, database.UpdateEventParams{
-			ID: eventID, Title: title, Body: body, BodyFormat: format, EventDate: date, Location: location,
-			CoverKey: coverKey, CoverAlt: coverAlt, CoverWidth: width, CoverHeight: height,
-		})
-	}
-	if err != nil {
-		return "", err
-	}
-	if oldKey != coverKey {
-		if err = q.ClearEventCover(ctx, eventID); err != nil {
-			return "", err
+		if oldKey != coverKey {
+			if err := q.ClearEventCover(ctx, eventID); err != nil {
+				return "", err
+			}
 		}
-	}
-	ref, err := publicid.Ensure(ctx, tx, "events", strconv.FormatInt(eventID, 10))
+		return ensureIntID(ctx, tx, "events", eventID)
+	})
 	if err != nil {
-		return "", err
-	}
-	if err := tx.Commit(); err != nil {
 		return "", err
 	}
 	committed = true
 	audit.Content(ctx, "content.event_saved", title, urls.Event(ref))
-	if validCoverKey(oldKey) && oldKey != coverKey && s.storage != nil {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		_ = s.storage.Delete(cleanup, oldKey)
+	if _, ok := sourceToken(oldKey, "calendar/covers/", ".jpg"); ok && oldKey != coverKey && s.storage != nil {
+		deleteBlobBestEffort(ctx, nil, s.storage.Delete, oldKey)
 	}
 	return ref, nil
 }
@@ -270,16 +239,14 @@ func (s *Events) FindPage(ctx context.Context, now time.Time, page, size int, up
 	if err != nil {
 		return nil, 0, err
 	}
-	total := int(count)
-	size = min(100, max(1, size))
-	page = max(1, min(page, max(1, (total+size-1)/size)))
+	offset, limit := pageOffsetLimit(page, size, int(count))
 	rows, err := s.q.ListEvents(ctx, database.ListEventsParams{
-		UpcomingOnly: upcomingOnly, Today: today, Midnight: midnight, PageSize: int64(size), PageOffset: int64((page - 1) * size),
+		UpcomingOnly: upcomingOnly, Today: today, Midnight: midnight, PageSize: limit, PageOffset: offset,
 	})
 	if err != nil {
 		return nil, 0, err
 	}
-	var result []Event
+	result := make([]Event, 0, len(rows))
 	for _, row := range rows {
 		e := eventFromRow(row.Event, row.AlbumHasPhotos != 0)
 		if err := s.references(ctx, &e); err != nil {
@@ -287,69 +254,54 @@ func (s *Events) FindPage(ctx context.Context, now time.Time, page, size int, up
 		}
 		result = append(result, e)
 	}
-	return result, total, nil
+	return result, int(count), nil
 }
 
 func GroupEvents(records []Event, now time.Time) (upcoming, past []Event) {
-	now = now.In(Berlin)
+	today := now.In(Berlin).Format("2006-01-02")
 	for _, event := range records {
 		date := event.SortDate()
 		if stamp, err := time.Parse(time.RFC3339, date); err == nil {
 			date = stamp.In(Berlin).Format(time.DateOnly)
 		}
-		if event.SourceStatus == "cancelled" || len(date) >= 10 && date[:10] < now.Format("2006-01-02") {
+		if event.SourceStatus == "cancelled" || len(date) >= 10 && date[:10] < today {
 			past = append(past, event)
 		} else {
 			upcoming = append(upcoming, event)
 		}
 	}
-	sort.SliceStable(upcoming, func(i, j int) bool {
-		a, b := upcoming[i].SortDate(), upcoming[j].SortDate()
-		if a == "" {
-			return false
+	slices.SortStableFunc(upcoming, func(a, b Event) int {
+		da, db := a.SortDate(), b.SortDate()
+		if da == "" && db != "" {
+			return 1
 		}
-		if b == "" {
-			return true
+		if da != "" && db == "" {
+			return -1
 		}
-		return a < b
+		return cmp.Compare(da, db)
 	})
-	sort.SliceStable(past, func(i, j int) bool { return past[i].SortDate() > past[j].SortDate() })
+	slices.SortStableFunc(past, func(a, b Event) int { return cmp.Compare(b.SortDate(), a.SortDate()) })
 	return upcoming, past
-}
-
-const MaxCoverBytes = 6 << 20
-
-type CoverUpload struct {
-	Data   []byte
-	Alt    string
-	Remove bool
-}
-
-func (s *Events) CanPublish(ctx context.Context, user int64) error {
-	return requireEditorialRole(ctx, s.q, user)
 }
 
 func prepareCover(data []byte) ([]byte, int, int, error) {
 	const maxSide = 1600
-	invalid := func() ([]byte, int, int, error) {
-		return nil, 0, 0, &ValidationError{Fields: []FieldError{{Field: "cover", Message: "Wähle ein JPEG-, PNG- oder WebP-Bild mit höchstens 6 MB und 24 Megapixeln."}}}
-	}
+	invalidErr := &ValidationError{Fields: []FieldError{{Field: "cover", Message: "Wähle ein JPEG-, PNG- oder WebP-Bild mit höchstens 6 MB und 24 Megapixeln."}}}
 	if len(data) == 0 || len(data) > MaxCoverBytes {
-		return invalid()
+		return nil, 0, 0, invalidErr
 	}
-	config, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || (format != "jpeg" && format != "png" && format != "webp") || config.Width <= 0 || config.Height <= 0 || config.Width > 12000 || config.Height > 12000 || int64(config.Width)*int64(config.Height) > 24000000 {
-		return invalid()
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || (format != "jpeg" && format != "png" && format != "webp") || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 12000 || cfg.Height > 12000 || int64(cfg.Width)*int64(cfg.Height) > 24000000 {
+		return nil, 0, 0, invalidErr
 	}
 	source, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return invalid()
+		return nil, 0, 0, invalidErr
 	}
-	w, h := config.Width, config.Height
+	w, h := cfg.Width, cfg.Height
 	if max(w, h) > maxSide {
 		factor := float64(maxSide) / float64(max(w, h))
-		w = max(1, int(float64(w)*factor))
-		h = max(1, int(float64(h)*factor))
+		w, h = max(1, int(float64(w)*factor)), max(1, int(float64(h)*factor))
 	}
 	target := image.NewRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(target, target.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
@@ -367,47 +319,24 @@ func (s *Events) OpenCover(ctx context.Context, event string) (*storage.Object, 
 		return nil, err
 	}
 	cover, err := s.q.GetEventCover(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) {
+	if err != nil {
+		return nil, notFound(err)
+	}
+	if _, ok := sourceToken(cover.CoverKey, "calendar/covers/", ".jpg"); !ok {
 		return nil, ErrNotFound
 	}
-	if err != nil {
-		return nil, err
-	}
-	if !validCoverKey(cover.CoverKey) {
-		return nil, ErrNotFound
-	}
-	if s.storage == nil {
-		return nil, ErrStorage
-	}
-	object, err := s.storage.GetObject(ctx, cover.CoverKey)
-	if err != nil {
-		return nil, ErrStorage
-	}
-	object.Info.ContentType = "image/jpeg"
-	return object, nil
-}
-
-func validCoverKey(key string) bool {
-	value := strings.TrimSuffix(strings.TrimPrefix(key, "calendar/covers/"), ".jpg")
-	if (publicid.Valid(value) || storage.ValidObjectToken(value)) && key == "calendar/covers/"+value+".jpg" {
-		return true
-	}
-	id, err := strconv.ParseInt(value, 10, 64)
-	return err == nil && id > 0 && key == "calendar/covers/"+strconv.FormatInt(id, 10)+".jpg"
-}
-func parseEventDate(value string) (string, error) {
-	d, err := time.Parse("2.1.2006", strings.TrimSpace(value))
-	return d.Format("2006-01-02"), err
+	return openImageObject(ctx, s.storage, cover.CoverKey, "image/jpeg")
 }
 
 func schedule(d EventDraft) (string, error) {
 	if strings.TrimSpace(d.Date) == "" {
 		return "", nil
 	}
-	date, err := parseEventDate(d.Date)
+	parsed, err := time.Parse("2.1.2006", strings.TrimSpace(d.Date))
 	if err != nil {
 		return "", err
 	}
+	date := parsed.Format("2006-01-02")
 	if strings.TrimSpace(d.Time) == "" {
 		return date, nil
 	}
@@ -420,22 +349,20 @@ func schedule(d EventDraft) (string, error) {
 
 func (s *Events) references(ctx context.Context, e *Event) error {
 	var err error
-	e.ID, err = publicid.Lookup(ctx, s.db, "events", e.InternalID)
-	if err != nil {
+	if e.ID, err = publicid.Lookup(ctx, s.db, "events", e.InternalID); err != nil {
 		return err
 	}
 	for _, link := range []struct {
-		id        sql.NullInt64
-		namespace string
-		out       *string
+		id  sql.NullInt64
+		ns  string
+		out *string
 	}{
 		{e.LegacyPostID, "posts", &e.LegacyPostPublicID},
 		{e.AlbumID, "albums", &e.AlbumPublicID},
 		{e.AlbumCoverID, "media", &e.AlbumCoverPublicID},
 	} {
 		if link.id.Valid {
-			*link.out, err = publicid.Lookup(ctx, s.db, link.namespace, strconv.FormatInt(link.id.Int64, 10))
-			if err != nil {
+			if *link.out, err = lookupID(ctx, s.db, link.ns, link.id.Int64); err != nil {
 				return err
 			}
 		}

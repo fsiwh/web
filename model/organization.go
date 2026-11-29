@@ -4,9 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/mail"
 	"net/url"
 	"reflect"
 	"slices"
@@ -49,34 +47,43 @@ func LoadOrganization(ctx context.Context, db *sql.DB) (OrganizationDetails, err
 
 func (d OrganizationDetails) Validate() map[string]string {
 	fields := map[string]string{}
-	for key, value := range map[string]string{"Name": d.Name, "FormalName": d.FormalName, "ShortName": d.ShortName, "Institution": d.Institution, "Street": d.Street, "PostalCode": d.PostalCode, "City": d.City, "Country": d.Country, "HostingName": d.HostingName, "SupervisionName": d.SupervisionName, "PrivacyAuthorityName": d.PrivacyAuthorityName} {
+	for key, value := range map[string]string{
+		"Name": d.Name, "FormalName": d.FormalName, "ShortName": d.ShortName, "Institution": d.Institution,
+		"Street": d.Street, "PostalCode": d.PostalCode, "City": d.City, "Country": d.Country,
+		"HostingName": d.HostingName, "SupervisionName": d.SupervisionName, "PrivacyAuthorityName": d.PrivacyAuthorityName,
+	} {
 		if strings.TrimSpace(value) == "" {
 			fields[key] = "Gib eine Bezeichnung an."
 		} else if len([]rune(value)) > 255 {
 			fields[key] = "Verwende höchstens 255 Zeichen."
 		}
 	}
-	if a, err := mail.ParseAddress(d.ContactEmail); err != nil || a.Address != d.ContactEmail {
+	if !validEmail(d.ContactEmail, false) {
 		fields["ContactEmail"] = "Gib eine gültige E-Mail-Adresse ein."
 	}
 	if _, err := time.Parse(time.DateOnly, d.LegalUpdated); err != nil {
 		fields["LegalUpdated"] = "Gib ein gültiges Datum im Format JJJJ-MM-TT ein."
 	}
-	validURL := func(value string) bool {
-		u, err := url.Parse(value)
+	validURL := func(v string) bool {
+		u, err := url.Parse(v)
 		return err == nil && u.Host != "" && u.User == nil && (u.Scheme == "https" || u.Scheme == "http")
 	}
-	for key, value := range map[string]string{"HostingURL": d.HostingURL, "PrivacyURL": d.PrivacyURL, "SupervisionURL": d.SupervisionURL, "PrivacyAuthorityURL": d.PrivacyAuthorityURL} {
+	for key, value := range map[string]string{
+		"HostingURL": d.HostingURL, "PrivacyURL": d.PrivacyURL,
+		"SupervisionURL": d.SupervisionURL, "PrivacyAuthorityURL": d.PrivacyAuthorityURL,
+	} {
 		if !validURL(value) {
 			fields[key] = "Gib eine vollständige HTTP- oder HTTPS-Adresse ein."
 		}
 	}
-	for key, links := range map[string][]Link{"SocialLinks": d.SocialLinks, "ElectionLinks": d.ElectionLinks, "RegulationLinks": d.RegulationLinks} {
+	for key, links := range map[string][]Link{
+		"SocialLinks": d.SocialLinks, "ElectionLinks": d.ElectionLinks, "RegulationLinks": d.RegulationLinks,
+	} {
 		if len(links) > 30 {
 			fields[key] = "Verwende höchstens 30 Verknüpfungen."
 		}
-		for _, link := range links {
-			if strings.TrimSpace(link.Title) == "" || len([]rune(link.Title)) > 255 || !validURL(link.URL) {
+		for _, l := range links {
+			if strings.TrimSpace(l.Title) == "" || len([]rune(l.Title)) > 255 || !validURL(l.URL) {
 				fields[key] = "Gib für jede Verknüpfung eine Bezeichnung und eine vollständige HTTP- oder HTTPS-Adresse ein."
 			}
 		}
@@ -98,7 +105,7 @@ func NewOrganization(ctx context.Context, db *sql.DB) (*OrganizationStore, error
 	return &OrganizationStore{db: db, details: d}, nil
 }
 
-func clone(d OrganizationDetails) OrganizationDetails {
+func cloneOrg(d OrganizationDetails) OrganizationDetails {
 	d.SocialLinks = slices.Clone(d.SocialLinks)
 	d.ElectionLinks = slices.Clone(d.ElectionLinks)
 	d.RegulationLinks = slices.Clone(d.RegulationLinks)
@@ -108,7 +115,7 @@ func clone(d OrganizationDetails) OrganizationDetails {
 func (s *OrganizationStore) Current() OrganizationDetails {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return clone(s.details)
+	return cloneOrg(s.details)
 }
 
 func (s *OrganizationStore) Read(ctx context.Context) (OrganizationDetails, error) {
@@ -118,77 +125,61 @@ func (s *OrganizationStore) Read(ctx context.Context) (OrganizationDetails, erro
 func (s *OrganizationStore) Save(ctx context.Context, user int64, d OrganizationDetails) (map[string]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	q := database.New(tx)
-	role, err := q.GetEditorialRole(ctx, user)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrForbidden
-	} else if err != nil {
-		return nil, err
-	}
-	rawBefore, err := q.GetSettings(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var before OrganizationDetails
-	if err := json.Unmarshal([]byte(rawBefore), &before); err != nil {
-		return nil, err
-	}
-	if role == "editor" {
-		protected := d
-		protected.City, protected.Street, protected.PostalCode, protected.Country, protected.Office = before.City, before.Street, before.PostalCode, before.Country, before.Office
-		protected.ContactEmail, protected.ChairRole, protected.PublicityRole = before.ContactEmail, before.ChairRole, before.PublicityRole
-		protected.SocialLinks, protected.ElectionLinks = before.SocialLinks, before.ElectionLinks
-		protected.LegalUpdated = before.LegalUpdated
-		if !reflect.DeepEqual(protected, before) {
-			return nil, ErrForbidden
-		}
-	}
-	d.LegalUpdated = before.LegalUpdated
-	after := d
-	before.SocialLinks, after.SocialLinks = nil, nil
-	before.ElectionLinks, after.ElectionLinks = nil, nil
-	if !reflect.DeepEqual(before, after) {
-		d.LegalUpdated = time.Now().UTC().Format(time.DateOnly)
-	}
-	fields := d.Validate()
-	for key, value := range map[string]string{"ChairRole": d.ChairRole, "PublicityRole": d.PublicityRole} {
-		group := "board"
-		if key == "PublicityRole" {
-			group = "departments"
-		}
-		if value == "" {
-			continue
-		}
-		exists, err := q.HasRole(ctx, database.HasRoleParams{ID: value, GroupName: group})
+	return withTxVal(ctx, s.db, func(_ *sql.Tx, q *database.Queries) (map[string]string, error) {
+		role, err := editorialRole(ctx, q, user)
 		if err != nil {
 			return nil, err
 		}
-		if !exists {
-			fields[key] = "Wähle eine vorhandene Funktion aus."
+		rawBefore, err := q.GetSettings(ctx)
+		if err != nil {
+			return nil, err
 		}
-	}
-	if len(fields) > 0 {
-		return fields, nil
-	}
-	raw, err := json.Marshal(d)
-	if err != nil {
-		return nil, err
-	}
-	count, err := q.SaveSettings(ctx, string(raw))
-	if err != nil {
-		return nil, err
-	}
-	if count != 1 {
-		return nil, sql.ErrNoRows
-	}
-	if err = tx.Commit(); err != nil {
-		return nil, err
-	}
-	s.details = clone(d)
-	return nil, nil
+		var before OrganizationDetails
+		if err := json.Unmarshal([]byte(rawBefore), &before); err != nil {
+			return nil, err
+		}
+		if role == "editor" {
+			p := d
+			p.City, p.Street, p.PostalCode, p.Country, p.Office = before.City, before.Street, before.PostalCode, before.Country, before.Office
+			p.ContactEmail, p.ChairRole, p.PublicityRole, p.LegalUpdated = before.ContactEmail, before.ChairRole, before.PublicityRole, before.LegalUpdated
+			p.SocialLinks, p.ElectionLinks = before.SocialLinks, before.ElectionLinks
+			if !reflect.DeepEqual(p, before) {
+				return nil, ErrForbidden
+			}
+		}
+		d.LegalUpdated = before.LegalUpdated
+		after := d
+		before.SocialLinks, after.SocialLinks, before.ElectionLinks, after.ElectionLinks = nil, nil, nil, nil
+		if !reflect.DeepEqual(before, after) {
+			d.LegalUpdated = time.Now().UTC().Format(time.DateOnly)
+		}
+		fields := d.Validate()
+		for _, check := range []struct{ key, val, group string }{
+			{"ChairRole", d.ChairRole, "board"},
+			{"PublicityRole", d.PublicityRole, "departments"},
+		} {
+			if check.val == "" {
+				continue
+			}
+			exists, err := q.HasRole(ctx, database.HasRoleParams{ID: check.val, GroupName: check.group})
+			if err != nil {
+				return nil, err
+			}
+			if !exists {
+				fields[check.key] = "Wähle eine vorhandene Funktion aus."
+			}
+		}
+		if len(fields) > 0 {
+			return fields, nil
+		}
+		raw, err := json.Marshal(d)
+		if err != nil {
+			return nil, err
+		}
+		if err := requireOneRow(q.SaveSettings(ctx, string(raw))); err != nil {
+			return nil, err
+		}
+		s.details = cloneOrg(d)
+		return nil, nil
+	})
 }
