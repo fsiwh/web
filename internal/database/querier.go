@@ -12,6 +12,7 @@ type Querier interface {
 	AddLinkToPost(ctx context.Context, arg AddLinkToPostParams) (DiscussionPostLink, error)
 	AddProgramToPost(ctx context.Context, arg AddProgramToPostParams) error
 	AddTagToPost(ctx context.Context, arg AddTagToPostParams) error
+	AssignMember(ctx context.Context, arg AssignMemberParams) error
 	ClearLatestFlagByGroupId(ctx context.Context, groupID int64) error
 	ClearPasswordResetToken(ctx context.Context, id int64) error
 	ClearPostLinks(ctx context.Context, postID int64) error
@@ -39,6 +40,7 @@ type Querier interface {
 	DeleteMedia(ctx context.Context, id int64) error
 	DeleteSession(ctx context.Context, id string) error
 	DeleteUserSessions(ctx context.Context, userID int64) error
+	FunctionExists(ctx context.Context, id string) (bool, error)
 	GetAdminStats(ctx context.Context) (GetAdminStatsRow, error)
 	GetArchiveEntry(ctx context.Context, id int64) (Archive, error)
 	GetArchiveEntryByMetadata(ctx context.Context, arg GetArchiveEntryByMetadataParams) (Archive, error)

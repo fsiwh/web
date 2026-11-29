@@ -4,155 +4,251 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"io"
-	"log"
 	"net/url"
-	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/database"
+	"github.com/fachschaftinformatik/web/internal/testdb"
+	"github.com/fachschaftinformatik/web/internal/testdb/fixture"
 	"github.com/fachschaftinformatik/web/model/users"
 )
 
-func membershipStore(t *testing.T) (*Store, *users.Service, *sql.DB) {
+func memberDB(t *testing.T) *sql.DB {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "sqlite.db")
-	if err := database.Migrate(path, log.New(io.Discard, "", 0)); err != nil {
-		t.Fatal(err)
-	}
-	db, err := database.NewConnection(path)
+	db, err := database.NewConnection(testdb.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.Exec(`INSERT INTO functions(id,group_name,title,email,position) VALUES('finance','board','Finanzen','finance@example.org',0),('sport','departments','Sport','',1)`); err != nil {
-		t.Fatal(err)
-	}
-	s, err := Open(context.Background(), db)
+	return db
+}
+
+func openStore(t *testing.T, db *sql.DB) *Store {
+	t.Helper()
+	s, err := Open(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s, users.NewService(db, "https://example.org", users.DomainPolicy{Accounts: []string{"council.example.invalid", "students.example.invalid"}}), db
+	return s
+}
+
+func seed(t *testing.T, calls ...func(context.Context) error) {
+	t.Helper()
+	for _, call := range calls {
+		if err := call(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func invitationStore(t *testing.T) (*Store, *users.Service, *sql.DB) {
+	t.Helper()
+	db := memberDB(t)
+	s := openStore(t, db)
+	for _, r := range []MemberRole{
+		{ID: "create", Group: "board", Title: "Finance"},
+		{ID: "create", Group: "departments", Title: "Sport"},
+	} {
+		if fields := s.SaveRole(r); len(fields) != 0 {
+			t.Fatalf("SaveRole(%q): %v", r.Title, fields)
+		}
+	}
+	identity := users.NewService(db, "https://example.invalid", users.DomainPolicy{Accounts: []string{"council.example.invalid"}})
+	return s, identity, db
 }
 
 func inviteToken(t *testing.T, db *sql.DB) string {
 	t.Helper()
-	var link string
-	if err := db.QueryRow(`SELECT link FROM mail_outbox WHERE kind='verify'`).Scan(&link); err != nil {
+	link, err := fixture.New(db).InvitationLink(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
 	u, err := url.Parse(link)
-	if err != nil || u.Path != "/invitation/accept" {
-		t.Fatal("incorrect invitation link", link, err)
+	if err != nil || u.Path != "/invitation/accept" || u.Query().Get("token") == "" {
+		t.Fatalf("expected invitation setup link: path or token invalid (%v)", err)
 	}
 	return u.Query().Get("token")
 }
 
-func TestAccountInvitationWithMultipleFunctions(t *testing.T) {
-	s, identity, db := membershipStore(t)
-	ctx := context.Background()
-	ids := []string{s.Roles("board")[0].PublicID, s.Roles("departments")[0].PublicID}
-	if fields, err := s.InviteAccount(ctx, identity, "Alex Example", "ALEX@COUNCIL.EXAMPLE.INVALID", "editor", ids); err != nil || len(fields) > 0 {
-		t.Fatal(fields, err)
+func onlyMember(t *testing.T, s *Store) Member {
+	t.Helper()
+	got := s.Members()
+	if len(got) != 1 {
+		t.Fatalf("Members() returned %d entries, want 1", len(got))
 	}
-	u := s.Members()[0]
-	if u.UserID == 0 || u.Confirmed || u.AccountEmail != "alex@council.example.invalid" || u.Email != "" {
-		t.Fatal(u)
+	return got[0]
+}
+
+func onlyRole(t *testing.T, s *Store, group string) MemberRole {
+	t.Helper()
+	got := s.Roles(group)
+	if len(got) != 1 {
+		t.Fatalf("Roles(%q) returned %d entries, want 1", group, len(got))
 	}
-	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM user_functions WHERE user_id=?`, u.UserID).Scan(&count); err != nil || count != 2 {
-		t.Fatal(count, err)
+	return got[0]
+}
+
+func requireEmpty(t *testing.T, db *sql.DB, tables ...string) {
+	t.Helper()
+	q := fixture.New(db)
+	counts := map[string]func(context.Context) (int64, error){
+		"users": q.CountUsers, "functions": q.CountFunctions, "user_functions": q.CountAssignments,
+		"user_tokens": q.CountTokens, "mail_outbox": q.CountMail,
 	}
-	previous := inviteToken(t, db)
-	if queued, err := s.Resend(ctx, identity, u.ID); err != nil || !queued {
-		t.Fatal(queued, err)
+	for _, table := range tables {
+		n, err := counts[table](t.Context())
+		if err != nil || n != 0 {
+			t.Errorf("%s contains %d rows, %v; want empty", table, n, err)
+		}
 	}
-	current := inviteToken(t, db)
-	if current == previous {
-		t.Fatal("resend did not rotate token")
-	}
-	if _, err := identity.Invitation(ctx, previous); !errors.Is(err, users.ErrToken) {
-		t.Fatal("old token still usable", err)
-	}
-	if err := identity.ConsumeToken(ctx, current, "verify", ""); !errors.Is(err, users.ErrToken) {
-		t.Fatal("invitation bypassed password setup", err)
-	}
-	if err := identity.AcceptInvitation(ctx, current, "existing password"); err != nil {
-		t.Fatal(err)
-	}
-	if err := identity.AcceptInvitation(ctx, current, "another password"); !errors.Is(err, users.ErrToken) {
-		t.Fatal("token reused", err)
-	}
-	if id, err := identity.Login(ctx, "alex@council.example.invalid", "existing password"); err != nil || id != u.UserID {
-		t.Fatal(id, err)
-	}
-	restarted, err := Open(ctx, db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(restarted.Members()) != 1 || len(restarted.Roles("board")[0].MemberIDs) != 1 {
-		t.Fatal("restart lost identity or assignments")
-	}
-	for _, g := range restarted.Groups() {
-		for _, section := range g.Sections {
-			for _, p := range section.Members {
-				if p.Email == u.AccountEmail {
-					t.Fatal("login email published")
-				}
+}
+
+func TestMemberAssignments(t *testing.T) {
+	t.Run("open does not seed", func(t *testing.T) {
+		db := memberDB(t)
+		for range 2 {
+			s := openStore(t, db)
+			if len(s.Members()) != 0 || len(s.Roles("board")) != 0 {
+				t.Error("empty store returned members or board roles")
 			}
 		}
-	}
-}
+		requireEmpty(t, db, "users", "functions", "user_functions")
+	})
 
-func TestAdminInvitationAndExistingCredentials(t *testing.T) {
-	s, identity, db := membershipStore(t)
-	ctx := context.Background()
-	if fields, err := s.InviteAccount(ctx, identity, "Robin Example", "robin@council.example.invalid", "admin", nil); err != nil || len(fields) > 0 {
-		t.Fatal(fields, err)
-	}
-	if err := identity.AcceptInvitation(ctx, inviteToken(t, db), "existing password"); err != nil {
-		t.Fatal(err)
-	}
-	u := s.Members()[0]
-	if session, err := identity.CreateSession(ctx, u.UserID); err != nil || !session.CanAdmin() {
-		t.Fatal(session, err)
-	}
-	var hash string
-	if err := db.QueryRow(`SELECT password FROM users WHERE id=?`, u.UserID).Scan(&hash); err != nil {
-		t.Fatal(err)
-	}
-	if fields, err := s.InviteAccount(ctx, identity, "Ignored Name", "robin@council.example.invalid", "editor", []string{s.Roles("board")[0].PublicID}); err != nil || len(fields) > 0 {
-		t.Fatal(fields, err)
-	}
-	var role, password, name string
-	if err := db.QueryRow(`SELECT role,password,name FROM users WHERE id=?`, u.UserID).Scan(&role, &password, &name); err != nil || role != "admin" || password != hash || name != "Robin Example" {
-		t.Fatal("existing identity changed", role, name, err)
-	}
-	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM mail_outbox`).Scan(&count); err != nil || count != 0 {
-		t.Fatal("confirmed account got setup mail", err)
-	}
-}
-
-func TestInvitationValidationAndAtomicity(t *testing.T) {
-	s, identity, db := membershipStore(t)
-	ctx := context.Background()
-	for _, ids := range [][]string{nil, {"AAAAAAAAAAA"}} {
-		if fields, err := s.InviteAccount(ctx, identity, "Alex Example", "alex@council.example.invalid", "editor", ids); err != nil || fields["functions"] == "" {
-			t.Fatal(fields, err)
+	t.Run("editor invitation survives reopen", func(t *testing.T) {
+		s, identity, db := invitationStore(t)
+		ctx := t.Context()
+		groups := []string{"board", "departments"}
+		var ids []string
+		for _, group := range groups {
+			ids = append(ids, onlyRole(t, s, group).PublicID)
 		}
+		const email = "alex@council.example.invalid"
+		if fields, err := s.InviteAccount(ctx, identity, "Alex Example", "ALEX@COUNCIL.EXAMPLE.INVALID", "editor", ids); err != nil || len(fields) != 0 {
+			t.Fatalf("InviteAccount: fields %v, error %v", fields, err)
+		}
+		p := onlyMember(t, s)
+		if p.UserID == 0 || p.Confirmed || p.AccountEmail != email || p.Email != "" || p.AccessRole != "editor" {
+			t.Fatalf("invited member = %+v, want pending editor with private normalized login", p)
+		}
+		old := inviteToken(t, db)
+		if queued, err := s.Resend(ctx, identity, p.ID); err != nil || !queued {
+			t.Fatalf("Resend = %v, %v; want queued", queued, err)
+		}
+		current := inviteToken(t, db)
+		if _, err := identity.Invitation(ctx, old); !errors.Is(err, users.ErrToken) {
+			t.Errorf("replaced invitation = %v, want ErrToken", err)
+		}
+		if err := identity.ConsumeToken(ctx, current, "verify", ""); !errors.Is(err, users.ErrToken) {
+			t.Errorf("verification without password setup = %v, want ErrToken", err)
+		}
+		const password = "synthetic password"
+		if err := identity.AcceptInvitation(ctx, current, password); err != nil {
+			t.Fatalf("AcceptInvitation: %v", err)
+		}
+		if err := identity.AcceptInvitation(ctx, current, "another password"); !errors.Is(err, users.ErrToken) {
+			t.Errorf("reused invitation = %v, want ErrToken", err)
+		}
+		if id, err := identity.Login(ctx, email, password); err != nil || id != p.UserID {
+			t.Errorf("Login = %d, %v; want %d", id, err, p.UserID)
+		}
+		reopened := openStore(t, db)
+		if got := onlyMember(t, reopened); got.UserID != p.UserID || got.PublicID != p.PublicID || !got.Confirmed {
+			t.Errorf("reopened member = %+v, want same confirmed account", got)
+		}
+		for i, group := range groups {
+			role := onlyRole(t, reopened, group)
+			if role.PublicID != ids[i] || !slices.Equal(role.MemberIDs, []string{p.ID}) {
+				t.Errorf("reopened %s role = %+v, want original role assigned to %s", group, role, p.ID)
+			}
+		}
+	})
+
+	t.Run("admin access and existing credentials", func(t *testing.T) {
+		s, identity, db := invitationStore(t)
+		ctx := t.Context()
+		const email, password = "robin@council.example.invalid", "synthetic password"
+		if fields, err := s.InviteAccount(ctx, identity, "Robin Example", email, "admin", nil); err != nil || len(fields) != 0 {
+			t.Fatalf("InviteAccount without functions: fields %v, error %v", fields, err)
+		}
+		if err := identity.AcceptInvitation(ctx, inviteToken(t, db), password); err != nil {
+			t.Fatal(err)
+		}
+		p := onlyMember(t, s)
+		if session, err := identity.CreateSession(ctx, p.UserID); err != nil || !session.CanAdmin() {
+			t.Fatalf("invited account lacks admin access: %v", err)
+		}
+		role := onlyRole(t, s, "board")
+		if fields, err := s.InviteAccount(ctx, identity, "Ignored Name", email, "editor", []string{role.PublicID}); err != nil || len(fields) != 0 {
+			t.Fatalf("assign confirmed account: fields %v, error %v", fields, err)
+		}
+		if got := onlyMember(t, s); got.UserID != p.UserID || got.Name != "Robin Example" || got.AccessRole != "admin" || !got.Confirmed {
+			t.Errorf("assignment changed existing identity: %+v", got)
+		}
+		if id, err := identity.Login(ctx, email, password); err != nil || id != p.UserID {
+			t.Errorf("existing credentials: Login = %d, %v; want %d", id, err, p.UserID)
+		}
+		if got := onlyRole(t, s, "board").MemberIDs; !slices.Equal(got, []string{p.ID}) {
+			t.Errorf("assignments = %v, want [%s]", got, p.ID)
+		}
+		requireEmpty(t, db, "mail_outbox")
+	})
+
+	for _, tt := range []struct {
+		name string
+		ids  []string
+	}{
+		{name: "missing functions"},
+		{name: "unknown function", ids: []string{"AAAAAAAAAAA"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, identity, db := invitationStore(t)
+			fields, err := s.InviteAccount(t.Context(), identity, "Alex Example", "alex@council.example.invalid", "editor", tt.ids)
+			if err != nil || fields["functions"] == "" {
+				t.Errorf("InviteAccount: fields %v, error %v; want functions error", fields, err)
+			}
+			requireEmpty(t, db, "users", "user_functions", "mail_outbox")
+		})
 	}
-	if _, err := db.Exec(`CREATE TRIGGER fail_assignment BEFORE INSERT ON user_functions BEGIN SELECT RAISE(FAIL,'forced assignment failure'); END`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.InviteAccount(ctx, identity, "Alex Example", "alex@council.example.invalid", "editor", []string{s.Roles("board")[0].PublicID}); err == nil {
-		t.Fatal("assignment failure ignored")
-	}
-	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM users`).Scan(&count); err != nil || count != 0 {
-		t.Fatal("failed invitation left account", err)
-	}
-	if err := db.QueryRow(`SELECT count(*) FROM mail_outbox`).Scan(&count); err != nil || count != 0 {
-		t.Fatal("failed invitation left mail", err)
-	}
+
+	t.Run("failed assignment rolls back invitation", func(t *testing.T) {
+		s, identity, db := invitationStore(t)
+		ids := []string{onlyRole(t, s, "board").PublicID, onlyRole(t, s, "departments").PublicID}
+		var failed error
+		save := func(q *database.Queries, ctx context.Context, p database.AssignMemberParams) error {
+			if p.Position == 0 {
+				return q.AssignMember(ctx, p)
+			}
+			p.FunctionID = "nonexistent"
+			failed = q.AssignMember(ctx, p)
+			return failed
+		}
+		if fields, err := s.inviteAccount(t.Context(), identity, "Alex Example", "alex@council.example.invalid", "editor", ids, save); failed == nil || !errors.Is(err, failed) {
+			t.Fatalf("InviteAccount: fields %v, error %v; want injected assignment failure", fields, err)
+		}
+		requireEmpty(t, db, "users", "user_functions", "user_tokens", "mail_outbox")
+		reopened := openStore(t, db)
+		if len(reopened.Members()) != 0 || len(onlyRole(t, reopened, "board").MemberIDs) != 0 {
+			t.Error("failed invitation published a partial change")
+		}
+	})
+
+	t.Run("replacement keeps assignment order", func(t *testing.T) {
+		db := memberDB(t)
+		seed(t, fixture.New(db).SeedOrderUsers, fixture.New(db).SeedOrderRoles, fixture.New(db).SeedOrderAssignments)
+		s := openStore(t, db)
+		role := onlyRole(t, s, "board")
+		role.MemberIDs = []string{"2", "1", "2"}
+		if fields := s.SaveRole(role); len(fields) != 0 {
+			t.Fatalf("SaveRole: fields %v", fields)
+		}
+		want := []string{"2", "1"}
+		for _, store := range []*Store{s, openStore(t, db)} {
+			got := onlyRole(t, store, "board")
+			if got.PublicID != role.PublicID || !slices.Equal(got.MemberIDs, want) {
+				t.Errorf("assignment = %v for %q, want %v for %q", got.MemberIDs, got.PublicID, want, role.PublicID)
+			}
+		}
+	})
 }

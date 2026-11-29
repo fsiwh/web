@@ -1,0 +1,10 @@
+version: "2"
+sql:
+  - engine: sqlite
+    schema: ["../database/migrations", "../database/schema.sql", "schema.sql"]
+    queries: queries
+    gen:
+      go:
+        package: fixture
+        out: fixture
+        omit_unused_structs: true

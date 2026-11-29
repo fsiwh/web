@@ -21,8 +21,11 @@ go test -race ./...
 go vet ./...
 ```
 
-Run `go generate ./internal/database` when changing SQL queries and include the
-generated changes. Use synthetic data and reserved addresses such as
+Run `go generate ./internal/database ./internal/testdb` when changing SQL queries
+and include the generated changes. Write queries in `.sql` files and call the
+sqlc-generated Go methods in application and test code. Use model APIs for
+test setup when they express the intended state. Use synthetic data and reserved
+addresses such as
 `person@example.invalid` in tests. See the [test suite assessment](testing.md)
 for guidance on which layer to test. See the [URL convention](urls.md) and
 [naming rules](naming.md) when changing public routes or UI terminology.
