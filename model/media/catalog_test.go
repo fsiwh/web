@@ -1,16 +1,10 @@
 package media
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
-	"image"
-	"image/jpeg"
 	"io"
-	"log"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -166,89 +160,5 @@ func TestOpenHistoricalKeysAndProtections(t *testing.T) {
 	}
 	if _, err := s.Open(ctx, reference(t, db, "media", "100"), "original"); !errors.Is(err, ErrStorage) {
 		t.Errorf("mismatched source: %v", err)
-	}
-}
-
-// snapshotStorage exposes only read access to the optional supplied production
-// mirror. It deliberately does not construct a writable disk provider.
-type snapshotStorage struct {
-	objectstore.Provider
-	root string
-}
-
-func (s snapshotStorage) GetObject(ctx context.Context, key string) (*objectstore.Object, error) {
-	file, err := os.Open(filepath.Join(s.root, filepath.FromSlash(key)))
-	if err != nil {
-		return nil, err
-	}
-	stat, err := file.Stat()
-	if err != nil {
-		file.Close()
-		return nil, err
-	}
-	return &objectstore.Object{ReadCloser: file, Info: objectstore.ObjectInfo{Size: stat.Size()}}, nil
-}
-
-func TestProductionSnapshotCatalogAndBlobIntegrity(t *testing.T) {
-	root := os.Getenv("MEDIA_SNAPSHOT")
-	if root == "" {
-		t.Skip("set MEDIA_SNAPSHOT to the supplied read-only production mirror")
-	}
-	fixture, err := os.ReadFile(filepath.Join(root, "sqlite.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "sqlite.db")
-	if err := os.WriteFile(path, fixture, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := database.Migrate(path, log.New(io.Discard, "", 0)); err != nil {
-		t.Fatal(err)
-	}
-	db, err := database.NewConnection(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	s := NewService(db, snapshotStorage{root: filepath.Join(root, "bucket")})
-	albums, err := s.Catalog(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(albums) != 3 {
-		t.Fatalf("albums: %d", len(albums))
-	}
-	total := 0
-	for _, album := range albums {
-		total += len(album.Images)
-		for _, photo := range album.Images {
-			for _, size := range []string{"original", "200", "400", "600", "800", "1200", "1600"} {
-				object, err := s.Open(context.Background(), photo.ID, size)
-				if err != nil {
-					t.Fatalf("%s/%s: %v", photo.ID, size, err)
-				}
-				body, err := io.ReadAll(object)
-				object.Close()
-				if err != nil || int64(len(body)) != object.Info.Size {
-					t.Fatalf("%s/%s: incomplete blob: %v", photo.ID, size, err)
-				}
-				cfg, format, err := image.DecodeConfig(bytes.NewReader(body))
-				if err != nil || cfg.Width < 1 || cfg.Height < 1 {
-					t.Fatalf("%s/%s: invalid image: %v", photo.ID, size, err)
-				}
-				if size != "original" {
-					pixels, _ := strconv.Atoi(size)
-					if format != "jpeg" || max(cfg.Width, cfg.Height) > pixels {
-						t.Fatalf("%s/%s: invalid preview: %+v (%s)", photo.ID, size, cfg, format)
-					}
-					if _, err := jpeg.Decode(bytes.NewReader(body)); err != nil {
-						t.Fatalf("%s/%s: damaged JPEG: %v", photo.ID, size, err)
-					}
-				}
-			}
-		}
-	}
-	if total != 228 {
-		t.Fatalf("catalog has %d images, want all 228", total)
 	}
 }

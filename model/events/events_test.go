@@ -40,7 +40,7 @@ func eventService(t *testing.T) (*Service, *sql.DB, *testobjects.Store) {
 }
 func coverPhoto(t *testing.T) []byte {
 	t.Helper()
-	return eventPhoto(t, 800, 1800)
+	return eventPhoto(t, 10, 1601)
 }
 
 func eventPhoto(t *testing.T, width, height int) []byte {
@@ -136,7 +136,7 @@ func TestStandaloneEventsPersistCoversAndRestrictPublishing(t *testing.T) {
 	if _, err := s.OpenCover(ctx, e.InternalID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("decimal cover alias: %v", err)
 	}
-	if strings.Contains(e.Body, "bad()") || e.EventDate != "2027-01-30T16:00:00Z" || e.CoverWidth != 711 || e.CoverHeight != 1600 || e.LegacyPostID.Valid {
+	if strings.Contains(e.Body, "bad()") || e.EventDate != "2027-01-30T16:00:00Z" || e.CoverWidth != 9 || e.CoverHeight != 1600 || e.LegacyPostID.Valid {
 		t.Fatalf("event: %+v", e)
 	}
 	var count int

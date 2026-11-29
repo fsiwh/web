@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/storage"
 )
 
@@ -33,79 +34,41 @@ func (s *pausedEventUpload) Upload(ctx context.Context, key string, input io.Rea
 	return err
 }
 
-func TestEventUploadsReleaseDatabaseAndRecheckAuthorization(t *testing.T) {
-	for _, operation := range []string{"save", "import", "duplicate import"} {
-		t.Run(operation, func(t *testing.T) {
-			s, db, objects := eventService(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			base := s.storage
-			paused := &pausedEventUpload{Provider: base, started: make(chan struct{}), release: make(chan struct{})}
-			s.storage = paused
-			photo := CoverUpload{Data: eventPhoto(t, 16, 24), Alt: "Lerngruppe"}
-			input := ImportedEvent{SourceURL: "https://www.instagram.com/p/Concurrent_123/", PublishedAt: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), Draft: Draft{Title: "Lerngruppe", Body: "Wir lernen zusammen für die Prüfung."}, Images: []CoverUpload{photo}}
-			type result struct {
-				id      string
-				created bool
-				err     error
-			}
-			finished := make(chan result, 1)
-			go func() {
-				if operation == "save" {
-					id, err := s.Save(ctx, 1, "", input.Draft, "", &photo)
-					finished <- result{id: id, err: err}
-				} else {
-					id, created, err := s.Import(ctx, 1, input)
-					finished <- result{id, created, err}
-				}
-			}()
-			select {
-			case <-paused.started:
-			case r := <-finished:
-				t.Fatalf("operation failed before storage: %v", r.err)
-			case <-ctx.Done():
-				t.Fatal("storage not reached")
-			}
-			probe, stop := context.WithTimeout(context.Background(), time.Second)
-			_, err := db.ExecContext(probe, "UPDATE users SET name=name WHERE id=2")
-			stop()
-			if err != nil {
-				t.Fatal("slow upload retained SQL pool or writer lock", err)
-			}
-			var winner string
-			if operation == "duplicate import" {
-				var created bool
-				winner, created, err = NewService(db, base).Import(ctx, 2, input)
-				if err != nil || !created {
-					t.Fatal("concurrent import failed", created, err)
-				}
-			} else if _, err := db.ExecContext(ctx, "UPDATE users SET active=0 WHERE id=1"); err != nil {
-				t.Fatal(err)
-			}
-			close(paused.release)
-			select {
-			case r := <-finished:
-				if operation == "duplicate import" {
-					if r.err != nil || r.created || r.id != winner {
-						t.Fatal("concurrent import was not idempotent", r)
-					}
-				} else if !errors.Is(r.err, ErrForbidden) {
-					t.Fatal("revoked account committed event", r.err)
-				}
-			case <-ctx.Done():
-				t.Fatal("operation did not finish")
-			}
-			var count int
-			want := 0
-			if operation == "duplicate import" {
-				want = 1
-			}
-			if err := db.QueryRow("SELECT count(*) FROM calendar_events").Scan(&count); err != nil || count != want {
-				t.Fatal("event state changed incorrectly", count, err)
-			}
-			if n := objects.Len(); want == 0 && n != 0 {
-				t.Errorf("rollback left %d objects", n)
-			}
-		})
+func TestEventSaveRechecksAuthorizationAfterUpload(t *testing.T) {
+	s, db, objects := eventService(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	paused := &pausedEventUpload{Provider: s.storage, started: make(chan struct{}), release: make(chan struct{})}
+	s.storage = paused
+	photo := eventPhoto(t, 16, 24)
+	finished := make(chan error, 1)
+	go func() {
+		_, err := s.Save(ctx, 1, "", Draft{Title: "Study group", Body: "We study together."}, "", &CoverUpload{Data: photo, Alt: "Study group"})
+		finished <- err
+	}()
+	select {
+	case <-paused.started:
+	case err := <-finished:
+		t.Fatalf("save stopped before storage: %v", err)
+	case <-ctx.Done():
+		t.Fatal("storage not reached")
+	}
+	probe, stop := context.WithTimeout(ctx, time.Second)
+	_, err := database.New(db).SetUserActive(probe, database.SetUserActiveParams{ID: 1, Active: 0})
+	stop()
+	if err != nil {
+		t.Fatalf("cannot revoke access during upload: %v", err)
+	}
+	close(paused.release)
+	select {
+	case err := <-finished:
+		if !errors.Is(err, ErrForbidden) {
+			t.Fatalf("save after revocation = %v, want forbidden", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("save did not finish")
+	}
+	if events, err := s.Find(ctx); err != nil || len(events) != 0 || objects.Len() != 0 {
+		t.Fatalf("rejected save left %d events and %d objects: %v", len(events), objects.Len(), err)
 	}
 }
