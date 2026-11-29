@@ -45,7 +45,5 @@ The app checks below are the selected scope, not full coverage of each scenario.
 - No routine live attacks or full-browser matrix on PRs. OAuth, WebSockets,
   GraphQL and NoSQL testing do not apply to this app. Verify real mail and
   storage integration only when the affected boundary changes, with test data.
-- Optimize CI before deleting distinct checks: measure cache transfer and the
-  [Go race detector](https://go.dev/doc/articles/race_detector). If a faster PR
-  gate is needed, keep `go test ./...` there, with full `-race` on protected
-  branch or scheduled runs and targeted race checks for concurrency changes.
+- See the [test suite assessment](testing.md) for which checks to keep,
+  consolidate, or run on a different trigger.

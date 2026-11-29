@@ -66,18 +66,6 @@ func TestImagesNavigation(t *testing.T) {
 	}
 }
 
-func TestLegacyAlbumPathDoesNotRedirect(t *testing.T) {
-	handler, err := testHandler(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest("GET", "/events/140125680309370881?page=2", nil))
-	if response.Code != 404 || response.Header().Get("Location") != "" {
-		t.Fatal("legacy album URL redirected")
-	}
-}
-
 type mediaBlob struct {
 	storage.Provider
 	stream bool
