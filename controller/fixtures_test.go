@@ -29,9 +29,8 @@ func seedPublicRefs(t *testing.T, db *sql.DB) {
 		"users": "users", "members": "users", "roles": "roles",
 		"posts": "posts", "comments": "comments",
 		"events": "events", "albums": "albums", "media": "photos",
-		"programs": "programs", "modules": "modules", "documents": "exams",
-		"submissions":    "submissions",
-		"study_programs": "study_programs",
+		"programs": "programs", "regulations": "regulations", "modules": "modules", "documents": "exams",
+		"submissions": "submissions",
 	} {
 		rows, err := db.Query("SELECT id FROM " + table)
 		must(t, err)
@@ -82,12 +81,10 @@ func fixtureExec(t *testing.T, db *sql.DB, query string, args ...any) {
 
 func seedExamCatalogue(t *testing.T, db *sql.DB) {
 	t.Helper()
-	fixtureExec(t, db, `INSERT INTO programs(id,name) VALUES(1,'Informatik'),(2,'Wirtschaftsinformatik'),(3,'Medieninformatik');
-INSERT INTO study_programs(id,name) VALUES(1,'Informatik'),(2,'Wirtschaftsinformatik'),(3,'Medieninformatik');
-INSERT INTO program_qualifications(legacy_program_id,study_program_id,degree) VALUES(1,1,'Bachelor'),(2,2,'Bachelor'),(3,3,'Bachelor');
-INSERT INTO versions(program_id,name) VALUES(1,'2017'),(1,'2023'),(2,'2017'),(2,'2023'),(3,'2023');
-INSERT INTO modules(id,program_id,name) VALUES(10,1,'Algorithmen und Datenstrukturen'),(11,2,'Datenbanken'),(12,1,'Mathematik I'),(13,3,'Web Engineering'),(14,1,'Betriebssysteme'),(15,2,'Software Engineering');
-UPDATE modules SET alias='SQL' WHERE id=11;`)
+	fixtureExec(t, db, `INSERT INTO programs(id,name,degree) VALUES(1,'Informatik','Bachelor'),(2,'Wirtschaftsinformatik','Bachelor'),(3,'Medieninformatik','Bachelor');
+INSERT INTO regulations(id,program_id,year) VALUES(1,1,'2017'),(2,1,'2023'),(3,2,'2017'),(4,2,'2023'),(5,3,'2023');
+INSERT INTO modules(id,name,alias) VALUES(10,'Algorithmen und Datenstrukturen',''),(11,'Datenbanken','SQL'),(12,'Mathematik I',''),(13,'Web Engineering',''),(14,'Betriebssysteme',''),(15,'Software Engineering','');
+INSERT INTO regulation_modules(regulation_id,module_id) VALUES(1,10),(2,10),(3,11),(4,11),(1,12),(2,12),(5,13),(1,14),(2,14),(3,15),(4,15);`)
 	for i := 0; i < 6; i++ {
 		version := "2023"
 		if i >= 4 {

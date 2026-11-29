@@ -284,6 +284,61 @@
       </section>
     {{ end }}
 
+    {{ if eq .View "programs" }}
+      <a class="govuk-button" data-module="govuk-button" href="/admin/programs/create">Studiengang hinzufügen</a>
+      <table class="govuk-table app-admin-table">
+        {{ template "table-head" (tableHead false "" "Studiengang" "Abschluss") }}
+        <tbody class="govuk-table__body">
+          {{ range .Programs }}
+            <tr class="govuk-table__row">
+              <th class="govuk-table__header" scope="row"><a class="govuk-link" href="{{ .URL }}">{{ .Name }}</a></th>
+              <td class="govuk-table__cell">{{ .Degree }}</td>
+            </tr>
+          {{ end }}
+        </tbody>
+      </table>
+    {{ end }}
+
+    {{ if eq .View "regulations" }}
+      <a class="govuk-button" data-module="govuk-button" href="/admin/regulations/create">Prüfungsordnung hinzufügen</a>
+      <table class="govuk-table app-admin-table">
+        {{ template "table-head" (tableHead false "" "Studiengang" "PO" "Status") }}
+        <tbody class="govuk-table__body">
+          {{ range .Regulations }}
+            <tr class="govuk-table__row">
+              <th class="govuk-table__header" scope="row"><a class="govuk-link" href="{{ .URL }}">{{ .Program }} ({{ .Degree }})</a></th>
+              <td class="govuk-table__cell">PO {{ .Year }}</td>
+              <td class="govuk-table__cell">{{ if .Active }}Aktiv{{ else }}Auslaufend{{ end }}</td>
+            </tr>
+          {{ end }}
+        </tbody>
+      </table>
+    {{ end }}
+
+    {{ if eq .View "modules" }}
+      <a class="govuk-button" data-module="govuk-button" href="/admin/modules/create">Modul hinzufügen</a>
+      <table class="govuk-table app-admin-table">
+        {{ template "table-head" (tableHead false "" "Modul" "Prüfungsordnungen") }}
+        <tbody class="govuk-table__body">
+          {{ range .Modules }}
+            <tr class="govuk-table__row">
+              <th class="govuk-table__header" scope="row">
+                <a class="govuk-link" href="{{ .URL }}">{{ .Name }}</a>
+                {{ if .Alias }}<p class="govuk-body-s govuk-!-margin-top-1 govuk-!-margin-bottom-0">{{ .Alias }}</p>{{ end }}
+              </th>
+              <td class="govuk-table__cell">
+                {{ if .Regulations }}
+                  <ul class="govuk-list govuk-!-margin-bottom-0">{{ range .Regulations }}<li>{{ . }}</li>{{ end }}</ul>
+                {{ else }}
+                  Keine Prüfungsordnung zugeordnet
+                {{ end }}
+              </td>
+            </tr>
+          {{ end }}
+        </tbody>
+      </table>
+    {{ end }}
+
     {{ if eq .View "submissions" }}
       {{ template "submission-list" .SubmissionList }}
     {{ end }}

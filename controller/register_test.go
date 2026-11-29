@@ -13,13 +13,12 @@ func TestRegistrationMapsQualificationToAccount(t *testing.T) {
 	handler, db := testApplication(t)
 	seedExamCatalogue(t, db)
 	s := contentSession(t, handler, 0)
-	program := publicRef(t, db, "study_programs", "1")
+	program := publicRef(t, db, "programs", "1")
 	q := database.New(db)
-	if _, err := q.CreateProgram(t.Context(), database.CreateProgramParams{ID: 4, Name: "Informatik Master"}); err != nil {
+	if _, err := q.CreateProgram(t.Context(), database.CreateProgramParams{ID: 4, Name: "Informatik", Degree: "Master"}); err != nil {
 		t.Fatal(err)
 	}
 	fixtures := fixture.New(db)
-	must(t, fixtures.SeedMasterQualification(t.Context()))
 	must(t, fixtures.SeedMasterVersion(t.Context()))
 	publicRef(t, db, "programs", "4")
 	const email = "new@students.example.invalid"

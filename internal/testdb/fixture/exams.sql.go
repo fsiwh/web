@@ -9,17 +9,8 @@ import (
 	"context"
 )
 
-const seedMasterQualification = `-- name: SeedMasterQualification :exec
-INSERT INTO program_qualifications (legacy_program_id, study_program_id, degree) VALUES (4, 1, 'Master')
-`
-
-func (q *Queries) SeedMasterQualification(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, seedMasterQualification)
-	return err
-}
-
 const seedMasterVersion = `-- name: SeedMasterVersion :exec
-INSERT INTO versions (program_id, name) VALUES (4, '2024')
+INSERT INTO regulations (program_id, year) VALUES (4, '2024')
 `
 
 func (q *Queries) SeedMasterVersion(ctx context.Context) error {

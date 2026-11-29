@@ -49,15 +49,10 @@ const examDownload = `-- name: ExamDownload :one
 SELECT a.nbytes, a.user_id, COALESCE(r.status, 'approved') AS status,
        COALESCE(o.blob_key, '') AS blob_key, a.checksum
 FROM exams AS a
+JOIN modules AS m ON m.id = a.module_id AND m.deleted_at IS NULL
 LEFT JOIN blobs AS o ON o.checksum = a.checksum AND o.nbytes = a.nbytes
 LEFT JOIN submissions AS r ON r.id = a.request_id
 WHERE a.id = ?1 AND a.deleted_at IS NULL AND a.mime_type = 'application/pdf'
-  AND EXISTS (
-      SELECT 1 FROM archive_placements AS b
-      JOIN modules AS m ON m.id = b.module_id AND m.deleted_at IS NULL
-      JOIN programs AS p ON p.id = m.program_id AND p.deleted_at IS NULL
-      WHERE b.archive_id = a.id
-  )
 `
 
 type ExamDownloadRow struct {

@@ -24,12 +24,12 @@ func assignmentView(a model.Assignment) view.Assignment {
 func examView(e model.Exam) view.Exam {
 	return view.Exam{ID: e.ID, Title: e.Title, Program: e.Program, Version: e.Version,
 		ExamDate: e.Date, Description: e.Description, Degree: e.Degree, ModuleID: e.ModuleID,
-		ProgramID: e.ProgramID, Pages: e.Pages, Number: e.Number, Bytes: e.Bytes,
+		ProgramID: e.ProgramID, Number: e.Number, Bytes: e.Bytes,
 		Assignments: mapRecords(e.Assignments, assignmentView)}
 }
 func moduleView(m model.Module) view.Module {
-	return view.Module{ID: m.ID, Title: m.Title, ProgramID: m.ProgramID, Program: m.Program,
-		StudyProgram: m.StudyProgram, Degree: m.Degree, Exams: mapRecords(m.Exams, examView)}
+	return view.Module{ID: m.ID, Title: m.Title, Program: m.Program,
+		Degree: m.Degree, Exams: mapRecords(m.Exams, examView)}
 }
 func submissionView(s model.Submission) view.Submission {
 	return view.Submission{ID: s.ID, Name: s.Name, Title: s.Title, Program: s.Program,

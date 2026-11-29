@@ -21,12 +21,27 @@ func MemberRoleKind(group string) string {
 	return "Projektstelle"
 }
 
+type AdminProgramRow struct{ Name, Degree, URL string }
+
+type AdminRegulationRow struct {
+	Program, Degree, Year, POURL, HandbookURL, URL string
+	Active                                         bool
+}
+
+type AdminModuleRow struct {
+	Name, Alias, URL string
+	Regulations      []string
+}
+
 type AdminLink struct{ ID, Label, URL, Group string }
 
 var AdminLinks = []AdminLink{
 	{"settings", "Stammdaten", "/admin/settings", "Organisation"},
 	{"roles", "Funktionen", "/admin/roles", "Organisation"},
 	{"meetings", "Sitzungen", "/admin/meetings", "Organisation"},
+	{"programs", "Studiengänge", "/admin/programs", "Studium"},
+	{"regulations", "Prüfungsordnungen", "/admin/regulations", "Studium"},
+	{"modules", "Module", "/admin/modules", "Studium"},
 	{"submissions", "Einreichungen", "/admin/submissions", "Vorgänge"},
 	{"users", "Benutzerkonten", "/admin/users", "Zugänge"},
 	{"audit", "Aktivitäten", "/admin/audit", "Zugänge"},
@@ -50,6 +65,9 @@ type AdminPage struct {
 	Section, SectionTitle, View, Action, Query, Message, Success string
 	Fields                                                       []AdminField
 	Roles                                                        []AdminRoleRow
+	Programs                                                     []AdminProgramRow
+	Regulations                                                  []AdminRegulationRow
+	Modules                                                      []AdminModuleRow
 	Users                                                        []User
 	AuditEntries                                                 []AuditEntry
 	AuditEvent, AuditOutcome                                     string
