@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/publicid"
+	"github.com/fachschaftinformatik/web/internal/testobjects"
 	"github.com/fachschaftinformatik/web/model/users"
-	"github.com/fachschaftinformatik/web/storage/disk"
 )
 
 func seedExamPublicIDs(t *testing.T, db *sql.DB) {
@@ -74,13 +74,9 @@ func TestExamsFilterRetainsStableValuesAndExplicitAll(t *testing.T) {
 }
 
 func TestExamsDownloadRequiresLiveAuthenticatedSession(t *testing.T) {
-	storage, err := disk.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer storage.Close()
+	storage := testobjects.New()
 	b, db := identityBrowserWithStorage(t, storage)
-	_, err = db.Exec(`
+	_, err := db.Exec(`
 INSERT INTO programs (id,name) VALUES (1,'Informatik (B. Sc.)');
 INSERT INTO program_versions (program_id,name) VALUES (1,'2023');
 INSERT INTO modules (id,program_id,name) VALUES (10,1,'Datenbanken');
@@ -148,11 +144,7 @@ INSERT INTO archive (id,group_id,user_id,module_id,version,exam_date,access_key,
 }
 
 func TestAuthenticatedSinglePDFSubmission(t *testing.T) {
-	storage, err := disk.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer storage.Close()
+	storage := testobjects.New()
 	b, db := identityBrowserWithStorage(t, storage)
 	if _, err := db.Exec(`
 INSERT INTO programs(id,name) VALUES (1,'Informatik (B. Sc.)');

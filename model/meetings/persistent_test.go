@@ -14,8 +14,8 @@ import (
 
 	"github.com/fachschaftinformatik/web/internal/content"
 	"github.com/fachschaftinformatik/web/internal/database"
+	"github.com/fachschaftinformatik/web/internal/testobjects"
 	"github.com/fachschaftinformatik/web/storage"
-	"github.com/fachschaftinformatik/web/storage/disk"
 )
 
 type meetingBlobs struct {
@@ -121,11 +121,7 @@ func meetingDraft(id string) Publication {
 
 func TestRestoreCanReadSupersededDocumentWithoutRestoringObjects(t *testing.T) {
 	s, _, _ := persistentFixture(t)
-	objects, err := disk.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer objects.Close()
+	objects := testobjects.New()
 	s.blobs = storage.RetainObjects(objects)
 	draft := meetingDraft("rollback-draft")
 	original := draft.Data

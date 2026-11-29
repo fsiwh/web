@@ -16,8 +16,8 @@ import (
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/database"
+	"github.com/fachschaftinformatik/web/internal/testobjects"
 	objectstore "github.com/fachschaftinformatik/web/storage"
-	"github.com/fachschaftinformatik/web/storage/disk"
 )
 
 func mediaService(t *testing.T) (*Service, *sql.DB) {
@@ -48,11 +48,7 @@ INSERT INTO media (id,event_id,user_id,title,description,access_key,mime_type,nb
 	if _, err := db.Exec(`UPDATE media SET homepage_visible=1`); err != nil {
 		t.Fatal(err)
 	}
-	storage, err := disk.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { storage.Close() })
+	storage := testobjects.New()
 	for _, id := range []string{"100", "101", "102", "103", "104", "105", "106"} {
 		for _, key := range []string{objectstore.MediaSourceKey(id), objectstore.MediaPreviewKey(id, 400)} {
 			if err := storage.Upload(context.Background(), key, strings.NewReader("photo"), 5, "image/jpeg"); err != nil {

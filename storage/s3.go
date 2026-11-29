@@ -1,4 +1,4 @@
-package s3
+package storage
 
 import (
 	"context"
@@ -16,7 +16,6 @@ import (
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 	"github.com/fachschaftinformatik/web/internal/config"
-	"github.com/fachschaftinformatik/web/storage"
 )
 
 type Client struct {
@@ -25,7 +24,7 @@ type Client struct {
 	bucket   string
 }
 
-func NewClient(cfg *config.Config) (*Client, error) {
+func NewS3(cfg *config.Config) (*Client, error) {
 	scheme := "http"
 	if cfg.S3UseSSL {
 		scheme = "https"
@@ -88,21 +87,21 @@ func (c *Client) Upload(ctx context.Context, key string, reader io.Reader, size 
 	return err
 }
 
-func (c *Client) GetObject(ctx context.Context, key string) (*storage.Object, error) {
+func (c *Client) GetObject(ctx context.Context, key string) (*Object, error) {
 	if err := validateKey(key); err != nil {
 		return nil, err
 	}
 	object, err := c.s3.GetObject(ctx, &awss3.GetObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(key)})
 	if err != nil {
 		if hasCode(err, "NoSuchKey", "NoSuchObject", "NotFound") {
-			return nil, errors.Join(storage.ErrNotFound, err)
+			return nil, errors.Join(ErrNotFound, err)
 		}
 		return nil, err
 	}
 
-	return &storage.Object{
+	return &Object{
 		ReadCloser: object.Body,
-		Info: storage.ObjectInfo{
+		Info: ObjectInfo{
 			ContentType: aws.ToString(object.ContentType),
 			Size:        aws.ToInt64(object.ContentLength),
 			ETag:        aws.ToString(object.ETag),

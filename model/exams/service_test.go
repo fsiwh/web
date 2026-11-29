@@ -11,7 +11,7 @@ import (
 	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/internal/testdb"
-	"github.com/fachschaftinformatik/web/storage/disk"
+	"github.com/fachschaftinformatik/web/internal/testobjects"
 )
 
 func examsService(t *testing.T) (*Service, *sql.DB) {
@@ -36,11 +36,7 @@ INSERT INTO archive (id,group_id,user_id,module_id,version,exam_date,is_latest,a
 		t.Fatal(err)
 	}
 	seedPublicIDs(t, db)
-	storage, err := disk.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { storage.Close() })
+	storage := testobjects.New()
 	for _, value := range []string{"100", "101", "102", "103"} {
 		if err := storage.Upload(context.Background(), "archive/"+value+"/source.pdf", strings.NewReader("%PDF-"), 5, "application/pdf"); err != nil {
 			t.Fatal(err)

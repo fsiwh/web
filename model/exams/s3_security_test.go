@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/config"
-	"github.com/fachschaftinformatik/web/storage/s3"
+	"github.com/fachschaftinformatik/web/storage"
 )
 
 func TestS3DraftAuthorizationBeforeObjectAccess(t *testing.T) {
@@ -44,7 +44,7 @@ func TestS3DraftAuthorizationBeforeObjectAccess(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	objects, err := s3.NewClient(&config.Config{
+	objects, err := storage.NewS3(&config.Config{
 		S3Endpoint: strings.TrimPrefix(server.URL, "http://"), S3Bucket: "private-exams",
 		S3AccessKey: "test", S3SecretKey: "test-secret",
 	})

@@ -10,16 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fachschaftinformatik/web/internal/testobjects"
 	"github.com/fachschaftinformatik/web/model/users"
-	"github.com/fachschaftinformatik/web/storage/disk"
 )
 
 func TestExamsAssignmentChoicesAndSettingsDefaults(t *testing.T) {
-	storage, err := disk.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer storage.Close()
+	storage := testobjects.New()
 	b, db := identityBrowserWithStorage(t, storage)
 	if _, err := db.Exec(`INSERT INTO programs(id,name) VALUES(1,'Informatik (B. Sc.)'),(2,'Wirtschaftsinformatik (B. Sc.)'),(3,'Informatik (M. Sc.)');
     INSERT INTO program_versions(program_id,name) VALUES(1,2016),(1,2023),(2,2023),(3,2016);

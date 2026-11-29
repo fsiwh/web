@@ -9,19 +9,17 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/internal/testdb"
+	"github.com/fachschaftinformatik/web/internal/testobjects"
 	"github.com/fachschaftinformatik/web/storage"
-	"github.com/fachschaftinformatik/web/storage/disk"
 )
 
-func eventService(t *testing.T) (*Service, *sql.DB, string) {
+func eventService(t *testing.T) (*Service, *sql.DB, *testobjects.Store) {
 	t.Helper()
 	path := testdb.Path(t)
 	db, err := database.NewConnection(path)
@@ -37,13 +35,8 @@ func eventService(t *testing.T) (*Service, *sql.DB, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := t.TempDir()
-	storage, err := disk.New(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { storage.Close() })
-	return NewService(db, storage), db, root
+	objects := testobjects.New()
+	return NewService(db, objects), db, objects
 }
 func coverPhoto(t *testing.T) []byte {
 	t.Helper()
@@ -202,7 +195,7 @@ func TestStandaloneEventsPersistCoversAndRestrictPublishing(t *testing.T) {
 }
 
 func TestInvalidUploadsAndFailedTransactionsPreserveStorage(t *testing.T) {
-	s, db, root := eventService(t)
+	s, db, objects := eventService(t)
 	ctx := context.Background()
 	d := Draft{Title: "Party", Body: "Ein Abend mit Musik und Spielen."}
 	photo := eventPhoto(t, 16, 24)
@@ -217,17 +210,8 @@ func TestInvalidUploadsAndFailedTransactionsPreserveStorage(t *testing.T) {
 	if _, err := s.Save(ctx, 1, "", d, "", &CoverUpload{Data: photo, Alt: "Test"}); err == nil {
 		t.Fatal("failed transaction succeeded")
 	}
-	files := 0
-	if err := filepath.WalkDir(root, func(_ string, entry os.DirEntry, err error) error {
-		if err == nil && !entry.IsDir() {
-			files++
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if files != 0 {
-		t.Fatalf("rollback left %d objects", files)
+	if n := objects.Len(); n != 0 {
+		t.Fatalf("rollback left %d objects", n)
 	}
 	if _, err := db.Exec(`DROP TRIGGER fail_event; INSERT INTO calendar_events(id,title,body,user_id,cover_key) VALUES(10,'Hidden key','Body',1,'avatars/1/source')`); err != nil {
 		t.Fatal(err)
