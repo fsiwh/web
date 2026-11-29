@@ -9,15 +9,6 @@ import (
 	"context"
 )
 
-const clearLatestExamByGroup = `-- name: ClearLatestExamByGroup :exec
-UPDATE exams SET is_latest = 0 WHERE group_id = ?1
-`
-
-func (q *Queries) ClearLatestExamByGroup(ctx context.Context, groupID int64) error {
-	_, err := q.db.ExecContext(ctx, clearLatestExamByGroup, groupID)
-	return err
-}
-
 const getExam = `-- name: GetExam :one
 SELECT id, group_id, user_id, module_id, version, exam_date, comment, edit_version, is_latest, access_key, mime_type, nbytes, checksum, created_at, updated_at, deleted_at, request_id FROM exams WHERE id = ?1 AND deleted_at IS NULL LIMIT 1
 `
@@ -47,41 +38,13 @@ func (q *Queries) GetExam(ctx context.Context, id int64) (Exam, error) {
 	return i, err
 }
 
-const getLatestExamByGroup = `-- name: GetLatestExamByGroup :one
-SELECT id, group_id, user_id, module_id, version, exam_date, comment, edit_version, is_latest, access_key, mime_type, nbytes, checksum, created_at, updated_at, deleted_at, request_id FROM exams WHERE group_id = ?1 AND is_latest = 1 AND deleted_at IS NULL LIMIT 1
-`
-
-func (q *Queries) GetLatestExamByGroup(ctx context.Context, groupID int64) (Exam, error) {
-	row := q.db.QueryRowContext(ctx, getLatestExamByGroup, groupID)
-	var i Exam
-	err := row.Scan(
-		&i.ID,
-		&i.GroupID,
-		&i.UserID,
-		&i.ModuleID,
-		&i.Version,
-		&i.ExamDate,
-		&i.Comment,
-		&i.EditVersion,
-		&i.IsLatest,
-		&i.AccessKey,
-		&i.MimeType,
-		&i.Nbytes,
-		&i.Checksum,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DeletedAt,
-		&i.RequestID,
-	)
-	return i, err
-}
-
 const listExamModules = `-- name: ListExamModules :many
-SELECT m.id, m.name, m.program_id, p.name AS program_name,COALESCE(sp.name,p.name) AS study_program,COALESCE(pq.degree,'') AS degree
-FROM modules m
-JOIN programs p ON p.id = m.program_id AND p.deleted_at IS NULL
-LEFT JOIN program_qualifications pq ON pq.legacy_program_id=p.id
-LEFT JOIN study_programs sp ON sp.id=pq.study_program_id
+SELECT m.id, m.name, m.program_id, p.name AS program_name,
+       COALESCE(sp.name, p.name) AS study_program, COALESCE(pq.degree, '') AS degree
+FROM modules AS m
+JOIN programs AS p ON p.id = m.program_id AND p.deleted_at IS NULL
+LEFT JOIN program_qualifications AS pq ON pq.legacy_program_id = p.id
+LEFT JOIN study_programs AS sp ON sp.id = pq.study_program_id
 WHERE m.deleted_at IS NULL
 ORDER BY m.name, m.id
 `

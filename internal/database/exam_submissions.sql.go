@@ -20,44 +20,6 @@ func (q *Queries) ExamAccountRole(ctx context.Context, id int64) (string, error)
 	return role, err
 }
 
-const examAliasGroup = `-- name: ExamAliasGroup :exec
-INSERT OR REPLACE INTO exam_group_aliases(group_id,canonical_group_id) VALUES(?1,?2)
-`
-
-type ExamAliasGroupParams struct {
-	GroupID          int64 `json:"group_id"`
-	CanonicalGroupID int64 `json:"canonical_group_id"`
-}
-
-func (q *Queries) ExamAliasGroup(ctx context.Context, arg ExamAliasGroupParams) error {
-	_, err := q.db.ExecContext(ctx, examAliasGroup, arg.GroupID, arg.CanonicalGroupID)
-	return err
-}
-
-const examClearAliasHeads = `-- name: ExamClearAliasHeads :exec
-UPDATE exams SET is_latest=0 WHERE group_id IN (SELECT group_id FROM exam_group_aliases WHERE canonical_group_id=?1)
-`
-
-func (q *Queries) ExamClearAliasHeads(ctx context.Context, groupID int64) error {
-	_, err := q.db.ExecContext(ctx, examClearAliasHeads, groupID)
-	return err
-}
-
-const examCopyAssignments = `-- name: ExamCopyAssignments :exec
-INSERT OR IGNORE INTO exam_modules(archive_id,module_id,version)
-SELECT CAST(?1 AS INTEGER),p.module_id,p.version FROM archive_placements p WHERE p.archive_id=?2
-`
-
-type ExamCopyAssignmentsParams struct {
-	EntryID  int64 `json:"entry_id"`
-	SourceID int64 `json:"source_id"`
-}
-
-func (q *Queries) ExamCopyAssignments(ctx context.Context, arg ExamCopyAssignmentsParams) error {
-	_, err := q.db.ExecContext(ctx, examCopyAssignments, arg.EntryID, arg.SourceID)
-	return err
-}
-
 const examDeleteDraftDocuments = `-- name: ExamDeleteDraftDocuments :exec
 UPDATE exams SET deleted_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE request_id=?1 AND deleted_at IS NULL
 `
@@ -168,22 +130,6 @@ func (q *Queries) ExamEditableEntries(ctx context.Context, submissionID *string)
 	return items, nil
 }
 
-const examHasNewerHead = `-- name: ExamHasNewerHead :one
-SELECT CAST(EXISTS(SELECT 1 FROM exams WHERE group_id=?1 AND is_latest=1 AND deleted_at IS NULL AND edit_version>?2) AS INTEGER)
-`
-
-type ExamHasNewerHeadParams struct {
-	GroupID     int64 `json:"group_id"`
-	EditVersion int64 `json:"edit_version"`
-}
-
-func (q *Queries) ExamHasNewerHead(ctx context.Context, arg ExamHasNewerHeadParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, examHasNewerHead, arg.GroupID, arg.EditVersion)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const examInsertDraftDocument = `-- name: ExamInsertDraftDocument :exec
 INSERT INTO exams(id,group_id,user_id,module_id,version,exam_date,comment,edit_version,is_latest,access_key,mime_type,nbytes,checksum,request_id)
 VALUES(?1,?2,?3,?4,?5,?6,?7,
@@ -256,60 +202,6 @@ func (q *Queries) ExamMarkPending(ctx context.Context, id string) error {
 	return err
 }
 
-const examMatchingDocument = `-- name: ExamMatchingDocument :one
-SELECT a.id,a.group_id,CAST((SELECT MAX(edit_version)+1 FROM exams h WHERE h.group_id=a.group_id) AS INTEGER) AS next_version
-FROM exams a LEFT JOIN submissions r ON r.id=a.request_id
-WHERE a.id!=?1 AND a.checksum=?2 AND a.nbytes=?3
-AND (SELECT original.user_id FROM exams original WHERE original.group_id=a.group_id ORDER BY original.edit_version,original.id LIMIT 1)=CAST(?4 AS INTEGER)
-AND a.exam_date=?5 AND COALESCE(a.comment,'')=COALESCE(CAST(?6 AS TEXT),'')
-AND a.is_latest=1 AND a.deleted_at IS NULL AND (r.id IS NULL OR r.status='approved')
-AND NOT EXISTS(SELECT 1 FROM exam_aliases x WHERE x.legacy_id=a.id AND x.canonical_id!=a.id) ORDER BY a.id LIMIT 1
-`
-
-type ExamMatchingDocumentParams struct {
-	ID       int64   `json:"id"`
-	Checksum string  `json:"checksum"`
-	Nbytes   int64   `json:"nbytes"`
-	OwnerID  int64   `json:"owner_id"`
-	ExamDate string  `json:"exam_date"`
-	Comment  *string `json:"comment"`
-}
-
-type ExamMatchingDocumentRow struct {
-	ID          int64 `json:"id"`
-	GroupID     int64 `json:"group_id"`
-	NextVersion int64 `json:"next_version"`
-}
-
-func (q *Queries) ExamMatchingDocument(ctx context.Context, arg ExamMatchingDocumentParams) (ExamMatchingDocumentRow, error) {
-	row := q.db.QueryRowContext(ctx, examMatchingDocument,
-		arg.ID,
-		arg.Checksum,
-		arg.Nbytes,
-		arg.OwnerID,
-		arg.ExamDate,
-		arg.Comment,
-	)
-	var i ExamMatchingDocumentRow
-	err := row.Scan(&i.ID, &i.GroupID, &i.NextVersion)
-	return i, err
-}
-
-const examMoveEntryToGroup = `-- name: ExamMoveEntryToGroup :exec
-UPDATE exams SET group_id=?1,edit_version=?2 WHERE id=?3
-`
-
-type ExamMoveEntryToGroupParams struct {
-	GroupID     int64 `json:"group_id"`
-	EditVersion int64 `json:"edit_version"`
-	ID          int64 `json:"id"`
-}
-
-func (q *Queries) ExamMoveEntryToGroup(ctx context.Context, arg ExamMoveEntryToGroupParams) error {
-	_, err := q.db.ExecContext(ctx, examMoveEntryToGroup, arg.GroupID, arg.EditVersion, arg.ID)
-	return err
-}
-
 const examOwnedSubmissionStatus = `-- name: ExamOwnedSubmissionStatus :one
 SELECT status FROM submissions WHERE id=?1 AND user_id=?2
 `
@@ -373,40 +265,15 @@ func (q *Queries) ExamReplaceEntryPDF(ctx context.Context, arg ExamReplaceEntryP
 	return err
 }
 
-const examRestorePriorHead = `-- name: ExamRestorePriorHead :exec
-UPDATE exams SET is_latest=1 WHERE id=(
- SELECT a.id FROM exams a LEFT JOIN submissions r ON r.id=a.request_id
- WHERE a.group_id=?1 AND a.deleted_at IS NULL AND a.edit_version<?2
- AND (r.id IS NULL OR r.status='approved') AND (a.request_id IS NULL OR a.request_id!=CAST(?3 AS TEXT))
- AND NOT EXISTS(SELECT 1 FROM exam_aliases x WHERE x.legacy_id=a.id AND x.canonical_id!=a.id)
- ORDER BY a.edit_version DESC,a.id DESC LIMIT 1)
-`
-
-type ExamRestorePriorHeadParams struct {
-	GroupID      int64  `json:"group_id"`
-	EditVersion  int64  `json:"edit_version"`
-	SubmissionID string `json:"submission_id"`
-}
-
-func (q *Queries) ExamRestorePriorHead(ctx context.Context, arg ExamRestorePriorHeadParams) error {
-	_, err := q.db.ExecContext(ctx, examRestorePriorHead, arg.GroupID, arg.EditVersion, arg.SubmissionID)
-	return err
-}
-
 const examReviewState = `-- name: ExamReviewState :one
-SELECT status,revision_of FROM submissions WHERE id=?1
+SELECT status FROM submissions WHERE id = ?1
 `
 
-type ExamReviewStateRow struct {
-	Status     string `json:"status"`
-	RevisionOf *int64 `json:"revision_of"`
-}
-
-func (q *Queries) ExamReviewState(ctx context.Context, id string) (ExamReviewStateRow, error) {
+func (q *Queries) ExamReviewState(ctx context.Context, id string) (string, error) {
 	row := q.db.QueryRowContext(ctx, examReviewState, id)
-	var i ExamReviewStateRow
-	err := row.Scan(&i.Status, &i.RevisionOf)
-	return i, err
+	var status string
+	err := row.Scan(&status)
+	return status, err
 }
 
 const examSetDecision = `-- name: ExamSetDecision :exec
@@ -425,7 +292,7 @@ func (q *Queries) ExamSetDecision(ctx context.Context, arg ExamSetDecisionParams
 }
 
 const examSetEntryLatest = `-- name: ExamSetEntryLatest :exec
-UPDATE exams SET is_latest=?1 WHERE id=?2
+UPDATE exams SET is_latest = ?1 WHERE id = ?2
 `
 
 type ExamSetEntryLatestParams struct {

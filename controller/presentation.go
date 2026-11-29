@@ -34,7 +34,7 @@ func moduleView(m model.Module) view.Module {
 func submissionView(s model.Submission) view.Submission {
 	return view.Submission{ID: s.ID, Name: s.Name, Title: s.Title, Program: s.Program,
 		ModuleID: s.ModuleID, Version: s.Version, Date: s.Date, Comment: s.Comment,
-		RevisionOf: s.RevisionOf, UserPublicID: s.UserPublicID, UserID: s.UserID,
+		UserPublicID: s.UserPublicID, UserID: s.UserID,
 		Status: view.SubmissionStatus(s.Status), CreatedAt: s.CreatedAt,
 		SubmittedAt: s.SubmittedAt, ReviewedAt: s.ReviewedAt,
 		Documents: mapRecords(s.Documents, examView), Count: s.Count, ModuleCount: s.ModuleCount,

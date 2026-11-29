@@ -110,9 +110,6 @@ func (r Submission) URL() string       { return urls.Submission(r.ID) }
 func (r Submission) CheckURL() string  { return urls.CheckSubmission(r.ID) }
 func (r Submission) ReviewURL() string { return urls.ReviewSubmission(r.ID) }
 func (r Submission) UserURL() string   { return urls.AdminUser(r.UserPublicID) }
-func (e Exam) RevisionURL() string {
-	return "/exams/submissions/create?" + url.Values{"revision": {e.ID}}.Encode()
-}
 
 type AssignmentChoice struct {
 	Value, Label string

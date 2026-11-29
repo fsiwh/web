@@ -37,72 +37,10 @@
       <h2 class="govuk-heading-l govuk-!-margin-top-9">Studierende</h2>
       <div class="app-community-cards">
         {{ template "community-card" (card "share-your-examples-and-research.svg" 320 180 "Einreichungen" "Prüfe eingereichte Dokumente und gib sie für das Lernmaterial frei oder lehne sie ab." "/admin/submissions" "Zu den Einreichungen") }}
-          {{ template "community-card" (card "share-your-examples-and-research.svg" 320 180 "Module" "Finde Module und ihre zugehörigen Studiengänge und Abschlüsse." "/admin/modules" "Zu den Modulen") }}
-          {{ template "community-card" (card "share-your-examples-and-research.svg" 320 180 "Studiengänge" "Finde Studiengänge, ihre Abschlüsse und die Anzahl zugeordneter Module." "/admin/programs" "Zu den Studiengängen") }}
-          {{ template "community-card" (card "share-your-examples-and-research.svg" 320 180 "Prüfungsordnungen" "Finde Prüfungsordnungen, Modulhandbücher und die zugehörigen Änderungen." "/admin/regulations" "Zu den Prüfungsordnungen") }}
           {{ if not .ReviewerOnly }}
           {{ template "community-card" (card "discuss-and-give-feedback.svg" 320 180 "Benutzerkonten" "Suche nach Benutzerkonten, prüfe ihren Status und hilf bei Problemen mit der Anmeldung." "/admin/users" "Zu den Benutzerkonten") }}
         {{ end }}
       </div>
-    {{ end }}
-
-    {{ if eq .View "regulations" }}{{ template "admin-regulations" . }}{{ end }}
-    {{ if eq .View "regulation" }}{{ template "admin-regulation" . }}{{ end }}
-
-    {{ if eq .View "programs" }}
-      {{ template "admin-list-filters" . }}
-      <h2 class="govuk-heading-m">{{ .Total }} {{ if eq .Total 1 }}Studiengang{{ else }}Studiengänge{{ end }} gefunden</h2>
-      {{ if .StudyPrograms }}
-        <table class="govuk-table app-admin-table app-exams-upload-table" role="table">
-          <caption class="govuk-visually-hidden">Studiengänge</caption>
-          <colgroup>
-            <col class="app-admin-programs__name" />
-            <col class="app-admin-programs__degrees" />
-            <col class="app-admin-programs__modules" />
-          </colgroup>
-          {{ template "table-head" (tableHead true "Module" "Studiengang" "Abschlüsse" "Module") }}
-          <tbody class="govuk-table__body" role="rowgroup">
-            {{ range .StudyPrograms }}
-              <tr class="govuk-table__row" role="row">
-                <th class="govuk-table__header govuk-!-font-weight-regular" scope="row" role="rowheader">{{ .Name }}</th>
-                <td class="govuk-table__cell" role="cell"><span class="app-exams-upload-label" aria-hidden="true">Abschlüsse</span><span>{{ range $i, $degree := .Degrees }}{{ if $i }}, {{ end }}{{ $degree }}{{ else }}Nicht angegeben{{ end }}</span></td>
-                <td class="govuk-table__cell govuk-table__cell--numeric" role="cell"><span class="app-exams-upload-label" aria-hidden="true">Module</span><span>{{ .Modules }}</span></td>
-              </tr>
-            {{ end }}
-          </tbody>
-        </table>
-        {{ template "list-pagination" .ProgramPagination }}
-      {{ else }}
-        <p class="govuk-body">{{ if .ProgramFiltersActive }}Für diese Suche wurden keine Studiengänge gefunden. Passe die Suche oder die Filter an.{{ else }}Es sind noch keine Studiengänge vorhanden.{{ end }}</p>
-      {{ end }}
-    {{ end }}
-
-    {{ if eq .View "modules" }}
-      {{ template "admin-list-filters" . }}
-      <h2 class="govuk-heading-m">{{ .Total }} {{ if eq .Total 1 }}Modul{{ else }}Module{{ end }} gefunden</h2>
-      {{ if .Modules }}
-        <table class="govuk-table app-admin-table app-exams-upload-table" role="table">
-          <caption class="govuk-visually-hidden">Module</caption>
-          <colgroup>
-            <col class="app-admin-modules__name" />
-            <col class="app-admin-modules__program" />
-            <col class="app-admin-modules__degree" />
-          </colgroup>
-          {{ template "table-head" (tableHead true "" "Modul" "Studiengang" "Abschluss") }}
-          <tbody class="govuk-table__body" role="rowgroup">
-            {{ range .Modules }}
-              <tr class="govuk-table__row" role="row">
-                <th class="govuk-table__header govuk-!-font-weight-regular" scope="row" role="rowheader">{{ .Title }}</th>
-                <td class="govuk-table__cell" role="cell"><span class="app-exams-upload-label" aria-hidden="true">Studiengang</span><span>{{ .Program }}</span></td>
-                <td class="govuk-table__cell" role="cell"><span class="app-exams-upload-label" aria-hidden="true">Abschluss</span><span>{{ if .Degree }}{{ .Degree }}{{ else }}Nicht angegeben{{ end }}</span></td>
-              </tr>
-            {{ end }}
-          </tbody>
-        </table>
-        {{ template "list-pagination" .ModulePagination }}
-      {{ else }}
-        <p class="govuk-body">{{ if .ModuleFiltersActive }}Für diese Suche wurden keine Module gefunden. Passe die Suche oder die Filter an.{{ else }}Es sind noch keine Module vorhanden.{{ end }}</p>
-      {{ end }}
     {{ end }}
 
     {{ if eq .View "users" }}

@@ -20,7 +20,6 @@ WITH entries AS (
  LEFT JOIN program_qualifications pq ON pq.legacy_program_id=p.id
  LEFT JOIN study_programs sp ON sp.id=pq.study_program_id
  WHERE a.is_latest=1 AND a.deleted_at IS NULL AND a.mime_type='application/pdf'
- AND NOT EXISTS(SELECT 1 FROM exam_aliases x WHERE x.legacy_id=a.id AND x.canonical_id!=a.id)
  AND (a.request_id IS NULL OR EXISTS(SELECT 1 FROM submissions r WHERE r.id=a.request_id AND r.status='approved'))
 ), normalized AS (
  SELECT id, module_id, program_id, version, exam_date, comment, nbytes, title, alias, program_name, explicit_degree, owner_id, CAST(CASE WHEN CAST(?2 AS INTEGER) THEN CAST(id AS TEXT) ELSE title END AS TEXT) AS group_key,
@@ -255,7 +254,6 @@ FROM exams a JOIN archive_placements b ON b.archive_id = a.id
 JOIN modules m ON m.id = b.module_id AND m.deleted_at IS NULL
 JOIN programs p ON p.id = m.program_id AND p.deleted_at IS NULL
 WHERE a.is_latest = 1 AND a.deleted_at IS NULL AND a.mime_type = 'application/pdf'
-  AND NOT EXISTS (SELECT 1 FROM exam_aliases x WHERE x.legacy_id = a.id AND x.canonical_id != a.id)
   AND (a.request_id IS NULL OR EXISTS (SELECT 1 FROM submissions r WHERE r.id = a.request_id AND r.status = 'approved'))
 `
 

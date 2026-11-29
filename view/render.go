@@ -64,7 +64,7 @@ func NewRenderer() (*Renderer, error) {
 					Title, Description, URL, LinkLabel, ID string
 				}{image, width, height, title, description, url, label, id}
 			},
-		}).ParseFS(resources, "templates/layout.html", "templates/sessionwarning.html", "templates/vote.html", "templates/submissionlist.html", "templates/examscope.html", "templates/assignmentsummary.html", "templates/adminnav.html", "templates/adminregulations.html", "templates/eventcards.html", "templates/"+name+".html")
+		}).ParseFS(resources, "templates/layout.html", "templates/sessionwarning.html", "templates/vote.html", "templates/submissionlist.html", "templates/examscope.html", "templates/assignmentsummary.html", "templates/adminnav.html", "templates/eventcards.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
 		}

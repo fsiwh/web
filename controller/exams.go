@@ -160,12 +160,6 @@ func (c *Handler) ExamsModule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	presented := moduleView(module)
-	session := w.(*sessionResponse).session
-	for i, exam := range module.Exams {
-		if session != nil {
-			presented.Exams[i].CanRevise = exam.CanRevise(session.UserID, session.Role)
-		}
-	}
 	page := view.ExamsPage{Module: &presented, Filter: filter, ListPagination: listPagination(r, total, 20)}
 	if !c.validPageRange(w, r, total, 20) {
 		return

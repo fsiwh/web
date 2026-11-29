@@ -10,7 +10,9 @@ import (
 )
 
 const examAttachBlob = `-- name: ExamAttachBlob :execrows
-INSERT INTO blobs(checksum,blob_key,nbytes) VALUES(?1,?2,?3) ON CONFLICT(checksum) DO NOTHING
+INSERT INTO blobs (checksum, blob_key, nbytes)
+VALUES (?1, ?2, ?3)
+ON CONFLICT(checksum) DO NOTHING
 `
 
 type ExamAttachBlobParams struct {
@@ -28,7 +30,7 @@ func (q *Queries) ExamAttachBlob(ctx context.Context, arg ExamAttachBlobParams) 
 }
 
 const examBlob = `-- name: ExamBlob :one
-SELECT blob_key,nbytes FROM blobs WHERE checksum=?1
+SELECT blob_key, nbytes FROM blobs WHERE checksum = ?1
 `
 
 type ExamBlobRow struct {
@@ -44,11 +46,18 @@ func (q *Queries) ExamBlob(ctx context.Context, checksum string) (ExamBlobRow, e
 }
 
 const examDownload = `-- name: ExamDownload :one
-SELECT a.nbytes,a.user_id,COALESCE(r.status,'approved') AS status,COALESCE(o.blob_key,'') AS blob_key,a.checksum
-FROM exams a LEFT JOIN blobs o ON o.checksum=a.checksum AND o.nbytes=a.nbytes LEFT JOIN submissions r ON r.id=a.request_id
-WHERE a.id=?1 AND a.deleted_at IS NULL AND a.mime_type='application/pdf'
-AND EXISTS(SELECT 1 FROM archive_placements b JOIN modules m ON m.id=b.module_id AND m.deleted_at IS NULL JOIN programs p ON p.id=m.program_id AND p.deleted_at IS NULL
- WHERE b.archive_id=COALESCE((SELECT canonical_id FROM exam_aliases WHERE legacy_id=a.id),a.id))
+SELECT a.nbytes, a.user_id, COALESCE(r.status, 'approved') AS status,
+       COALESCE(o.blob_key, '') AS blob_key, a.checksum
+FROM exams AS a
+LEFT JOIN blobs AS o ON o.checksum = a.checksum AND o.nbytes = a.nbytes
+LEFT JOIN submissions AS r ON r.id = a.request_id
+WHERE a.id = ?1 AND a.deleted_at IS NULL AND a.mime_type = 'application/pdf'
+  AND EXISTS (
+      SELECT 1 FROM archive_placements AS b
+      JOIN modules AS m ON m.id = b.module_id AND m.deleted_at IS NULL
+      JOIN programs AS p ON p.id = m.program_id AND p.deleted_at IS NULL
+      WHERE b.archive_id = a.id
+  )
 `
 
 type ExamDownloadRow struct {
@@ -73,8 +82,10 @@ func (q *Queries) ExamDownload(ctx context.Context, id int64) (ExamDownloadRow, 
 }
 
 const examDownloadAccess = `-- name: ExamDownloadAccess :one
-SELECT a.user_id,COALESCE(r.status,'approved') AS status FROM exams a LEFT JOIN submissions r ON r.id=a.request_id
-WHERE a.id=?1 AND a.deleted_at IS NULL
+SELECT a.user_id, COALESCE(r.status, 'approved') AS status
+FROM exams AS a
+LEFT JOIN submissions AS r ON r.id = a.request_id
+WHERE a.id = ?1 AND a.deleted_at IS NULL
 `
 
 type ExamDownloadAccessRow struct {
@@ -89,41 +100,8 @@ func (q *Queries) ExamDownloadAccess(ctx context.Context, id int64) (ExamDownloa
 	return i, err
 }
 
-const examMaxEditVersion = `-- name: ExamMaxEditVersion :one
-SELECT CAST(MAX(edit_version) AS INTEGER) FROM exams WHERE group_id=?1
-`
-
-func (q *Queries) ExamMaxEditVersion(ctx context.Context, groupID int64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, examMaxEditVersion, groupID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
-const examOriginalOwner = `-- name: ExamOriginalOwner :one
-SELECT user_id FROM exams WHERE group_id=?1 ORDER BY edit_version,id LIMIT 1
-`
-
-func (q *Queries) ExamOriginalOwner(ctx context.Context, groupID int64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, examOriginalOwner, groupID)
-	var user_id int64
-	err := row.Scan(&user_id)
-	return user_id, err
-}
-
-const examParentStatus = `-- name: ExamParentStatus :one
-SELECT COALESCE(r.status,'approved') AS status FROM exams a LEFT JOIN submissions r ON r.id=a.request_id WHERE a.id=?1
-`
-
-func (q *Queries) ExamParentStatus(ctx context.Context, id int64) (string, error) {
-	row := q.db.QueryRowContext(ctx, examParentStatus, id)
-	var status string
-	err := row.Scan(&status)
-	return status, err
-}
-
 const examRemoveRetiredBlobs = `-- name: ExamRemoveRetiredBlobs :exec
-DELETE FROM blobs WHERE NOT EXISTS(SELECT 1 FROM exams a WHERE a.checksum=blobs.checksum)
+DELETE FROM blobs WHERE NOT EXISTS (SELECT 1 FROM exams AS a WHERE a.checksum = blobs.checksum)
 `
 
 func (q *Queries) ExamRemoveRetiredBlobs(ctx context.Context) error {

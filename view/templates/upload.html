@@ -10,9 +10,6 @@
         nächsten Schritt wählst du die passenden Module und lädst die Datei hoch.
       </p>
       <form action="{{ .Action }}" method="get" novalidate>
-        {{ if .RevisionID }}
-          <input type="hidden" name="revision" value="{{ .RevisionID }}" />
-        {{ end }}
         {{ template "upload-scope" (scopeField "degree" "Abschlüsse" .Degrees (index .Errors "degree")) }}
         {{ template "upload-scope" (scopeField "program" "Studiengänge" .Programs (index .Errors "program")) }}
         {{ template "upload-scope" (scopeField "version" "Prüfungsordnungen" .Versions (index .Errors "version")) }}
@@ -36,9 +33,6 @@
       >
         {{ template "csrf-input" $.CSRF }}
         <input type="hidden" name="module_selection" value="1" />
-        {{ if .RevisionID }}
-          <input type="hidden" name="revision" value="{{ .RevisionID }}" />
-        {{ end }}
         {{ if .ReviewEditing }}
           <input type="hidden" name="edit_token" value="{{ .EditToken }}" />
         {{ end }}

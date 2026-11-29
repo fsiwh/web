@@ -183,11 +183,6 @@ func registerAdmin(c *Handler, register routeRegister) {
 	}
 	register("GET "+urls.AdminPath, reviewer, c.Admin)
 	register("GET "+urls.AdminAuditPath, reviewer, section("audit", c.Admin))
-	register("GET "+urls.AdminModulesPath, reviewer, section("modules", c.Admin))
-	register("GET "+urls.AdminProgramsPath, reviewer, section("programs", c.Admin))
-	register("GET "+urls.AdminRegulationsPath, reviewer, section("regulations", c.Admin))
-	register("GET "+urls.AdminRegulationPattern, reviewer, section("regulations", c.Admin))
-	register("GET /admin/regulation-documents/{id}", reviewer, c.AdminRegulationDocument)
 	for _, item := range []struct{ name, path string }{{"settings", urls.AdminSettingsPath}, {"roles", urls.AdminRolesPath}, {"meetings", urls.AdminMeetingsPath}} {
 		register("GET "+item.path, reviewer, section(item.name, c.Admin))
 	}
