@@ -1,0 +1,61 @@
+name: Deployments
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  deployments: write
+
+concurrency:
+  group: report-production-deployment
+
+jobs:
+  report:
+    if: github.repository == 'fsiwh/web' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SITE: https://fachschaftinformatik.de
+    steps:
+      - name: Report the live production revision
+        shell: bash
+        run: |
+          endpoint="repos/$GITHUB_REPOSITORY"
+          curl --fail --silent --show-error --max-time 15 "$SITE/readyz" >/dev/null
+          curl --fail --silent --show-error --max-time 15 "$SITE/" > "$RUNNER_TEMP/production.html"
+          revision=$(python3 - "$RUNNER_TEMP/production.html" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          page = Path(sys.argv[1]).read_text()
+          revisions = re.findall(r'href="https://github\.com/fsiwh/web"\s*>\s*Version ([0-9a-f]{7,40})\s*</a', page)
+          if len(revisions) != 1:
+              sys.exit('Expected exactly one production build revision')
+          print(revisions[0])
+          PY
+          )
+          sha=$(gh api "$endpoint/commits/$revision" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ && "$sha" == "$revision"* ]]
+
+          latest=$(gh api "$endpoint/deployments?environment=production&per_page=1" --jq '.[0] // {}')
+          if [[ $(jq -r '.sha' <<< "$latest") == "$sha" ]]; then
+            id=$(jq -r '.id' <<< "$latest")
+            status=$(gh api "$endpoint/deployments/$id/statuses?per_page=1" --jq '.[0] // {}')
+            if jq -e --arg site "$SITE" '.state == "success" and .environment_url == $site' <<< "$status" >/dev/null; then
+              echo "Production already reports $sha."
+              exit 0
+            fi
+          else
+            id=$(jq -nc --arg ref "$sha" '{ref:$ref,environment:"production",auto_merge:false,required_contexts:[],production_environment:true,description:""}' |
+              gh api --method POST "$endpoint/deployments" --input - --jq .id)
+          fi
+
+          gh api --method POST "$endpoint/deployments/$id/statuses" \
+            -f state=success -f environment=production -f environment_url="$SITE" \
+            -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f description='' \
+            --jq .state
