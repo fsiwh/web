@@ -22,11 +22,9 @@ type Object struct {
 }
 
 type Provider interface {
-	EnsureBucket(ctx context.Context) error
 	Upload(ctx context.Context, key string, reader io.Reader, size int64, contentType string) error
 	GetObject(ctx context.Context, key string) (*Object, error)
 	Delete(ctx context.Context, key string) error
-	CopyObject(ctx context.Context, srcKey, dstKey string) error
 }
 
 // RetainObjects makes application deletes logical only. SQLite owns visibility;

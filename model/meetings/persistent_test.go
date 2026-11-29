@@ -30,8 +30,6 @@ type meetingBlobs struct {
 	readRelease chan struct{}
 }
 
-func (b *meetingBlobs) EnsureBucket(context.Context) error               { return nil }
-func (b *meetingBlobs) CopyObject(context.Context, string, string) error { return errors.New("unused") }
 func (b *meetingBlobs) Upload(_ context.Context, key string, r io.Reader, _ int64, _ string) error {
 	b.Lock()
 	defer b.Unlock()

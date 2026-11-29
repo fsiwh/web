@@ -27,8 +27,7 @@ func New(path string) (*Store, error) {
 	return &Store{root: root}, nil
 }
 
-func (s *Store) Close() error                           { return s.root.Close() }
-func (s *Store) EnsureBucket(ctx context.Context) error { return ctx.Err() }
+func (s *Store) Close() error { return s.root.Close() }
 
 // CheckWritable tests the configured root without touching stored objects.
 func (s *Store) CheckWritable() error {
@@ -132,13 +131,4 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 		return nil
 	}
 	return err
-}
-
-func (s *Store) CopyObject(ctx context.Context, source, destination string) error {
-	object, err := s.GetObject(ctx, source)
-	if err != nil {
-		return err
-	}
-	defer object.Close()
-	return s.Upload(ctx, destination, object, object.Info.Size, object.Info.ContentType)
 }
