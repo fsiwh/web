@@ -4,15 +4,6 @@
 [![Go](https://img.shields.io/github/go-mod/go-version/fsiwh/web/main?label=Go)](https://github.com/fsiwh/web/blob/main/go.mod)
 [![CI](https://img.shields.io/github/actions/workflow/status/fsiwh/web/ci.yaml?branch=main&label=CI)](https://github.com/fsiwh/web/actions/workflows/ci.yaml)
 
-A portal for news, events and past exams.
-
-```text
-        controller
-         /  |  \
-        ▼   ▼   ▼
-     model view storage
-```
-
 ## Getting started
 
 Requires [Nix](https://nixos.org/download/) with flakes and the `nix-command`
