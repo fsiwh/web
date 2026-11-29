@@ -58,7 +58,7 @@ jobs:
             ':(exclude)apps' ':(exclude)clusters' ':(exclude)infrastructure'
             ':(exclude).gitattributes' ':(exclude).gitignore'
             ':(exclude).github/LICENSE' ':(exclude).github/MAINTAINERS'
-            ':(exclude).github/release' ':(exclude).github/renovate-config.json'
+            ':(exclude).github/release' ':(exclude).github/renovate/runner.json'
             ':(exclude).github/renovate.json5'
             ':(exclude).github/workflows/deployments.yaml' ':(exclude).github/workflows/gitops.yaml'
             ':(exclude).github/workflows/lint.yaml' ':(exclude).github/workflows/renovate.yaml'
