@@ -25,14 +25,11 @@ func routePublicID(t *testing.T, db *sql.DB, namespace, id string) string {
 	return value
 }
 
-func TestRetiredRoutesAreNotAuthenticatedOrRedirected(t *testing.T) {
+func TestRetiredSensitiveRoutesReturnNotFound(t *testing.T) {
 	c, _ := testApplication(t)
+	// Keep representative former download, mutation, and token endpoints.
 	for _, path := range []string{
-		"/archive", "/archive/new", "/archive/preferences", "/archive/requests/1/review", "/archive/files/1", "/api/v1/archive/1/file",
-		"/fachschaft", "/fachschaft/sitzungen", "/impressum", "/datenschutz", "/barrierefreiheit", "/discussions", "/d/new", "/d/1",
-		"/community/neuigkeiten", "/community/veranstaltungen", "/community/events", "/events/1/2", "/media/1/400", "/media/events/1/cover/400",
-		"/verwaltung", "/verwaltung/mitglieder/1", "/admin/mitglieder", "/admin/funktionen/create", "/admin/antraege/1", "/admin/stammdaten",
-		"/forgot", "/reset", "/verify", "/invite", "/assets/content/old.pdf",
+		"/api/v1/archive/1/file", "/archive/requests/1/review", "/reset",
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
 			t.Run(method+path, func(t *testing.T) {

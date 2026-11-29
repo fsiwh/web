@@ -23,7 +23,8 @@ go vet ./...
 
 Run `go generate ./internal/database` when changing SQL queries and include the
 generated changes. Use synthetic data and reserved addresses such as
-`person@example.invalid` in tests. See the [URL convention](urls.md) and
+`person@example.invalid` in tests. See the [test suite assessment](testing.md)
+for guidance on which layer to test. See the [URL convention](urls.md) and
 [naming rules](naming.md) when changing public routes or UI terminology.
 
 ## Commit and open a pull request
