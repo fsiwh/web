@@ -51,7 +51,7 @@ jobs:
       - run: nix develop -c go vet ./...
       - name: Check unreachable Go code
         run: |
-          findings=$(nix develop -c go run golang.org/x/tools/cmd/deadcode@v0.40.0 -test ./...)
+          findings=$(nix develop -c go run golang.org/x/tools/cmd/deadcode@v0.53.0 -test ./...)
           if [ -n "$findings" ]; then
             printf '%s\n' "$findings"
             exit 1
