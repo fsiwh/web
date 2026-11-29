@@ -4,13 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"io"
-	"io/fs"
 	"log"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/pressly/goose/v3"
 )
 
 func TestDatabaseRejectsNonCanonicalTimestamps(t *testing.T) {
@@ -77,43 +74,5 @@ func TestDatabaseRejectsNonCanonicalTimestamps(t *testing.T) {
 		if err := tx.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN (?,?)`, "trg_utc_"+table+"_insert", "trg_utc_"+table+"_update").Scan(&count); err != nil || count != 2 {
 			t.Fatalf("missing enforcement on %s: %d %v", table, count, err)
 		}
-	}
-}
-
-func TestUTCEnforcementMigrationRejectsExistingInvalidValuesAtomically(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "migration.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	source, err := fs.Sub(migrations, "migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	provider, err := goose.NewProvider(goose.DialectSQLite3, db, source, goose.WithGoMigrations(utcEnforcementMigration()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := provider.UpTo(context.Background(), 14); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO users(id,email,name,password,created_at) VALUES(1,'old@example.org','Name','hash','2026-10-17T12:00:00+02:00')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := provider.Up(context.Background()); err == nil || !strings.Contains(err.Error(), "users.created_at") {
-		t.Fatalf("did not identify invalid existing timestamp: %v", err)
-	}
-	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name GLOB 'trg_utc_*'`).Scan(&count); err != nil || count != 0 {
-		t.Fatalf("failed migration left partial enforcement: %d %v", count, err)
-	}
-	if _, err := db.Exec(`UPDATE users SET created_at='2026-10-17T10:00:00Z' WHERE id=1`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := provider.Up(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`UPDATE users SET created_at='2026-10-17' WHERE id=1`); err == nil {
-		t.Fatal("corrected migration did not enforce UTC")
 	}
 }

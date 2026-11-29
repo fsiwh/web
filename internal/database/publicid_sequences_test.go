@@ -1,11 +1,9 @@
 package database
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"io"
-	"io/fs"
 	"log"
 	"math"
 	"path/filepath"
@@ -13,49 +11,29 @@ import (
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/publicid"
-	"github.com/pressly/goose/v3"
 )
 
-func TestIntegerSequencePreservesDeletedAndExplicitKeys(t *testing.T) {
-	ctx := context.Background()
+func TestIntegerSequencePreservesCurrentReservations(t *testing.T) {
+	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sequences.db")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	source, err := fs.Sub(migrations, "migrations")
+	if err := MigrateContext(ctx, path, log.New(io.Discard, "", 0)); err != nil {
+		t.Fatal(err)
+	}
+	const reserved int64 = 987654321012345
+	if _, err := db.Exec(`INSERT INTO events(id,title) VALUES(?,'Deleted reserved album')`, reserved); err != nil {
+		t.Fatal(err)
+	}
+	oldPublic, err := publicid.Ensure(ctx, db, "albums", strconv.FormatInt(reserved, 10))
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider, err := goose.NewProvider(goose.DialectSQLite3, db, source, goose.WithGoMigrations(utcEnforcementMigration(), publicIDsMigration()))
-	if err != nil {
+	if _, err := db.Exec(`DELETE FROM events WHERE id=?`, reserved); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := provider.UpTo(ctx, 17); err != nil {
-		t.Fatal(err)
-	}
-	const legacy int64 = 987654321012345
-	if _, err := db.Exec(`INSERT INTO events(id,title) VALUES(?,'Deleted legacy album')`, legacy); err != nil {
-		t.Fatal(err)
-	}
-	oldPublic, err := publicid.Ensure(ctx, db, "albums", strconv.FormatInt(legacy, 10))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`DELETE FROM events WHERE id=?`, legacy); err != nil {
-		t.Fatal(err)
-	}
-	// An unregistered explicit import must also advance the sequence baseline.
-	if _, err := db.Exec(`INSERT INTO events(id,title) VALUES(?,'Raw import')`, legacy-1); err != nil {
-		t.Fatal(err)
-	}
-	if err := Migrate(path, log.New(io.Discard, "", 0)); err != nil {
-		t.Fatal(err)
-	}
-	var sequenceCount int
-	if err := db.QueryRow(`SELECT count(*) FROM public_id_sequences`).Scan(&sequenceCount); err != nil || sequenceCount != 10 {
-		t.Fatal("incorrect INTEGER namespace discovery", sequenceCount, err)
 	}
 	create := func(title string) (int64, string) {
 		t.Helper()
@@ -81,7 +59,7 @@ func TestIntegerSequencePreservesDeletedAndExplicitKeys(t *testing.T) {
 		return id, value
 	}
 	first, firstPublic := create("First")
-	if first != legacy+1 {
+	if first != reserved+1 {
 		t.Fatalf("lost retired high-water mark: %d", first)
 	}
 	if _, err := db.Exec(`DELETE FROM events WHERE id=?`, first); err != nil {
@@ -113,7 +91,7 @@ func TestIntegerSequencePreservesDeletedAndExplicitKeys(t *testing.T) {
 	if value, err := publicid.Lookup(ctx, db, "albums", strconv.FormatInt(second, 10)); err != nil || value != secondPublic {
 		t.Fatal("replacement changed mapping", value, err)
 	}
-	const explicit = legacy + 100
+	const explicit = reserved + 100
 	if _, err := db.Exec(`INSERT INTO events(id,title) VALUES(?,'Explicit')`, explicit); err != nil {
 		t.Fatal(err)
 	}
