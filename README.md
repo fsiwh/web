@@ -9,20 +9,18 @@
 Requires [Nix](https://nixos.org/download/) with flakes and the `nix-command`
 experimental feature enabled.
 
-The server requires an existing S3-compatible bucket (for example, in Garage).
-Set `S3_ENDPOINT` to the host with an optional port, and set `S3_BUCKET`,
-`S3_ACCESS_KEY`, and `S3_SECRET_KEY`. `S3_REGION` defaults to `us-east-1`;
-set `S3_USE_SSL=true` for HTTPS endpoints.
+Start Garage for local development with the config and credentials from the [Garage quick start](https://garagehq.deuxfleurs.fr/documentation/quick-start/):
+
+```sh
+docker run -d -p 127.0.0.1:3900:3900 \
+  -v "$PWD/garage.toml:/etc/garage.toml:ro" \
+  -e GARAGE_DEFAULT_BUCKET -e GARAGE_DEFAULT_ACCESS_KEY -e GARAGE_DEFAULT_SECRET_KEY \
+  dxflrs/garage:v2.6.0 /garage server --single-node --default-bucket
+```
 
 ```sh
 nix develop -c go run . -database sqlite.db
 ```
-
-If upgrading from local object storage, stop the old application and its
-background jobs before the final copy. Preserve existing object keys, including
-objects referenced only by retained SQLite snapshots. Verify a download from the
-new instance before reopening traffic. The `-blobs` flag has been removed.
-SQLite migration and backup commands do not require S3.
 
 To contribute, see the [contributing guide](.github/CONTRIBUTING.md) for setup,
 development and checks.
@@ -32,6 +30,8 @@ development and checks.
 [![Vulnerabilities](https://img.shields.io/badge/vulnerabilities-report-brightgreen)](https://github.com/fsiwh/web/releases/latest/download/vulnerabilities.json)
 [![SBOM SPDX](https://img.shields.io/badge/SBOM-SPDX-blue)](https://github.com/fsiwh/web/releases/latest/download/web.sbom.spdx.json)
 
-Report a security issue: [team@fsi-wh.de](mailto:team@fsi-wh.de).
+If you believe you’ve found a security issue, please contact us at
+[infrastruktur@fachschaftinformatik.de](mailto:infrastruktur@fachschaftinformatik.de)
+or [vorstand@fachschaftinformatik.de](mailto:vorstand@fachschaftinformatik.de).
 
 SPDX-License-Identifier: MPL-2.0
