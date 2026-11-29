@@ -170,7 +170,7 @@ func (s *Meetings) SaveContext(ctx context.Context, p Publication) (err error) {
 			defer cancel()
 			if cleanup := s.blobs.Delete(cleanupCtx, key); cleanup != nil {
 				err = errors.Join(err, fmt.Errorf("Datei konnte nicht entfernt werden: %w", cleanup))
-				queueErr := s.queries.QueueFailedMeetingUploadCleanup(cleanupCtx, key)
+				queueErr := enqueueBlobJob(cleanupCtx, s.queries, key)
 				err = errors.Join(err, queueErr)
 			}
 		}
@@ -213,7 +213,7 @@ func (s *Meetings) SaveContext(ctx context.Context, p Publication) (err error) {
 		return err
 	}
 	if upload && previous.BlobKey != "" {
-		if err := queries.QueueMeetingBlobCleanup(ctx, previous.BlobKey); err != nil {
+		if err := enqueueBlobJob(ctx, queries, previous.BlobKey); err != nil {
 			return err
 		}
 	}
@@ -376,10 +376,5 @@ func (s *Meetings) AllContext(ctx context.Context) ([]Meeting, error) {
 func (s *Meetings) CleanupBlobs(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	return cleanupBlobKeys(ctx, func(ctx context.Context, key string) error {
-		if err := s.blobs.Delete(ctx, key); err != nil {
-			return errors.Join(err, s.queries.RecordMeetingBlobCleanupFailure(ctx, key))
-		}
-		return nil
-	}, s.queries.ListMeetingBlobCleanup, s.queries.DeleteMeetingBlobCleanup)
+	return runBlobJobs(ctx, s.queries, s.blobs.Delete)
 }

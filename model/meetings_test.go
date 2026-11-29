@@ -173,7 +173,7 @@ func TestMeetingCancellationRollsBackAndReleasesDatabase(t *testing.T) {
 			mustSucceed(t, s.SaveContext(t.Context(), p))
 			if stage == "cleanup" {
 				mustSucceed(t, blobs.Store.Upload(t.Context(), "obsolete", strings.NewReader("obsolete"), 8, "application/pdf"))
-				execFixture(t, db, "INSERT INTO meeting_blob_cleanup(blob_key) VALUES('obsolete')")
+				execFixture(t, db, `INSERT INTO jobs(kind,dedupe_key,payload) VALUES('delete_blob','blob:obsolete','{"key":"obsolete"}')`)
 			}
 			b.stage = stage
 			ctx, cancel := context.WithCancel(context.Background())
@@ -227,7 +227,7 @@ func TestMeetingCancellationRollsBackAndReleasesDatabase(t *testing.T) {
 			if err := db.QueryRowContext(recovery, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil || foreignKeys != 1 {
 				t.Fatal("cancellation lost FK enforcement", foreignKeys, err)
 			}
-			mustSucceed(t, db.QueryRowContext(recovery, "SELECT count(*) FROM meeting_blob_cleanup").Scan(&queued))
+			mustSucceed(t, db.QueryRowContext(recovery, "SELECT count(*) FROM jobs WHERE kind='delete_blob'").Scan(&queued))
 			if stage == "cleanup" {
 				if queued != 1 {
 					t.Fatal("cancelled deletion was not retained for retry", queued)

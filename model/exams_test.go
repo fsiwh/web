@@ -571,7 +571,7 @@ func TestSlowExamStorageAllowsDatabaseWorkAndRechecksState(t *testing.T) {
 				input.Documents = [][]byte{[]byte("%PDF-1.7\nreplacement\n%%EOF")}
 			} else if operation == "cleanup" {
 				paused.stage = "delete"
-				execFixture(t, db, "INSERT INTO archive_blob_cleanup(blob_key) VALUES('obsolete')")
+				execFixture(t, db, `INSERT INTO jobs(kind,dedupe_key,payload) VALUES('delete_blob','blob:obsolete','{"key":"obsolete"}')`)
 			} else {
 				paused.stage = "read"
 			}
@@ -641,7 +641,7 @@ func TestSlowExamStorageAllowsDatabaseWorkAndRechecksState(t *testing.T) {
 				t.Fatal("stale operation created a submission", count, err)
 			}
 			if operation == "cleanup" {
-				if err := db.QueryRow("SELECT count(*) FROM archive_blob_cleanup WHERE blob_key='obsolete'").Scan(&count); err != nil || count != 1 {
+				if err := db.QueryRow(`SELECT count(*) FROM jobs WHERE kind='delete_blob' AND json_extract(payload,'$.key')='obsolete'`).Scan(&count); err != nil || count != 1 {
 					t.Fatal("cancelled cleanup lost retry", count, err)
 				}
 			}

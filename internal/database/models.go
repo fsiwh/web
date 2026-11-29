@@ -56,10 +56,6 @@ type ArchiveAssignment struct {
 	Version   string `json:"version"`
 }
 
-type ArchiveBlobCleanup struct {
-	BlobKey string `json:"blob_key"`
-}
-
 type ArchiveEntryAlias struct {
 	LegacyID    int64 `json:"legacy_id"`
 	CanonicalID int64 `json:"canonical_id"`
@@ -68,11 +64,6 @@ type ArchiveEntryAlias struct {
 type ArchiveGroupAlias struct {
 	GroupID          int64 `json:"group_id"`
 	CanonicalGroupID int64 `json:"canonical_group_id"`
-}
-
-type ArchiveLegacyCopy struct {
-	BlobKey  string `json:"blob_key"`
-	Checksum string `json:"checksum"`
 }
 
 type ArchiveObject struct {
@@ -167,18 +158,6 @@ type DiscussionPost struct {
 	BodyFormat string  `json:"body_format"`
 }
 
-type DiscussionPostLink struct {
-	ID     int64   `json:"id"`
-	PostID int64   `json:"post_id"`
-	Url    string  `json:"url"`
-	Label  *string `json:"label"`
-}
-
-type DiscussionPostProgram struct {
-	PostID    int64 `json:"post_id"`
-	ProgramID int64 `json:"program_id"`
-}
-
 type DiscussionPostTag struct {
 	PostID int64  `json:"post_id"`
 	Tag    string `json:"tag"`
@@ -208,30 +187,16 @@ type Function struct {
 	OrganizationID int64  `json:"organization_id"`
 }
 
-type GlobalConfig struct {
-	ID             int64  `json:"id"`
-	OfficeOccupied int64  `json:"office_occupied"`
-	UpdatedAt      string `json:"updated_at"`
-}
-
-type HistoricalMeetingDocument struct {
-	File    string `json:"file"`
-	Year    int64  `json:"year"`
-	Number  int64  `json:"number"`
-	Date    string `json:"date"`
-	Kind    string `json:"kind"`
-	Note    string `json:"note"`
-	Bytes   int64  `json:"bytes"`
-	Sha256  string `json:"sha256"`
-	Sources string `json:"sources"`
-	BlobKey string `json:"blob_key"`
-}
-
-type LegacyReferenceRepair struct {
-	SourceTable string `json:"source_table"`
-	RecordID    int64  `json:"record_id"`
-	Original    string `json:"original"`
-	RecordedAt  string `json:"recorded_at"`
+type Job struct {
+	ID        int64   `json:"id"`
+	Kind      string  `json:"kind"`
+	DedupeKey *string `json:"dedupe_key"`
+	Payload   string  `json:"payload"`
+	Status    string  `json:"status"`
+	Attempts  int64   `json:"attempts"`
+	RunAt     string  `json:"run_at"`
+	LastError string  `json:"last_error"`
+	CreatedAt string  `json:"created_at"`
 }
 
 type MailOutbox struct {
@@ -259,11 +224,6 @@ type Medium struct {
 	HomepageVisible int64   `json:"homepage_visible"`
 }
 
-type MeetingBlobCleanup struct {
-	BlobKey  string `json:"blob_key"`
-	Attempts int64  `json:"attempts"`
-}
-
 type MeetingPublication struct {
 	ID        string `json:"id"`
 	Owner     string `json:"owner"`
@@ -282,19 +242,6 @@ type Module struct {
 	ProgramID int64   `json:"program_id"`
 	Name      string  `json:"name"`
 	Alias     *string `json:"alias"`
-	CreatedAt string  `json:"created_at"`
-	UpdatedAt string  `json:"updated_at"`
-	DeletedAt *string `json:"deleted_at"`
-}
-
-type Notification struct {
-	ID        int64   `json:"id"`
-	UserID    int64   `json:"user_id"`
-	Title     string  `json:"title"`
-	Message   string  `json:"message"`
-	Type      string  `json:"type"`
-	Link      string  `json:"link"`
-	Read      int64   `json:"read"`
 	CreatedAt string  `json:"created_at"`
 	UpdatedAt string  `json:"updated_at"`
 	DeletedAt *string `json:"deleted_at"`

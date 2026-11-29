@@ -1418,7 +1418,7 @@ func (s *Exams) discardStaged(ctx context.Context, storage writableStorage, atte
 	defer cancel()
 	for _, key := range attempts {
 		if cleanupErr := storage.Delete(cleanup, key); cleanupErr != nil {
-			queueErr := database.New(s.db).ExamQueueObjectCleanup(cleanup, key)
+			queueErr := enqueueBlobJob(cleanup, database.New(s.db), key)
 			err = errors.Join(errors.Join(err, fmt.Errorf("remove uncommitted object: %w", cleanupErr)), queueErr)
 		}
 	}
@@ -1427,10 +1427,7 @@ func (s *Exams) discardStaged(ctx context.Context, storage writableStorage, atte
 
 func retireObjects(ctx context.Context, tx *sql.Tx) error {
 	queries := database.New(tx)
-	if err := queries.ExamQueueRetiredObjects(ctx); err != nil {
-		return err
-	}
-	if err := queries.ExamQueueRetiredLegacyObjects(ctx); err != nil {
+	if err := queries.EnqueueRetiredExamBlobJobs(ctx); err != nil {
 		return err
 	}
 	return queries.ExamRemoveRetiredObjects(ctx)
@@ -1507,8 +1504,7 @@ func (s *Exams) CleanupBlobs(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	q := database.New(s.db)
-	return cleanupBlobKeys(ctx, storage.Delete, q.ExamObjectCleanupBatch, q.ExamRemoveObjectCleanup)
+	return runBlobJobs(ctx, database.New(s.db), storage.Delete)
 }
 
 func (s *Exams) CatalogPage(ctx context.Context, f ExamFilter, page, size int) (Catalog, int, error) {

@@ -1,12 +1,3 @@
--- name: ExamQueueObjectCleanup :exec
-INSERT OR IGNORE INTO archive_blob_cleanup(blob_key) VALUES(sqlc.arg(blob_key));
-
--- name: ExamQueueRetiredObjects :exec
-INSERT OR IGNORE INTO archive_blob_cleanup(blob_key) SELECT blob_key FROM archive_objects o WHERE NOT EXISTS(SELECT 1 FROM archive a WHERE a.checksum=o.checksum);
-
--- name: ExamQueueRetiredLegacyObjects :exec
-INSERT OR IGNORE INTO archive_blob_cleanup(blob_key) SELECT c.blob_key FROM archive_legacy_copies c WHERE NOT EXISTS(SELECT 1 FROM archive a WHERE a.checksum=c.checksum);
-
 -- name: ExamRemoveRetiredObjects :exec
 DELETE FROM archive_objects WHERE NOT EXISTS(SELECT 1 FROM archive a WHERE a.checksum=archive_objects.checksum);
 
@@ -15,12 +6,6 @@ SELECT blob_key,nbytes FROM archive_objects WHERE checksum=sqlc.arg(checksum);
 
 -- name: ExamAttachObject :execrows
 INSERT INTO archive_objects(checksum,blob_key,nbytes) VALUES(sqlc.arg(checksum),sqlc.arg(blob_key),sqlc.arg(nbytes)) ON CONFLICT(checksum) DO NOTHING;
-
--- name: ExamObjectCleanupBatch :many
-SELECT blob_key FROM archive_blob_cleanup WHERE NOT EXISTS(SELECT 1 FROM archive_objects o WHERE o.blob_key=archive_blob_cleanup.blob_key) LIMIT 16;
-
--- name: ExamRemoveObjectCleanup :exec
-DELETE FROM archive_blob_cleanup WHERE blob_key=sqlc.arg(blob_key);
 
 -- name: ExamDownload :one
 SELECT a.nbytes,a.user_id,COALESCE(r.status,'approved') AS status,COALESCE(o.blob_key,'') AS blob_key,a.checksum

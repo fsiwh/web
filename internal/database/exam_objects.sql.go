@@ -100,33 +100,6 @@ func (q *Queries) ExamObject(ctx context.Context, checksum string) (ExamObjectRo
 	return i, err
 }
 
-const examObjectCleanupBatch = `-- name: ExamObjectCleanupBatch :many
-SELECT blob_key FROM archive_blob_cleanup WHERE NOT EXISTS(SELECT 1 FROM archive_objects o WHERE o.blob_key=archive_blob_cleanup.blob_key) LIMIT 16
-`
-
-func (q *Queries) ExamObjectCleanupBatch(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, examObjectCleanupBatch)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var blob_key string
-		if err := rows.Scan(&blob_key); err != nil {
-			return nil, err
-		}
-		items = append(items, blob_key)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const examOriginalOwner = `-- name: ExamOriginalOwner :one
 SELECT user_id FROM archive WHERE group_id=?1 ORDER BY edit_version,id LIMIT 1
 `
@@ -147,42 +120,6 @@ func (q *Queries) ExamParentStatus(ctx context.Context, id int64) (string, error
 	var status string
 	err := row.Scan(&status)
 	return status, err
-}
-
-const examQueueObjectCleanup = `-- name: ExamQueueObjectCleanup :exec
-INSERT OR IGNORE INTO archive_blob_cleanup(blob_key) VALUES(?1)
-`
-
-func (q *Queries) ExamQueueObjectCleanup(ctx context.Context, blobKey string) error {
-	_, err := q.db.ExecContext(ctx, examQueueObjectCleanup, blobKey)
-	return err
-}
-
-const examQueueRetiredLegacyObjects = `-- name: ExamQueueRetiredLegacyObjects :exec
-INSERT OR IGNORE INTO archive_blob_cleanup(blob_key) SELECT c.blob_key FROM archive_legacy_copies c WHERE NOT EXISTS(SELECT 1 FROM archive a WHERE a.checksum=c.checksum)
-`
-
-func (q *Queries) ExamQueueRetiredLegacyObjects(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, examQueueRetiredLegacyObjects)
-	return err
-}
-
-const examQueueRetiredObjects = `-- name: ExamQueueRetiredObjects :exec
-INSERT OR IGNORE INTO archive_blob_cleanup(blob_key) SELECT blob_key FROM archive_objects o WHERE NOT EXISTS(SELECT 1 FROM archive a WHERE a.checksum=o.checksum)
-`
-
-func (q *Queries) ExamQueueRetiredObjects(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, examQueueRetiredObjects)
-	return err
-}
-
-const examRemoveObjectCleanup = `-- name: ExamRemoveObjectCleanup :exec
-DELETE FROM archive_blob_cleanup WHERE blob_key=?1
-`
-
-func (q *Queries) ExamRemoveObjectCleanup(ctx context.Context, blobKey string) error {
-	_, err := q.db.ExecContext(ctx, examRemoveObjectCleanup, blobKey)
-	return err
 }
 
 const examRemoveRetiredObjects = `-- name: ExamRemoveRetiredObjects :exec

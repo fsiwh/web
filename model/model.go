@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"time"
@@ -132,18 +133,33 @@ func withTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx, *database.Queries)
 	return tx.Commit()
 }
 
-func cleanupBlobKeys(ctx context.Context, del func(context.Context, string) error, list func(context.Context) ([]string, error), remove func(context.Context, string) error) error {
-	keys, err := list(ctx)
+func enqueueBlobJob(ctx context.Context, q *database.Queries, key string) error {
+	payload, err := json.Marshal(struct {
+		Key string `json:"key"`
+	}{Key: key})
+	if err != nil {
+		return err
+	}
+	return q.EnqueueJob(ctx, database.EnqueueJobParams{
+		Kind: "delete_blob", DedupeKey: &key, Payload: string(payload),
+	})
+}
+
+func runBlobJobs(ctx context.Context, q *database.Queries, del func(context.Context, string) error) error {
+	jobs, err := q.ListPendingBlobJobs(ctx)
 	if err != nil {
 		return err
 	}
 	var failures error
-	for _, key := range keys {
-		if err := del(ctx, key); err != nil {
+	for _, job := range jobs {
+		if err := del(ctx, job.BlobKey); err != nil {
 			failures = errors.Join(failures, err)
+			if failErr := q.FailJob(ctx, database.FailJobParams{ID: job.ID, LastError: err.Error()}); failErr != nil {
+				return errors.Join(failures, failErr)
+			}
 			continue
 		}
-		if err := remove(ctx, key); err != nil {
+		if err := q.CompleteJob(ctx, job.ID); err != nil {
 			return err
 		}
 	}

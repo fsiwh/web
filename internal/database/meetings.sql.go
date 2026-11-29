@@ -18,15 +18,6 @@ func (q *Queries) CheckMeetingPublications(ctx context.Context) error {
 	return err
 }
 
-const deleteMeetingBlobCleanup = `-- name: DeleteMeetingBlobCleanup :exec
-DELETE FROM meeting_blob_cleanup WHERE blob_key = ?1
-`
-
-func (q *Queries) DeleteMeetingBlobCleanup(ctx context.Context, blobKey string) error {
-	_, err := q.db.ExecContext(ctx, deleteMeetingBlobCleanup, blobKey)
-	return err
-}
-
 const getMeetingPublication = `-- name: GetMeetingPublication :one
 SELECT id, owner, date, number, kind, filename, blob_key, bytes, sha256, published FROM meeting_publications WHERE id = ?1
 `
@@ -89,35 +80,6 @@ type InsertPublishedMeetingParams struct {
 func (q *Queries) InsertPublishedMeeting(ctx context.Context, arg InsertPublishedMeetingParams) error {
 	_, err := q.db.ExecContext(ctx, insertPublishedMeeting, arg.Year, arg.Number, arg.Date)
 	return err
-}
-
-const listMeetingBlobCleanup = `-- name: ListMeetingBlobCleanup :many
-SELECT blob_key FROM meeting_blob_cleanup
-WHERE NOT EXISTS (SELECT 1 FROM meeting_publications p WHERE p.blob_key = meeting_blob_cleanup.blob_key)
-ORDER BY attempts, blob_key LIMIT 16
-`
-
-func (q *Queries) ListMeetingBlobCleanup(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listMeetingBlobCleanup)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var blob_key string
-		if err := rows.Scan(&blob_key); err != nil {
-			return nil, err
-		}
-		items = append(items, blob_key)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listPublishedMeetingPublications = `-- name: ListPublishedMeetingPublications :many
@@ -200,33 +162,6 @@ type PublishMeetingPublicationParams struct {
 
 func (q *Queries) PublishMeetingPublication(ctx context.Context, arg PublishMeetingPublicationParams) error {
 	_, err := q.db.ExecContext(ctx, publishMeetingPublication, arg.ID, arg.Owner)
-	return err
-}
-
-const queueFailedMeetingUploadCleanup = `-- name: QueueFailedMeetingUploadCleanup :exec
-INSERT OR IGNORE INTO meeting_blob_cleanup (blob_key) VALUES (?)
-`
-
-func (q *Queries) QueueFailedMeetingUploadCleanup(ctx context.Context, blobKey string) error {
-	_, err := q.db.ExecContext(ctx, queueFailedMeetingUploadCleanup, blobKey)
-	return err
-}
-
-const queueMeetingBlobCleanup = `-- name: QueueMeetingBlobCleanup :exec
-INSERT INTO meeting_blob_cleanup (blob_key) VALUES (?)
-`
-
-func (q *Queries) QueueMeetingBlobCleanup(ctx context.Context, blobKey string) error {
-	_, err := q.db.ExecContext(ctx, queueMeetingBlobCleanup, blobKey)
-	return err
-}
-
-const recordMeetingBlobCleanupFailure = `-- name: RecordMeetingBlobCleanupFailure :exec
-UPDATE meeting_blob_cleanup SET attempts = attempts + 1 WHERE blob_key = ?1
-`
-
-func (q *Queries) RecordMeetingBlobCleanupFailure(ctx context.Context, blobKey string) error {
-	_, err := q.db.ExecContext(ctx, recordMeetingBlobCleanupFailure, blobKey)
 	return err
 }
 
