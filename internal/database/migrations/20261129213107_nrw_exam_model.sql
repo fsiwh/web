@@ -6,18 +6,22 @@ PRAGMA foreign_keys = OFF;
 BEGIN IMMEDIATE;
 
 DROP VIEW IF EXISTS archive_placements;
+DROP TRIGGER IF EXISTS trg_archive_validate_version;
 DROP TRIGGER IF EXISTS trg_exams_validate_version;
 DROP TRIGGER IF EXISTS trg_programs_updated_at;
 DROP TRIGGER IF EXISTS trg_modules_updated_at;
 DROP TRIGGER IF EXISTS trg_public_ids_no_reuse_study_programs;
 DROP TRIGGER IF EXISTS trg_public_ids_retire_study_programs;
 DROP TRIGGER IF EXISTS trg_public_ids_seq_study_programs;
+DROP TRIGGER IF EXISTS trg_public_ids_sequence_study_programs;
 DROP TRIGGER IF EXISTS trg_public_ids_no_reuse_programs;
 DROP TRIGGER IF EXISTS trg_public_ids_retire_programs;
 DROP TRIGGER IF EXISTS trg_public_ids_seq_programs;
+DROP TRIGGER IF EXISTS trg_public_ids_sequence_programs;
 DROP TRIGGER IF EXISTS trg_public_ids_no_reuse_modules;
 DROP TRIGGER IF EXISTS trg_public_ids_retire_modules;
 DROP TRIGGER IF EXISTS trg_public_ids_seq_modules;
+DROP TRIGGER IF EXISTS trg_public_ids_sequence_modules;
 
 CREATE TABLE programs_new (
     id         INTEGER PRIMARY KEY,
