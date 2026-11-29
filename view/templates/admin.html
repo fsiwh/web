@@ -4,19 +4,7 @@
   {{ $csrf := .CSRF }}
   {{ with .Admin }}
     {{ if .HasErrors }}
-      <div class="govuk-error-summary" data-module="govuk-error-summary">
-        <div role="alert">
-          <h2 class="govuk-error-summary__title">Es gibt ein Problem</h2>
-          <div class="govuk-error-summary__body">
-            <ul class="govuk-list govuk-error-summary__list">
-              {{ if .Message }}<li><a href="#admin-form">{{ .Message }}</a></li>{{ end }}
-              {{ range .Fields }}
-                {{ if .Error }}<li><a href="#{{ .ErrorAnchor }}">{{ .Error }}</a></li>{{ end }}
-              {{ end }}
-            </ul>
-          </div>
-        </div>
-      </div>
+      {{ template "field-error-summary" .Problems }}
     {{ end }}
     {{ if .Success }}
       <div
@@ -42,112 +30,18 @@
       <hr class="govuk-section-break govuk-section-break--xl govuk-section-break--visible" />
         <h2 class="govuk-heading-l">Organisation</h2>
         <div class="app-community-cards">
-          <div class="app-community-card">
-            <img
-              class="app-community-card__image"
-              src="/assets/community/propose-a-change-to-pages.svg"
-              alt=""
-              width="320"
-              height="180"
-              loading="lazy"
-            />
-            <h3 class="govuk-heading-m">Stammdaten</h3>
-            <p class="govuk-body">Name, Kontaktangaben, rechtliche Informationen und Links.</p>
-            <p class="govuk-body">
-              <a class="govuk-link" href="/admin/settings">Zu den Stammdaten</a>
-            </p>
-          </div>
-          <div class="app-community-card">
-            <img
-              class="app-community-card__image"
-              src="/assets/community/workshop.png"
-              alt=""
-              width="320"
-              height="180"
-              loading="lazy"
-            />
-            <h3 class="govuk-heading-m">Funktionen</h3>
-            <p class="govuk-body">
-              Verwalte Vorstand, Referate und Projektstellen und ordne ihnen die zuständigen
-              Mitglieder zu.
-            </p>
-            <p class="govuk-body">
-              <a class="govuk-link" href="/admin/roles">Zu den Funktionen</a>
-            </p>
-          </div>
-          <div class="app-community-card">
-            <img
-              class="app-community-card__image"
-              src="/assets/community/propose-a-change-to-pages.svg"
-              alt=""
-              width="320"
-              height="180"
-              loading="lazy"
-            />
-            <h3 class="govuk-heading-m">Sitzungen</h3>
-            <p class="govuk-body">
-              Stelle Einladungen zur Sitzung und Sitzungsprotokolle für die Studierenden bereit.
-            </p>
-            <p class="govuk-body">
-              <a class="govuk-link" href="/admin/meetings">Zu den Sitzungen</a>
-            </p>
-          </div>
+          {{ template "community-card" (card "propose-a-change-to-pages.svg" 320 180 "Stammdaten" "Name, Kontaktangaben, rechtliche Informationen und Links." "/admin/settings" "Zu den Stammdaten") }}
+          {{ template "community-card" (card "workshop.png" 320 180 "Funktionen" "Verwalte Vorstand, Referate und Projektstellen und ordne ihnen die zuständigen Mitglieder zu." "/admin/roles" "Zu den Funktionen") }}
+          {{ template "community-card" (card "propose-a-change-to-pages.svg" 320 180 "Sitzungen" "Stelle Einladungen zur Sitzung und Sitzungsprotokolle für die Studierenden bereit." "/admin/meetings" "Zu den Sitzungen") }}
         </div>
       <h2 class="govuk-heading-l govuk-!-margin-top-9">Studierende</h2>
       <div class="app-community-cards">
-        <div class="app-community-card">
-          <img
-            class="app-community-card__image"
-            src="/assets/community/share-your-examples-and-research.svg"
-            alt=""
-            width="320"
-            height="180"
-            loading="lazy"
-          />
-          <h3 class="govuk-heading-m">Einreichungen</h3>
-          <p class="govuk-body">
-            Prüfe eingereichte Dokumente und gib sie für das Lernmaterial frei oder lehne sie ab.
-          </p>
-          <p class="govuk-body">
-            <a class="govuk-link" href="/admin/submissions">Zu den Einreichungen</a>
-          </p>
-        </div>
-          <div class="app-community-card">
-            <img class="app-community-card__image" src="/assets/community/share-your-examples-and-research.svg" alt="" width="320" height="180" loading="lazy" />
-            <h3 class="govuk-heading-m">Module</h3>
-            <p class="govuk-body">Finde Module und ihre zugehörigen Studiengänge und Abschlüsse.</p>
-            <p class="govuk-body"><a class="govuk-link" href="/admin/modules">Zu den Modulen</a></p>
-          </div>
-          <div class="app-community-card">
-            <img class="app-community-card__image" src="/assets/community/share-your-examples-and-research.svg" alt="" width="320" height="180" loading="lazy" />
-            <h3 class="govuk-heading-m">Studiengänge</h3>
-            <p class="govuk-body">Finde Studiengänge, ihre Abschlüsse und die Anzahl zugeordneter Module.</p>
-            <p class="govuk-body"><a class="govuk-link" href="/admin/programs">Zu den Studiengängen</a></p>
-          </div>
-          <div class="app-community-card">
-            <img class="app-community-card__image" src="/assets/community/share-your-examples-and-research.svg" alt="" width="320" height="180" loading="lazy" />
-            <h3 class="govuk-heading-m">Prüfungsordnungen</h3>
-            <p class="govuk-body">Finde Prüfungsordnungen, Modulhandbücher und die zugehörigen Änderungen.</p>
-            <p class="govuk-body"><a class="govuk-link" href="/admin/regulations">Zu den Prüfungsordnungen</a></p>
-          </div>
-          {{ if not .ReviewerOnly }}<div class="app-community-card">
-            <img
-              class="app-community-card__image"
-              src="/assets/community/discuss-and-give-feedback.svg"
-              alt=""
-              width="320"
-              height="180"
-              loading="lazy"
-            />
-            <h3 class="govuk-heading-m">Benutzerkonten</h3>
-            <p class="govuk-body">
-              Suche nach Benutzerkonten, prüfe ihren Status und hilf bei Problemen mit der
-              Anmeldung.
-            </p>
-            <p class="govuk-body">
-              <a class="govuk-link" href="/admin/users">Zu den Benutzerkonten</a>
-            </p>
-          </div>
+        {{ template "community-card" (card "share-your-examples-and-research.svg" 320 180 "Einreichungen" "Prüfe eingereichte Dokumente und gib sie für das Lernmaterial frei oder lehne sie ab." "/admin/submissions" "Zu den Einreichungen") }}
+          {{ template "community-card" (card "share-your-examples-and-research.svg" 320 180 "Module" "Finde Module und ihre zugehörigen Studiengänge und Abschlüsse." "/admin/modules" "Zu den Modulen") }}
+          {{ template "community-card" (card "share-your-examples-and-research.svg" 320 180 "Studiengänge" "Finde Studiengänge, ihre Abschlüsse und die Anzahl zugeordneter Module." "/admin/programs" "Zu den Studiengängen") }}
+          {{ template "community-card" (card "share-your-examples-and-research.svg" 320 180 "Prüfungsordnungen" "Finde Prüfungsordnungen, Modulhandbücher und die zugehörigen Änderungen." "/admin/regulations" "Zu den Prüfungsordnungen") }}
+          {{ if not .ReviewerOnly }}
+          {{ template "community-card" (card "discuss-and-give-feedback.svg" 320 180 "Benutzerkonten" "Suche nach Benutzerkonten, prüfe ihren Status und hilf bei Problemen mit der Anmeldung." "/admin/users" "Zu den Benutzerkonten") }}
         {{ end }}
       </div>
     {{ end }}
@@ -156,26 +50,7 @@
     {{ if eq .View "regulation" }}{{ template "admin-regulation" . }}{{ end }}
 
     {{ if eq .View "programs" }}
-      <form action="/admin/programs" method="get" class="govuk-!-margin-bottom-6">
-        <div class="govuk-form-group govuk-!-margin-bottom-3">
-          <label class="govuk-label" for="program-search">Studiengang</label>
-          <input class="govuk-input" id="program-search" name="search" type="search" value="{{ .Query }}" />
-        </div>
-        <div class="app-user-filters">
-          <div class="govuk-form-group">
-            <label class="govuk-label" for="program-degree">Abschluss</label>
-            <select class="govuk-select" id="program-degree" name="degree">
-              <option value="">Alle</option>
-              <option value="bachelor" {{ if eq .ProgramDegree "bachelor" }}selected{{ end }}>Bachelor</option>
-              <option value="master" {{ if eq .ProgramDegree "master" }}selected{{ end }}>Master</option>
-            </select>
-          </div>
-          <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit">Anwenden</button>
-        </div>
-        {{ if .ProgramFiltersActive }}
-          <p class="govuk-body govuk-!-margin-top-3 govuk-!-margin-bottom-0"><a class="govuk-link" href="/admin/programs">Suche und Filter zurücksetzen</a></p>
-        {{ end }}
-      </form>
+      {{ template "admin-list-filters" . }}
       <h2 class="govuk-heading-m">{{ .Total }} {{ if eq .Total 1 }}Studiengang{{ else }}Studiengänge{{ end }} gefunden</h2>
       {{ if .StudyPrograms }}
         <table class="govuk-table app-admin-table app-exams-upload-table" role="table">
@@ -185,13 +60,7 @@
             <col class="app-admin-programs__degrees" />
             <col class="app-admin-programs__modules" />
           </colgroup>
-          <thead class="govuk-table__head" role="rowgroup">
-            <tr class="govuk-table__row" role="row">
-              <th class="govuk-table__header" scope="col" role="columnheader">Studiengang</th>
-              <th class="govuk-table__header" scope="col" role="columnheader">Abschlüsse</th>
-              <th class="govuk-table__header govuk-table__header--numeric" scope="col" role="columnheader">Module</th>
-            </tr>
-          </thead>
+          {{ template "table-head" (tableHead true "Module" "Studiengang" "Abschlüsse" "Module") }}
           <tbody class="govuk-table__body" role="rowgroup">
             {{ range .StudyPrograms }}
               <tr class="govuk-table__row" role="row">
@@ -209,36 +78,7 @@
     {{ end }}
 
     {{ if eq .View "modules" }}
-      <form action="/admin/modules" method="get" class="govuk-!-margin-bottom-6">
-        <div class="govuk-form-group govuk-!-margin-bottom-3">
-          <label class="govuk-label" for="module-search">Modulname</label>
-          <input class="govuk-input" id="module-search" name="search" type="search" value="{{ .Query }}" />
-        </div>
-        <div class="app-user-filters">
-          <div class="govuk-form-group">
-            <label class="govuk-label" for="module-program">Studiengang</label>
-            <select class="govuk-select" id="module-program" name="program">
-              <option value="">Alle</option>
-              {{ range .ModuleProgramOptions }}
-                <option value="{{ .Value }}" {{ if .Selected }}selected{{ end }}>{{ .Label }}</option>
-              {{ end }}
-            </select>
-          </div>
-          <div class="govuk-form-group">
-            <label class="govuk-label" for="module-degree">Abschluss</label>
-            <select class="govuk-select" id="module-degree" name="degree">
-              <option value="">Alle</option>
-              {{ range .ModuleDegreeOptions }}
-                <option value="{{ .Value }}" {{ if .Selected }}selected{{ end }}>{{ .Label }}</option>
-              {{ end }}
-            </select>
-          </div>
-          <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit">Anwenden</button>
-        </div>
-        {{ if .ModuleFiltersActive }}
-          <p class="govuk-body govuk-!-margin-top-3 govuk-!-margin-bottom-0"><a class="govuk-link" href="/admin/modules">Suche und Filter zurücksetzen</a></p>
-        {{ end }}
-      </form>
+      {{ template "admin-list-filters" . }}
       <h2 class="govuk-heading-m">{{ .Total }} {{ if eq .Total 1 }}Modul{{ else }}Module{{ end }} gefunden</h2>
       {{ if .Modules }}
         <table class="govuk-table app-admin-table app-exams-upload-table" role="table">
@@ -248,13 +88,7 @@
             <col class="app-admin-modules__program" />
             <col class="app-admin-modules__degree" />
           </colgroup>
-          <thead class="govuk-table__head" role="rowgroup">
-            <tr class="govuk-table__row" role="row">
-              <th class="govuk-table__header" scope="col" role="columnheader">Modul</th>
-              <th class="govuk-table__header" scope="col" role="columnheader">Studiengang</th>
-              <th class="govuk-table__header" scope="col" role="columnheader">Abschluss</th>
-            </tr>
-          </thead>
+          {{ template "table-head" (tableHead true "" "Modul" "Studiengang" "Abschluss") }}
           <tbody class="govuk-table__body" role="rowgroup">
             {{ range .Modules }}
               <tr class="govuk-table__row" role="row">
@@ -273,41 +107,7 @@
 
     {{ if eq .View "users" }}
       <a class="govuk-button" data-module="govuk-button" href="/admin/users/create">Benutzerkonto einladen</a>
-      <form action="/admin/users" method="get" class="govuk-!-margin-bottom-6">
-        <div class="govuk-form-group govuk-!-margin-bottom-3">
-          <label class="govuk-label" for="user-search">Name oder E-Mail-Adresse</label
-          ><input
-            class="govuk-input"
-            id="user-search"
-            name="search"
-            type="search"
-            value="{{ .Query }}"
-          />
-        </div>
-        <div class="app-user-filters">
-          <div class="govuk-form-group">
-              <label class="govuk-label" for="user-role">Berechtigung</label>
-              <select class="govuk-select" id="user-role" name="role">
-                <option value="">Alle</option>
-                {{ range .UserRoleOptions }}
-                  <option value="{{ .Value }}" {{ if .Selected }}selected{{ end }}>{{ .Label }}</option>
-                {{ end }}
-              </select>
-          </div>
-          <div class="govuk-form-group">
-              <label class="govuk-label" for="user-status">Status</label>
-              <select class="govuk-select" id="user-status" name="status">
-                {{ range .UserStatusOptions }}
-                  <option value="{{ .Value }}" {{ if .Selected }}selected{{ end }}>{{ .Label }}</option>
-                {{ end }}
-              </select>
-          </div>
-          <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit">Anwenden</button>
-        </div>
-        {{ if .UserFiltersActive }}
-          <p class="govuk-body govuk-!-margin-top-3 govuk-!-margin-bottom-0"><a class="govuk-link" href="/admin/users">Suche und Filter zurücksetzen</a></p>
-        {{ end }}
-      </form>
+      {{ template "admin-list-filters" . }}
       <h2 class="govuk-heading-m">{{ .Total }} Benutzerkonten gefunden</h2>
       {{ if .Users }}
         <table
@@ -323,14 +123,7 @@
             <col class="app-admin-users__permission" />
             <col class="app-admin-users__status" />
           </colgroup>
-          <thead class="govuk-table__head" role="rowgroup">
-            <tr class="govuk-table__row" role="row">
-              <th class="govuk-table__header" scope="col" role="columnheader">Name</th>
-              <th class="govuk-table__header" scope="col" role="columnheader">E-Mail-Adresse</th>
-              <th class="govuk-table__header" scope="col" role="columnheader">Berechtigung</th>
-              <th class="govuk-table__header" scope="col" role="columnheader">Status</th>
-            </tr>
-          </thead>
+          {{ template "table-head" (tableHead true "" "Name" "E-Mail-Adresse" "Berechtigung" "Status") }}
           <tbody class="govuk-table__body" role="rowgroup">
             {{ range .Users }}
               <tr class="govuk-table__row" role="row">
@@ -354,70 +147,7 @@
           </tbody>
         </table>
         {{ if gt .Pages 1 }}
-          <nav class="govuk-pagination app-user-pagination" aria-label="Benutzerseiten">
-            {{ if .PreviousURL }}
-              <div class="govuk-pagination__prev">
-                <a class="govuk-link govuk-pagination__link" href="{{ .PreviousURL }}" rel="prev"
-                  ><svg
-                    class="govuk-pagination__icon govuk-pagination__icon--prev"
-                    xmlns="http://www.w3.org/2000/svg"
-                    height="13"
-                    width="15"
-                    aria-hidden="true"
-                    focusable="false"
-                    viewBox="0 0 15 13"
-                  >
-                    <path
-                      d="m6.5938-0.0078125-6.7266 6.7266 6.7441 6.4062 1.377-1.449-4.1856-3.9768h12.896v-2h-12.984l4.2931-4.293-1.414-1.414z"
-                    ></path></svg
-                  ><span class="govuk-pagination__link-title"
-                    >Zurück<span class="govuk-visually-hidden"> zur vorherigen Seite</span></span
-                  ></a
-                >
-              </div>
-            {{ end }}
-            <ul class="govuk-pagination__list">
-              {{ range .Pagination }}
-                {{ if .Ellipsis }}
-                  <li class="govuk-pagination__item govuk-pagination__item--ellipsis">…</li>
-                {{ else }}
-                  <li
-                    class="govuk-pagination__item {{ if .Current }}
-                      govuk-pagination__item--current
-                    {{ end }}"
-                  >
-                    <a
-                      class="govuk-link govuk-pagination__link"
-                      href="{{ .URL }}"
-                      aria-label="Seite {{ .Number }}"
-                      {{ if .Current }}aria-current="page"{{ end }}
-                      >{{ .Number }}</a
-                    >
-                  </li>
-                {{ end }}
-              {{ end }}
-            </ul>
-            {{ if .NextURL }}
-              <div class="govuk-pagination__next">
-                <a class="govuk-link govuk-pagination__link" href="{{ .NextURL }}" rel="next"
-                  ><span class="govuk-pagination__link-title"
-                    >Weiter<span class="govuk-visually-hidden"> zur nächsten Seite</span></span
-                  ><svg
-                    class="govuk-pagination__icon govuk-pagination__icon--next"
-                    xmlns="http://www.w3.org/2000/svg"
-                    height="13"
-                    width="15"
-                    aria-hidden="true"
-                    focusable="false"
-                    viewBox="0 0 15 13"
-                  >
-                    <path
-                      d="m8.107-0.0078125-1.4136 1.414 4.2926 4.293h-12.986v2h12.896l-4.1855 3.9766 1.377 1.4492 6.7441-6.4062-6.7246-6.7266z"
-                    ></path></svg
-                ></a>
-              </div>
-            {{ end }}
-          </nav>
+          {{ template "numbered-navigation" .UserNavigation }}
         {{ end }}
       {{ else }}
         <p class="govuk-body">
@@ -428,48 +158,12 @@
     {{ end }}
 
     {{ if eq .View "audit" }}
-      <form action="/admin/audit" method="get" class="govuk-!-margin-bottom-6">
-        <div class="govuk-form-group govuk-!-margin-bottom-3">
-          <label class="govuk-label" for="audit-search">Suchen</label>
-          <input class="govuk-input" id="audit-search" name="search" type="search" value="{{ .Query }}" />
-        </div>
-        <div class="app-user-filters">
-          <div class="govuk-form-group">
-            <label class="govuk-label" for="audit-event">Aktivität</label>
-            <select class="govuk-select" id="audit-event" name="event">
-              <option value="">Alle</option>
-              {{ range .AuditEventOptions }}
-                <option value="{{ .Value }}" {{ if .Selected }}selected{{ end }}>{{ .Label }}</option>
-              {{ end }}
-            </select>
-          </div>
-          <div class="govuk-form-group">
-            <label class="govuk-label" for="audit-outcome">Ergebnis</label>
-            <select class="govuk-select" id="audit-outcome" name="outcome">
-              <option value="">Alle</option>
-              {{ range .AuditOutcomeOptions }}
-                <option value="{{ .Value }}" {{ if .Selected }}selected{{ end }}>{{ .Label }}</option>
-              {{ end }}
-            </select>
-          </div>
-          <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit">Anwenden</button>
-        </div>
-        {{ if .AuditFiltersActive }}
-          <p class="govuk-body govuk-!-margin-top-3 govuk-!-margin-bottom-0"><a class="govuk-link" href="/admin/audit">Zurücksetzen</a></p>
-        {{ end }}
-      </form>
+      {{ template "admin-list-filters" . }}
       <h2 class="govuk-heading-m">{{ .Total }} {{ if eq .Total 1 }}Aktivität{{ else }}Aktivitäten{{ end }}</h2>
       {{ if .AuditEntries }}
           <table class="govuk-table app-admin-table app-exams-upload-table" role="table">
             <caption class="govuk-visually-hidden">Aktivitäten</caption>
-            <thead class="govuk-table__head" role="rowgroup">
-              <tr class="govuk-table__row" role="row">
-                <th class="govuk-table__header" scope="col" role="columnheader">Zeitpunkt</th>
-                <th class="govuk-table__header" scope="col" role="columnheader">Aktivität</th>
-                <th class="govuk-table__header" scope="col" role="columnheader">Ergebnis</th>
-                <th class="govuk-table__header" scope="col" role="columnheader">{{ if .ReviewerOnly }}Inhalt{{ else }}Konto{{ end }}</th>
-              </tr>
-            </thead>
+            {{ template "table-head" (tableHead true "" "Zeitpunkt" "Aktivität" "Ergebnis" (reviewerColumn .ReviewerOnly)) }}
             <tbody class="govuk-table__body" role="rowgroup">
               {{ range .AuditEntries }}
                 <tr class="govuk-table__row" role="row">
@@ -546,38 +240,16 @@
     {{ if eq .View "user" }}
       {{ with .User }}
         <dl class="govuk-summary-list">
-          <div class="govuk-summary-list__row">
-            <dt class="govuk-summary-list__key">Name</dt>
-            <dd class="govuk-summary-list__value">{{ .Name }}</dd>
-          </div>
-          <div class="govuk-summary-list__row">
-            <dt class="govuk-summary-list__key">E-Mail-Adresse</dt>
-            <dd class="govuk-summary-list__value app-wrap-anywhere">{{ .Email }}</dd>
-          </div>
-          <div class="govuk-summary-list__row">
-            <dt class="govuk-summary-list__key">Berechtigung</dt>
-            <dd class="govuk-summary-list__value">{{ .Permission }}</dd>
-          </div>
-          <div class="govuk-summary-list__row">
-            <dt class="govuk-summary-list__key">Kontostatus</dt>
-            <dd class="govuk-summary-list__value">{{ .Status }}</dd>
-          </div>
+          {{ template "summary-row" (summaryRow "Name" .Name "" "") }}
+          {{ template "summary-row" (summaryRow "E-Mail-Adresse" .Email "" "app-wrap-anywhere") }}
+          {{ template "summary-row" (summaryRow "Berechtigung" .Permission "" "") }}
+          {{ template "summary-row" (summaryRow "Kontostatus" .Status "" "") }}
           <div class="govuk-summary-list__row">
             <dt class="govuk-summary-list__key">Status</dt>
             <dd class="govuk-summary-list__value">{{ template "email-status" . }}</dd>
           </div>
-          <div class="govuk-summary-list__row">
-            <dt class="govuk-summary-list__key">Studiengang</dt>
-            <dd class="govuk-summary-list__value">
-              {{ if .Program }}{{ .Program }}{{ else }}Nicht angegeben{{ end }}
-            </dd>
-          </div>
-          <div class="govuk-summary-list__row">
-            <dt class="govuk-summary-list__key">Abschluss</dt>
-            <dd class="govuk-summary-list__value">
-              {{ if .Degree }}{{ .Degree }}{{ else }}Nicht angegeben{{ end }}
-            </dd>
-          </div>
+          {{ template "summary-row" (summaryRow "Studiengang" (or .Program "Nicht angegeben") "" "") }}
+          {{ template "summary-row" (summaryRow "Abschluss" (or .Degree "Nicht angegeben") "" "") }}
         </dl>
         {{ with $.Admin.Member }}
           <p class="govuk-body">
@@ -613,7 +285,7 @@
         </div>
         {{ if $.Admin.CanResendConfirmation }}
           <form id="confirmation-form" action="{{ .ConfirmURL }}" method="post">
-            <input type="hidden" name="csrf" value="{{ $csrf }}" />
+            {{ template "csrf-input" $csrf }}
           </form>
         {{ end }}
         <dialog
@@ -646,12 +318,7 @@
           <caption class="govuk-visually-hidden">
             Vorstand, Referate und Projektstellen mit ihren Mitgliedern
           </caption>
-          <thead class="govuk-table__head">
-            <tr class="govuk-table__row">
-              <th class="govuk-table__header" scope="col">Funktion</th>
-              <th class="govuk-table__header" scope="col">Mitglieder</th>
-            </tr>
-          </thead>
+          {{ template "table-head" (tableHead false "" "Funktion" "Mitglieder") }}
           <tbody class="govuk-table__body">
             {{ range .Roles }}
               <tr class="govuk-table__row">
@@ -691,12 +358,7 @@
         <caption class="govuk-visually-hidden">
           Sitzungen und veröffentlichte Dokumente
         </caption>
-        <thead class="govuk-table__head">
-          <tr class="govuk-table__row">
-            <th class="govuk-table__header" scope="col">Sitzung</th>
-            <th class="govuk-table__header" scope="col">Dokumente</th>
-          </tr>
-        </thead>
+        {{ template "table-head" (tableHead false "" "Sitzung" "Dokumente") }}
         <tbody class="govuk-table__body">
           {{ range .Meetings }}
             <tr class="govuk-table__row">
@@ -753,7 +415,7 @@
         novalidate
         tabindex="-1"
       >
-        <input type="hidden" name="csrf" value="{{ $csrf }}" />
+        {{ template "csrf-input" $csrf }}
         {{ range .HiddenFields }}<input type="hidden" name="{{ .ID }}" value="{{ .Value }}" />{{ end }}
         {{ if .InviteContext }}<p class="govuk-body">{{ .InviteContext }}</p>{{ end }}
         {{ if eq .InviteStep "assignments" }}
@@ -789,110 +451,21 @@
                 <legend class="govuk-fieldset__legend govuk-fieldset__legend--m">
                   {{ .Label }}
                 </legend>
-                {{ if .Hint }}<div class="govuk-hint" id="{{ .ID }}-hint">{{ .Hint }}</div>{{ end }}
-                {{ if .Error }}
-                  <p class="govuk-error-message" id="{{ .ID }}-error">
-                    <span class="govuk-visually-hidden">Fehler:</span> {{ .Error }}
-                  </p>
-                {{ end }}
+                {{ template "admin-field-messages" . }}
                 {{ if eq .Kind "date" }}
-                  <div class="govuk-date-input">
-                    <div class="govuk-date-input__item">
-                      <div class="govuk-form-group">
-                        <label class="govuk-label govuk-date-input__label" for="{{ .ID }}-day"
-                          >Tag</label
-                        ><input
-                          class="govuk-input govuk-date-input__input govuk-input--width-2 {{ if .DatePartInvalid "day" }}
-                            govuk-input--error
-                          {{ end }}"
-                          id="{{ .ID }}-day"
-                          name="day"
-                          type="text"
-                          inputmode="numeric"
-                          value="{{ .Day }}"
-                        />
-                      </div>
-                    </div>
-                    <div class="govuk-date-input__item">
-                      <div class="govuk-form-group">
-                        <label class="govuk-label govuk-date-input__label" for="{{ .ID }}-month"
-                          >Monat</label
-                        ><input
-                          class="govuk-input govuk-date-input__input govuk-input--width-2 {{ if .DatePartInvalid "month" }}
-                            govuk-input--error
-                          {{ end }}"
-                          id="{{ .ID }}-month"
-                          name="month"
-                          type="text"
-                          inputmode="numeric"
-                          value="{{ .Month }}"
-                        />
-                      </div>
-                    </div>
-                    <div class="govuk-date-input__item">
-                      <div class="govuk-form-group">
-                        <label class="govuk-label govuk-date-input__label" for="{{ .ID }}-year"
-                          >Jahr</label
-                        ><input
-                          class="govuk-input govuk-date-input__input govuk-input--width-4 {{ if .DatePartInvalid "year" }}
-                            govuk-input--error
-                          {{ end }}"
-                          id="{{ .ID }}-year"
-                          name="year"
-                          type="text"
-                          inputmode="numeric"
-                          value="{{ .Year }}"
-                        />
-                      </div>
-                    </div>
-                  </div>
+                  {{ template "date-input" .DateControl }}
                 {{ else }}
-                  {{ $field := . }}
-                  <div
-                    class="{{ if eq .Kind "radios" }}
-                      govuk-radios
-                    {{ else }}
-                      govuk-checkboxes{{ if not $.Admin.Inviting }} govuk-checkboxes--small{{ end }}
-                    {{ end }}"
-                    data-module="{{ if eq .Kind "radios" }}
-                      govuk-radios
-                    {{ else }}
-                      govuk-checkboxes
-                    {{ end }}"
-                  >
-                    {{ range $index,$option := .Options }}
-                      <div
-                        class="{{ if eq $field.Kind "radios" }}
-                          govuk-radios__item
-                        {{ else }}
-                          govuk-checkboxes__item
-                        {{ end }}"
-                      >
-                        <input
-                          class="{{ if eq $field.Kind "radios" }}
-                            govuk-radios__input
-                          {{ else }}
-                            govuk-checkboxes__input
-                          {{ end }}"
-                          id="{{ $field.ID }}-{{ $index }}"
-                          name="{{ $field.ID }}"
-                          type="{{- if eq $field.Kind "radios" -}}
-                            radio
-                          {{- else -}}
-                            checkbox
-                          {{- end -}}"
-                          value="{{ .Value }}"
-                          {{ if .Selected }}checked{{ end }}
-                        />
-                        <label
-                          class="govuk-label {{ if eq $field.Kind "radios" }}
-                            govuk-radios__label
-                          {{ else }}
-                            govuk-checkboxes__label
-                          {{ end }}"
-                          for="{{ $field.ID }}-{{ $index }}"
-                          >{{ .Label }}</label
-                        >
+                  {{ $component := "govuk-checkboxes" }}{{ $type := "checkbox" }}
+                  {{ if eq .Kind "radios" }}{{ $component = "govuk-radios" }}{{ $type = "radio" }}{{ end }}
+                  {{ $id := .ID }}
+                  <div class="{{ $component }}{{ if and (eq $type "checkbox") (not $.Admin.Inviting) }} govuk-checkboxes--small{{ end }}" data-module="
+                      {{ $component }}
+                    ">
+                    {{ range $index, $option := .Options }}
+                      <div class="{{ $component }}__item">
+                        <input class="{{ $component }}__input" id="{{ $id }}-{{ $index }}" name="{{ $id }}"
+                          type="{{ $type }}" value="{{ .Value }}" {{ if .Selected }}checked{{ end }} />
+                        <label class="govuk-label {{ $component }}__label" for="{{ $id }}-{{ $index }}">{{ .Label }}</label>
                       </div>
                     {{ end }}
                   </div>
@@ -904,12 +477,7 @@
               {{ else }}
                 <label class="govuk-label" for="{{ .ID }}">{{ .Label }}</label>
               {{ end }}
-              {{ if .Hint }}<div class="govuk-hint" id="{{ .ID }}-hint">{{ .Hint }}</div>{{ end }}
-              {{ if .Error }}
-                <p class="govuk-error-message" id="{{ .ID }}-error">
-                  <span class="govuk-visually-hidden">Fehler:</span> {{ .Error }}
-                </p>
-              {{ end }}
+              {{ template "admin-field-messages" . }}
               {{ if eq .Kind "links" }}
                 {{ $field := . }}
                 <div
@@ -922,49 +490,23 @@
                   {{ end }}
                 >
                   {{ range $i,$link := .Links }}
-                    {{ if $field.FixedLinkTitles }}
-                      <div class="govuk-form-group">
-                        <label class="govuk-label" for="{{ $field.ID }}-url-{{ $i }}"
-                          >{{ .Title }}</label
-                        ><input
-                          class="govuk-input"
-                          id="{{ $field.ID }}-url-{{ $i }}"
-                          name="{{ $field.ID }}URL"
-                          type="url"
-                          value="{{ .URL }}"
-                        />
-                      </div>
-                    {{ else }}
+                    {{ $urlLabel := .Title }}
+                    {{ if not $field.FixedLinkTitles }}
+                      {{ $urlLabel = "Webadresse" }}
                       <fieldset class="govuk-fieldset govuk-!-margin-bottom-4">
-                        <legend class="govuk-fieldset__legend govuk-fieldset__legend--s">
-                          {{ if .Title }}{{ .Title }}{{ else }}Neue Verknüpfung{{ end }}
-                        </legend>
-                        {{ if not $field.FixedLinkTitles }}
-                          <div class="govuk-form-group">
-                            <label class="govuk-label" for="{{ $field.ID }}-title-{{ $i }}"
-                              >Bezeichnung</label
-                            ><input
-                              class="govuk-input"
-                              id="{{ $field.ID }}-title-{{ $i }}"
-                              name="{{ $field.ID }}Title"
-                              type="text"
-                              value="{{ .Title }}"
-                            />
-                          </div>
-                        {{ end }}
+                        <legend class="govuk-fieldset__legend govuk-fieldset__legend--s">{{ if .Title }}{{ .Title }}{{ else }}Neue Verknüpfung{{ end }}</legend>
                         <div class="govuk-form-group">
-                          <label class="govuk-label" for="{{ $field.ID }}-url-{{ $i }}"
-                            >Webadresse</label
-                          ><input
-                            class="govuk-input"
-                            id="{{ $field.ID }}-url-{{ $i }}"
-                            name="{{ $field.ID }}URL"
-                            type="url"
-                            value="{{ .URL }}"
-                          />
+                          <label class="govuk-label" for="{{ $field.ID }}-title-{{ $i }}">Bezeichnung</label><input
+                            class="govuk-input" id="{{ $field.ID }}-title-{{ $i }}"
+                            name="{{ $field.ID }}Title" type="text" value="{{ .Title }}" />
                         </div>
-                      </fieldset>
                     {{ end }}
+                        <div class="govuk-form-group">
+                          <label class="govuk-label" for="{{ $field.ID }}-url-{{ $i }}">{{ $urlLabel }}</label><input
+                            class="govuk-input" id="{{ $field.ID }}-url-{{ $i }}"
+                            name="{{ $field.ID }}URL" type="url" value="{{ .URL }}" />
+                        </div>
+                    {{ if not $field.FixedLinkTitles }}</fieldset>{{ end }}
                   {{ end }}
                 </div>
               {{ else if eq .Kind "select" }}
@@ -976,11 +518,7 @@
                     aria-describedby="{{ .ID }}-hint{{ if .Error }}{{ .ID }}-error{{ end }}"
                   {{ end }}
                 >
-                  {{ range .Options }}
-                    <option value="{{ .Value }}" {{ if .Selected }}selected{{ end }}>
-                      {{ .Label }}
-                    </option>
-                  {{ end }}
+                  {{ template "admin-select-options" .Options }}
                 </select>
               {{ else if eq .Kind "file" }}
                 <div class="govuk-file-upload-wrapper" data-module="govuk-file-upload">
@@ -1037,7 +575,7 @@
       {{ with .Member }}
         {{ if and .UserID (not .Confirmed) }}
           <form action="{{ .InviteURL }}" method="post">
-            <input type="hidden" name="csrf" value="{{ $csrf }}" /><button
+            {{ template "csrf-input" $csrf }}<button
               class="govuk-button govuk-button--secondary"
               data-module="govuk-button"
               type="submit"
@@ -1056,33 +594,9 @@
           Website sichtbar.
         </p>
         <dl class="govuk-summary-list">
-          <div class="govuk-summary-list__row">
-            <dt class="govuk-summary-list__key">Sitzungsdatum</dt>
-            <dd class="govuk-summary-list__value">{{ .DateLabel }}</dd>
-            <dd class="govuk-summary-list__actions">
-              <a class="govuk-link" href="{{ .EditURL }}#date-day"
-                >Ändern<span class="govuk-visually-hidden">: Sitzungsdatum</span></a
-              >
-            </dd>
-          </div>
-          <div class="govuk-summary-list__row">
-            <dt class="govuk-summary-list__key">Sitzungsnummer</dt>
-            <dd class="govuk-summary-list__value">{{ .Number }}</dd>
-            <dd class="govuk-summary-list__actions">
-              <a class="govuk-link" href="{{ .EditURL }}#number"
-                >Ändern<span class="govuk-visually-hidden">: Sitzungsnummer</span></a
-              >
-            </dd>
-          </div>
-          <div class="govuk-summary-list__row">
-            <dt class="govuk-summary-list__key">Dokumentart</dt>
-            <dd class="govuk-summary-list__value">{{ .KindLabel }}</dd>
-            <dd class="govuk-summary-list__actions">
-              <a class="govuk-link" href="{{ .EditURL }}#kind"
-                >Ändern<span class="govuk-visually-hidden">: Dokumentart</span></a
-              >
-            </dd>
-          </div>
+          {{ template "summary-row" (summaryRow "Sitzungsdatum" .DateLabel (printf "%s#date-day" .EditURL) "") }}
+          {{ template "summary-row" (summaryRow "Sitzungsnummer" .Number (printf "%s#number" .EditURL) "") }}
+          {{ template "summary-row" (summaryRow "Dokumentart" .KindLabel (printf "%s#kind" .EditURL) "") }}
           <div class="govuk-summary-list__row">
             <dt class="govuk-summary-list__key">Datei</dt>
             <dd class="govuk-summary-list__value app-wrap-anywhere">
@@ -1097,7 +611,7 @@
         </dl>
       {{ end }}
       <form id="admin-form" action="{{ .Action }}" method="post" tabindex="-1">
-        <input type="hidden" name="csrf" value="{{ $csrf }}" />
+        {{ template "csrf-input" $csrf }}
         <div class="govuk-button-group">
           <button class="govuk-button" data-module="govuk-button" type="submit">
             Veröffentlichen</button
@@ -1118,7 +632,7 @@
     Das bisherige Passwort bleibt gültig, bis die Person ein neues Passwort festlegt.
   </p>
   <form action="{{ .Admin.User.ResetURL }}" method="post">
-    <input type="hidden" name="csrf" value="{{ .CSRF }}" />
+    {{ template "csrf-input" .CSRF }}
     <div class="govuk-button-group">
       <button class="govuk-button" data-module="govuk-button" type="submit">
         Link zum Zurücksetzen senden
@@ -1136,4 +650,12 @@
 
 {{ define "audit-account" }}
   {{ if .URL }}<a class="govuk-link" href="{{ .URL }}">{{ .Label }}</a>{{ else }}{{ .Label }}{{ end }}
+{{ end }}
+
+
+{{ define "admin-field-messages" }}
+  {{ if .Hint }}<div class="govuk-hint" id="{{ .ID }}-hint">{{ .Hint }}</div>{{ end }}
+  {{ if .Error }}
+    <p class="govuk-error-message" id="{{ .ID }}-error"><span class="govuk-visually-hidden">Fehler:</span> {{ .Error }}</p>
+  {{ end }}
 {{ end }}

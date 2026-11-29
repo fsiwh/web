@@ -8,7 +8,6 @@ import (
 	"slices"
 
 	"github.com/fachschaftinformatik/web/internal/database"
-	"github.com/fachschaftinformatik/web/internal/publicid"
 )
 
 type Assignment struct {
@@ -18,6 +17,11 @@ type Assignment struct {
 	Title     string
 	Program   string
 	Degree    string
+}
+
+func checkPlacement(ctx context.Context, db database.DBTX, moduleID int64, version string) error {
+	_, err := database.New(db).ExamCheckPlacement(ctx, database.ExamCheckPlacementParams{ModuleID: moduleID, Version: version})
+	return err
 }
 
 func (a Assignment) Key() string { return a.ModuleID + "|" + a.Version }
@@ -97,57 +101,41 @@ func (s SubmissionDraft) placements() []Assignment {
 }
 
 func assignments(ctx context.Context, db database.DBTX, entryID int64) ([]Assignment, error) {
-	rows, err := db.QueryContext(ctx, `SELECT CAST(b.module_id AS TEXT),b.version,m.name,COALESCE(sp.name,p.name),COALESCE(pq.degree,'')
-    FROM archive_placements b JOIN modules m ON m.id=b.module_id JOIN programs p ON p.id=m.program_id
-    LEFT JOIN program_qualifications pq ON pq.legacy_program_id=p.id LEFT JOIN study_programs sp ON sp.id=pq.study_program_id
-    WHERE b.archive_id=COALESCE((SELECT canonical_id FROM archive_entry_aliases WHERE legacy_id=?),?)
-    ORDER BY m.name,p.name,b.version`, entryID, entryID)
+	rows, err := database.New(db).ExamAssignments(ctx, entryID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var result []Assignment
-	for rows.Next() {
-		var a Assignment
-		if err := rows.Scan(&a.ModuleID, &a.Version, &a.Title, &a.Program, &a.Degree); err != nil {
-			return nil, err
-		}
+	for _, row := range rows {
+		a := Assignment{Title: row.Title, Version: row.Version, Program: row.Program, Degree: row.Degree}
 		if a.Degree == "" {
 			a.Program, a.Degree = ProgramName(a.Program)
 		}
+		a.ProgramID, err = studyProgramID(ctx, db, row.ProgramID)
+		if err != nil {
+			return nil, err
+		}
+		a.ModuleID, err = lookupID(ctx, db, "modules", row.ModuleID)
+		if err != nil {
+			return nil, err
+		}
 		result = append(result, a)
-	}
-	err = errors.Join(rows.Err(), rows.Close())
-	if err != nil {
-		return nil, err
-	}
-	for i := range result {
-		var programID int64
-		if err := db.QueryRowContext(ctx, "SELECT program_id FROM modules WHERE id=?", result[i].ModuleID).Scan(&programID); err != nil {
-			return nil, err
-		}
-		result[i].ProgramID, err = studyProgramID(ctx, db, programID)
-		if err != nil {
-			return nil, err
-		}
-		result[i].ModuleID, err = publicid.Lookup(ctx, db, "modules", result[i].ModuleID)
-		if err != nil {
-			return nil, err
-		}
 	}
 	return result, nil
 }
 
 func canonicalEntry(ctx context.Context, db database.DBTX, entryID int64) (database.Archive, error) {
-	var canonical int64
-	if err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT canonical_id FROM archive_entry_aliases WHERE legacy_id=?),?)`, entryID, entryID).Scan(&canonical); err != nil {
+	queries := database.New(db)
+	canonical, err := queries.ExamCanonicalEntryID(ctx, entryID)
+	if err != nil {
 		return database.Archive{}, err
 	}
-	return database.New(db).GetArchiveEntry(ctx, canonical)
+	return queries.GetArchiveEntry(ctx, canonical)
 }
 
 func writeAssignments(ctx context.Context, tx *sql.Tx, entryID int64, values []Assignment) error {
-	if _, err := tx.ExecContext(ctx, "DELETE FROM archive_assignments WHERE archive_id=?", entryID); err != nil {
+	queries := database.New(tx)
+	if err := queries.ExamDeleteAssignments(ctx, entryID); err != nil {
 		return err
 	}
 	for _, a := range values {
@@ -155,7 +143,7 @@ func writeAssignments(ctx context.Context, tx *sql.Tx, entryID int64, values []A
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO archive_assignments(archive_id,module_id,version) VALUES(?,?,?)", entryID, module, a.Version); err != nil {
+		if err := queries.ExamAddAssignment(ctx, database.ExamAddAssignmentParams{EntryID: entryID, ModuleID: module, Version: a.Version}); err != nil {
 			return err
 		}
 	}
@@ -166,39 +154,35 @@ func (s *Service) Settings(ctx context.Context, userID int64) (Filter, error) {
 	if _, err := accountRole(ctx, s.db, userID); err != nil {
 		return Filter{}, err
 	}
-	var program, degree, version string
-	err := s.db.QueryRowContext(ctx, "SELECT programs,degrees,versions FROM user_archive_preferences WHERE user_id=?", userID).Scan(&program, &degree, &version)
+	queries := database.New(s.db)
+	preferences, err := queries.ExamPreferences(ctx, userID)
 	if err == nil {
 		var f Filter
-		if err := json.Unmarshal([]byte(program), &f.Programs); err != nil {
-			return f, err
-		}
-		if err := json.Unmarshal([]byte(degree), &f.Degrees); err != nil {
-			return f, err
-		}
-		if err := json.Unmarshal([]byte(version), &f.Versions); err != nil {
-			return f, err
+		for _, field := range []struct {
+			raw    string
+			values *[]string
+		}{{preferences.Programs, &f.Programs}, {preferences.Degrees, &f.Degrees}, {preferences.Versions, &f.Versions}} {
+			if err := json.Unmarshal([]byte(field.raw), field.values); err != nil {
+				return f, err
+			}
 		}
 		return s.publicFilter(ctx, f)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Filter{}, err
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(sp.name,p.name),COALESCE(pq.degree,'') FROM users u JOIN programs p ON p.id=u.program_id AND p.deleted_at IS NULL LEFT JOIN program_qualifications pq ON pq.legacy_program_id=p.id LEFT JOIN study_programs sp ON sp.id=pq.study_program_id WHERE u.id=?`, userID).Scan(&program, &degree)
+	qualification, err := queries.ExamAccountQualification(ctx, userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Filter{}, nil
 	}
 	if err != nil {
 		return Filter{}, err
 	}
+	degree := qualification.Degree
 	if degree == "" {
-		program, degree = ProgramName(program)
+		_, degree = ProgramName(qualification.Program)
 	}
-	var programID int64
-	if err := s.db.QueryRowContext(ctx, "SELECT program_id FROM users WHERE id=?", userID).Scan(&programID); err != nil {
-		return Filter{}, err
-	}
-	id, err := studyProgramID(ctx, s.db, programID)
+	id, err := studyProgramID(ctx, s.db, qualification.ID)
 	if err != nil {
 		return Filter{}, err
 	}
@@ -213,7 +197,7 @@ func (s *Service) SaveSettings(ctx context.Context, userID int64, filter Filter)
 	if _, err := accountRole(ctx, s.db, userID); err != nil {
 		return err
 	}
-	catalog, err := s.Catalog(ctx)
+	catalog, err := s.CatalogOptions(ctx)
 	if err != nil {
 		return err
 	}
@@ -233,8 +217,9 @@ func (s *Service) SaveSettings(ctx context.Context, userID int64, filter Filter)
 		value, _ := json.Marshal(unique)
 		return string(value)
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO user_archive_preferences(user_id,programs,degrees,versions) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET programs=excluded.programs,degrees=excluded.degrees,versions=excluded.versions`, userID, encode(filter.Programs), encode(filter.Degrees), encode(filter.Versions))
-	return err
+	return database.New(s.db).ExamSavePreferences(ctx, database.ExamSavePreferencesParams{
+		UserID: userID, Programs: encode(filter.Programs), Degrees: encode(filter.Degrees), Versions: encode(filter.Versions),
+	})
 }
 
 func (s *Service) publicFilter(ctx context.Context, f Filter) (Filter, error) {

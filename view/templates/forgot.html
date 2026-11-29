@@ -1,4 +1,3 @@
-{{ define "sidebar" }}{{ end }}
 {{ define "content" }}
   {{ if .Forgot.Submitted }}
     <h1 class="govuk-heading-l">Prüfe dein E-Mail-Postfach</h1>
@@ -7,45 +6,12 @@
       Zurücksetzen deines Passworts.
     </p>
   {{ else }}
-    {{ if .Forgot.EmailError }}
-      <div class="govuk-error-summary" data-module="govuk-error-summary">
-        <div role="alert">
-          <h2 class="govuk-error-summary__title">Es gibt ein Problem</h2>
-          <div class="govuk-error-summary__body">
-            <ul class="govuk-list govuk-error-summary__list">
-              <li><a href="#email">{{ .Forgot.EmailError }}</a></li>
-            </ul>
-          </div>
-        </div>
-      </div>
-    {{ end }}
+    {{ template "field-error-summary" (problems (problem "email" .Forgot.EmailError)) }}
     <h1 class="govuk-heading-l">Passwort vergessen</h1>
     <p class="govuk-body">Fordere einen Link an, um dein Passwort zurückzusetzen.</p>
     <form action="/password/forgot" method="post" novalidate>
-      <input type="hidden" name="csrf" value="{{ .CSRF }}" />
-      <div class="govuk-form-group {{ if .Forgot.EmailError }}govuk-form-group--error{{ end }}">
-        <label class="govuk-label" for="email">E-Mail-Adresse</label>
-        <div class="govuk-hint" id="email-hint">
-          Erlaubte E-Mail-Domains: {{ .AccountDomains }}.
-        </div>
-        {{ if .Forgot.EmailError }}
-          <p class="govuk-error-message" id="email-error">
-            <span class="govuk-visually-hidden">Fehler:</span> {{ .Forgot.EmailError }}
-          </p>
-        {{ end }}
-        <input
-          class="govuk-input {{ if .Forgot.EmailError }}govuk-input--error{{ end }}"
-          id="email"
-          name="email"
-          type="email"
-          autocomplete="email"
-          spellcheck="false"
-          autocapitalize="none"
-          value="{{ .Forgot.Email }}"
-          aria-describedby="email-hint{{ if .Forgot.EmailError }}email-error{{ end }}"
-          {{ if .Forgot.EmailError }}aria-invalid="true"{{ end }}
-        />
-      </div>
+      {{ template "csrf-input" .CSRF }}
+      {{ template "input-field" ((inputField "email" "E-Mail-Adresse" "email" "email" .Forgot.Email .Forgot.EmailError).WithHint (printf "Erlaubte E-Mail-Domains: %s." .AccountDomains)) }}
       <button class="govuk-button" type="submit" data-module="govuk-button">Link anfordern</button>
     </form>
   {{ end }}

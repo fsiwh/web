@@ -126,15 +126,24 @@ func (c *Handler) serverError(w http.ResponseWriter, err error) {
 }
 
 func (c *Handler) preparePage(w http.ResponseWriter, fragment bool, data view.Page, status int) view.Page {
-	if response, ok := w.(*sessionResponse); ok {
-		data.ShowCookieNotice = response.showCookieNotice
-	}
 	data.BuildVersion = c.buildVersion
 	data.BuildRevision = c.buildRevision
+	if response, ok := w.(*sessionResponse); ok {
+		data.ShowCookieNotice = response.showCookieNotice
+		if data.CanonicalURL == "" {
+			data.CanonicalURL = response.canonicalURL
+		}
+		if session := response.session; session != nil {
+			data.SignedIn, data.CSRF, data.CanAdmin = session.Authenticated, session.CSRF, session.CanReview()
+			if data.SignedIn {
+				data.SessionDeadline = session.Deadline().UnixMilli()
+				data.SessionAbsolute = session.Expires.UnixMilli()
+				data.SessionNow = time.Now().UnixMilli()
+			}
+		}
+	}
 	if status != http.StatusOK || fragment {
 		data.CanonicalURL = ""
-	} else if response, ok := w.(*sessionResponse); ok && data.CanonicalURL == "" {
-		data.CanonicalURL = response.canonicalURL
 	}
 	if c.organization != nil {
 		data.Organization = organizationView(c.organization.Current())
@@ -169,29 +178,13 @@ func (c *Handler) preparePage(w http.ResponseWriter, fragment bool, data view.Pa
 			data.DocumentTitle = "Fehler: " + data.DocumentTitle
 		}
 	}
-	if response, ok := w.(*sessionResponse); ok && response.session != nil {
-		data.SignedIn, data.CSRF = response.session.Authenticated, response.session.CSRF
-		data.CanAdmin = response.session.CanReview()
-		data.UserID, data.Role = response.session.UserID, response.session.Role
-		if data.SignedIn {
-			data.SessionDeadline = response.session.Deadline().UnixMilli()
-			data.SessionAbsolute = response.session.Expires.UnixMilli()
-			data.SessionNow = time.Now().UnixMilli()
-		}
-	}
 	return data
 }
 
 func (c *Handler) renderStatus(w http.ResponseWriter, page string, fragment bool, data view.Page, status int) {
 	data = c.preparePage(w, fragment, data, status)
 	var html bytes.Buffer
-	var err error
-	if fragment {
-		err = c.views.RenderFragment(&html, page, "results", data)
-	} else {
-		err = c.views.RenderPage(&html, page, data)
-	}
-	if err != nil {
+	if err := c.views.Render(&html, page, fragment, data); err != nil {
 		log.Printf("Render %s: %v", page, err)
 		http.Error(w, "Die Seite konnte nicht geladen werden.", http.StatusInternalServerError)
 		return

@@ -32,16 +32,7 @@ func (c *Handler) HistoricalDocument(w http.ResponseWriter, r *http.Request) {
 	defer object.Close()
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if seeker, ok := object.ReadCloser.(io.ReadSeeker); ok {
-		http.ServeContent(w, r, "dokument.pdf", time.Time{}, seeker)
-		return
-	}
-	w.Header().Set("Content-Length", strconv.FormatInt(object.Info.Size, 10))
-	if r.Method != http.MethodHead {
-		if _, err := io.CopyN(w, object, object.Info.Size); err != nil {
-			log.Printf("Historical document: %v", err)
-		}
-	}
+	servePDF(w, r, object, "dokument.pdf")
 }
 
 func (c *Handler) Document(w http.ResponseWriter, r *http.Request) {
@@ -57,10 +48,6 @@ func (c *Handler) Document(w http.ResponseWriter, r *http.Request) {
 	p, ok, err := c.meetings.GetContext(r.Context(), internal)
 	if err != nil {
 		c.serverError(w, err)
-		return
-	}
-	if !ok {
-		http.NotFound(w, r)
 		return
 	}
 	s := w.(*sessionResponse).session
@@ -106,8 +93,12 @@ func (c *Handler) ExamsFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	audit.Audit(r.Context(), "exam_document.access", "granted", response.session.UserID, slog.String("document_id", r.PathValue("id")))
 	w.Header().Set("Content-Disposition", `inline; filename="altklausur.pdf"`)
+	servePDF(w, r, object, "altklausur.pdf")
+}
+
+func servePDF(w http.ResponseWriter, r *http.Request, object *storage.Object, filename string) {
 	if seeker, ok := object.ReadCloser.(io.ReadSeeker); ok {
-		http.ServeContent(w, r, "altklausur.pdf", time.Time{}, seeker)
+		http.ServeContent(w, r, filename, time.Time{}, seeker)
 		return
 	}
 	w.Header().Set("Content-Length", strconv.FormatInt(object.Info.Size, 10))
@@ -115,7 +106,7 @@ func (c *Handler) ExamsFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := io.CopyN(w, object, object.Info.Size); err != nil {
-		log.Printf("Exams download: %v", err)
+		log.Printf("Download %s: %v", filename, err)
 	}
 }
 

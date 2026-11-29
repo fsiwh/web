@@ -31,6 +31,7 @@ func TestS3DraftAuthorizationBeforeObjectAccess(t *testing.T) {
 			}
 			w.Header().Set("ETag", `"pdf"`)
 		case "GET":
+			// The HTTP handler fixes the MIME type independently of S3 metadata.
 			w.Header().Set("Content-Type", "text/html")
 			if corrupt.Load() {
 				io.WriteString(w, strings.Replace(pdf, "first", "wrong", 1))
@@ -46,9 +47,7 @@ func TestS3DraftAuthorizationBeforeObjectAccess(t *testing.T) {
 		S3Endpoint: strings.TrimPrefix(server.URL, "http://"), S3Bucket: "private-exams",
 		S3AccessKey: "test", S3SecretKey: "test-secret",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	s.storage = objects
 	ctx := t.Context()
 	input := submission(t, db)

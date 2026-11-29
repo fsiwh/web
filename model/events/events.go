@@ -5,17 +5,18 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/fachschaftinformatik/web/internal/audit"
-	"github.com/fachschaftinformatik/web/internal/urls"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/content"
+	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/datetime"
-
 	"github.com/fachschaftinformatik/web/internal/publicid"
+	"github.com/fachschaftinformatik/web/internal/urls"
 	"github.com/fachschaftinformatik/web/storage"
 )
 
@@ -27,17 +28,14 @@ type ValidationError = content.ValidationError
 
 type FieldError = content.FieldError
 
-type querier interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
 type Service struct {
 	db      *sql.DB
+	q       *database.Queries
 	storage storage.Provider
 }
 
 func NewService(db *sql.DB, storage storage.Provider) *Service {
-	return &Service{db: db, storage: storage}
+	return &Service{db: db, q: database.New(db), storage: storage}
 }
 
 type Event struct {
@@ -57,20 +55,37 @@ func (d Draft) Validate() []FieldError {
 	return append(content.ValidateText(d.Title, d.Body), content.ValidateSchedule(d.Date, d.Time)...)
 }
 
-const selectEvent = `SELECT CAST(id AS TEXT),title,body,body_format,event_date,location,created_at,updated_at,cover_key,cover_alt,cover_width,cover_height,legacy_post_id,source_url,source_published_at,source_status,
-CASE WHEN EXISTS(SELECT 1 FROM events album WHERE album.id=gallery_album_id AND album.deleted_at IS NULL)
-AND EXISTS(SELECT 1 FROM media photos WHERE photos.event_id=gallery_album_id AND photos.deleted_at IS NULL AND photos.mime_type IN ('image/jpeg','image/png','image/gif','image/webp','image/bmp'))
-THEN gallery_album_id END,gallery_cover_id FROM calendar_events WHERE deleted_at IS NULL`
-
-func scan(row interface{ Scan(...any) error }) (Event, error) {
-	var e Event
-	err := row.Scan(&e.InternalID, &e.Title, &e.Body, &e.BodyFormat, &e.EventDate, &e.Location, &e.Created, &e.Updated, &e.CoverKey, &e.CoverAlt, &e.CoverWidth, &e.CoverHeight, &e.LegacyPostID, &e.SourceURL, &e.SourcePublishedAt, &e.SourceStatus, &e.AlbumID, &e.AlbumCoverID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return e, ErrNotFound
+func eventFromRow(row database.CalendarEvent, albumHasPhotos bool) Event {
+	e := Event{
+		InternalID: strconv.FormatInt(row.ID, 10), Title: row.Title, Body: row.Body, BodyFormat: row.BodyFormat,
+		EventDate: row.EventDate, Location: row.Location, Created: row.CreatedAt, Updated: row.UpdatedAt,
+		CoverKey: row.CoverKey, CoverAlt: row.CoverAlt, CoverWidth: int(row.CoverWidth), CoverHeight: int(row.CoverHeight),
+		SourceURL: row.SourceUrl, SourcePublishedAt: row.SourcePublishedAt, SourceStatus: row.SourceStatus,
+	}
+	if row.LegacyPostID != nil {
+		e.LegacyPostID = sql.NullInt64{Int64: *row.LegacyPostID, Valid: true}
+	}
+	if albumHasPhotos && row.GalleryAlbumID != nil {
+		e.AlbumID = sql.NullInt64{Int64: *row.GalleryAlbumID, Valid: true}
+	}
+	if row.GalleryCoverID != nil {
+		e.AlbumCoverID = sql.NullInt64{Int64: *row.GalleryCoverID, Valid: true}
 	}
 	if e.BodyFormat == "html" {
 		e.Body = content.SanitizeRichText(e.Body)
 	}
+	return e
+}
+
+func (s *Service) readEvent(ctx context.Context, row database.GetCalendarEventRow, err error) (Event, error) {
+	if errors.Is(err, sql.ErrNoRows) {
+		return Event{}, ErrNotFound
+	}
+	if err != nil {
+		return Event{}, err
+	}
+	e := eventFromRow(row.CalendarEvent, row.AlbumHasPhotos != 0)
+	err = s.references(ctx, &e)
 	return e, err
 }
 
@@ -79,11 +94,8 @@ func (s *Service) Lookup(ctx context.Context, event string) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
-	e, err := scan(s.db.QueryRowContext(ctx, selectEvent+` AND id=?`, internal))
-	if err == nil {
-		err = s.references(ctx, &e)
-	}
-	return e, err
+	row, err := s.q.GetCalendarEvent(ctx, internal)
+	return s.readEvent(ctx, row, err)
 }
 
 func (s *Service) ForPost(ctx context.Context, post string) (Event, error) {
@@ -91,11 +103,8 @@ func (s *Service) ForPost(ctx context.Context, post string) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
-	e, err := scan(s.db.QueryRowContext(ctx, selectEvent+` AND legacy_post_id=?`, internal))
-	if err == nil {
-		err = s.references(ctx, &e)
-	}
-	return e, err
+	row, err := s.q.GetCalendarEventForPost(ctx, &internal)
+	return s.readEvent(ctx, database.GetCalendarEventRow(row), err)
 }
 
 func (e Event) SortDate() string {
@@ -113,17 +122,20 @@ func (s *Service) Save(ctx context.Context, user int64, event string, d Draft, r
 		return "", err
 	}
 	defer tx.Rollback()
-	if err := permission(ctx, tx, user); err != nil {
+	q := s.q.WithTx(tx)
+	if err := permission(ctx, q, user); err != nil {
 		return "", err
 	}
-	var oldKey, coverAlt string
-	var width, height int
+	var eventID int64
+	var lockID *int64
+	var current database.GetCalendarEventCoverRow
 	if event != "" {
-		event, err = resolve(ctx, tx, "events", event)
+		eventID, err = resolve(ctx, tx, "events", event)
 		if err != nil {
 			return "", err
 		}
-		err = tx.QueryRowContext(ctx, `SELECT cover_key,cover_alt,cover_width,cover_height FROM calendar_events WHERE id=? AND deleted_at IS NULL`, event).Scan(&oldKey, &coverAlt, &width, &height)
+		lockID = &eventID
+		current, err = q.GetCalendarEventCover(ctx, eventID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", ErrNotFound
 		}
@@ -142,7 +154,8 @@ func (s *Service) Save(ctx context.Context, user int64, event string, d Draft, r
 	if err := tx.Rollback(); err != nil {
 		return "", err
 	}
-	coverKey := oldKey
+	oldKey := current.CoverKey
+	coverKey, coverAlt, width, height := oldKey, current.CoverAlt, current.CoverWidth, current.CoverHeight
 	newKey := ""
 	committed := false
 	defer func() {
@@ -174,7 +187,7 @@ func (s *Service) Save(ctx context.Context, user int64, event string, d Draft, r
 			if err := s.storage.Upload(ctx, newKey, bytes.NewReader(photo), int64(len(photo)), "image/jpeg"); err != nil {
 				return "", ErrCoverStorage
 			}
-			coverKey, width, height = newKey, w, h
+			coverKey, width, height = newKey, int64(w), int64(h)
 		}
 		if coverKey != "" && !cover.Remove {
 			if strings.TrimSpace(cover.Alt) == "" || utf8.RuneCountInString(cover.Alt) > 500 {
@@ -192,41 +205,49 @@ func (s *Service) Save(ctx context.Context, user int64, event string, d Draft, r
 		return "", err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, "UPDATE calendar_events SET id=id WHERE id=?", event); err != nil {
+	q = s.q.WithTx(tx)
+	if err := q.LockCalendarEventWriter(ctx, lockID); err != nil {
 		return "", err
 	}
-	if err := permission(ctx, tx, user); err != nil {
+	if err := permission(ctx, q, user); err != nil {
 		return "", err
 	}
 	if event != "" {
-		var currentKey string
-		if err := tx.QueryRowContext(ctx, "SELECT cover_key FROM calendar_events WHERE id=? AND deleted_at IS NULL", event).Scan(&currentKey); errors.Is(err, sql.ErrNoRows) {
+		current, err := q.GetCalendarEventCover(ctx, eventID)
+		if errors.Is(err, sql.ErrNoRows) {
 			return "", ErrNotFound
 		} else if err != nil {
 			return "", err
 		}
-		if currentKey != oldKey {
+		if current.CoverKey != oldKey {
 			return "", errors.New("Der Termin wurde inzwischen geändert. Lade ihn erneut.")
 		}
 	}
+	title, location := strings.TrimSpace(d.Title), strings.TrimSpace(d.Location)
 	if event == "" {
-		internal, allocateErr := publicid.NextInteger(ctx, tx, "events")
-		if allocateErr != nil {
-			return "", allocateErr
+		eventID, err = publicid.NextInteger(ctx, tx, "events")
+		if err != nil {
+			return "", err
 		}
-		err = tx.QueryRowContext(ctx, `INSERT INTO calendar_events(id,title,body,body_format,event_date,location,user_id,cover_key,cover_alt,cover_width,cover_height) VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, internal, strings.TrimSpace(d.Title), body, format, date, strings.TrimSpace(d.Location), user, coverKey, coverAlt, width, height).Scan(&event)
+		err = q.CreateCalendarEvent(ctx, database.CreateCalendarEventParams{
+			ID: eventID, Title: title, Body: body, BodyFormat: format, EventDate: date, Location: location, UserID: user,
+			CoverKey: coverKey, CoverAlt: coverAlt, CoverWidth: width, CoverHeight: height,
+		})
 	} else {
-		_, err = tx.ExecContext(ctx, `UPDATE calendar_events SET title=?,body=?,body_format=?,event_date=?,location=?,cover_key=?,cover_alt=?,cover_width=?,cover_height=?,updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?`, strings.TrimSpace(d.Title), body, format, date, strings.TrimSpace(d.Location), coverKey, coverAlt, width, height, event)
+		err = q.UpdateCalendarEvent(ctx, database.UpdateCalendarEventParams{
+			ID: eventID, Title: title, Body: body, BodyFormat: format, EventDate: date, Location: location,
+			CoverKey: coverKey, CoverAlt: coverAlt, CoverWidth: width, CoverHeight: height,
+		})
 	}
 	if err != nil {
 		return "", err
 	}
 	if oldKey != coverKey {
-		if _, err = tx.ExecContext(ctx, `UPDATE calendar_events SET gallery_cover_id=NULL WHERE id=?`, event); err != nil {
+		if err = q.ClearCalendarEventGalleryCover(ctx, eventID); err != nil {
 			return "", err
 		}
 	}
-	ref, err := publicid.Ensure(ctx, tx, "events", event)
+	ref, err := publicid.Ensure(ctx, tx, "events", strconv.FormatInt(eventID, 10))
 	if err != nil {
 		return "", err
 	}
@@ -234,7 +255,7 @@ func (s *Service) Save(ctx context.Context, user int64, event string, d Draft, r
 		return "", err
 	}
 	committed = true
-	audit.Content(ctx, "content.event_saved", strings.TrimSpace(d.Title), urls.Event(ref))
+	audit.Content(ctx, "content.event_saved", title, urls.Event(ref))
 	if validCoverKey(oldKey) && oldKey != coverKey && s.storage != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
@@ -247,43 +268,26 @@ func (s *Service) FindPage(ctx context.Context, now time.Time, page, size int, u
 	now = now.In(datetime.Berlin)
 	today := now.Format("2006-01-02")
 	midnight := datetime.FormatUTC(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, datetime.Berlin))
-	date := `COALESCE(NULLIF(event_date,''),NULLIF(source_published_at,''),'')`
-	upcoming := `(source_status!='cancelled' AND (` + date + `='' OR CASE WHEN length(` + date + `)=10 THEN ` + date + `>=? ELSE ` + date + `>=? END))`
-	where := ""
-	args := []any{}
-	if upcomingOnly {
-		where = " AND " + upcoming
-		args = append(args, today, midnight)
-	}
-	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM calendar_events WHERE deleted_at IS NULL`+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	size = min(100, max(1, size))
-	page = max(1, min(page, max(1, (total+size-1)/size)))
-	args = append(args, today, midnight, today, midnight, size, (page-1)*size)
-	rows, err := s.db.QueryContext(ctx, selectEvent+where+` ORDER BY CASE WHEN `+upcoming+` THEN 0 ELSE 1 END,CASE WHEN `+upcoming+` THEN CASE WHEN `+date+`='' THEN '9999' ELSE `+date+` END END ASC,`+date+` DESC,id DESC LIMIT ? OFFSET ?`, args...)
+	count, err := s.q.CountCalendarEvents(ctx, database.CountCalendarEventsParams{UpcomingOnly: upcomingOnly, Today: today, Midnight: midnight})
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
+	total := int(count)
+	size = min(100, max(1, size))
+	page = max(1, min(page, max(1, (total+size-1)/size)))
+	rows, err := s.q.ListCalendarEvents(ctx, database.ListCalendarEventsParams{
+		UpcomingOnly: upcomingOnly, Today: today, Midnight: midnight, PageSize: int64(size), PageOffset: int64((page - 1) * size),
+	})
+	if err != nil {
+		return nil, 0, err
+	}
 	var result []Event
-	for rows.Next() {
-		e, err := scan(rows)
-		if err != nil {
+	for _, row := range rows {
+		e := eventFromRow(row.CalendarEvent, row.AlbumHasPhotos != 0)
+		if err := s.references(ctx, &e); err != nil {
 			return nil, 0, err
 		}
 		result = append(result, e)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, 0, err
-	}
-	for i := range result {
-		if err := s.references(ctx, &result[i]); err != nil {
-			return nil, 0, err
-		}
 	}
 	return result, total, nil
 }

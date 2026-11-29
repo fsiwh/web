@@ -77,20 +77,6 @@ func (c *Handler) EditEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	status := http.StatusOK
 	if r.Method == http.MethodPost {
-		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
-		var err error
-		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-			err = r.ParseMultipartForm(1 << 20)
-			if r.MultipartForm != nil {
-				defer r.MultipartForm.RemoveAll()
-			}
-		} else {
-			err = r.ParseForm()
-		}
-		if err != nil {
-			c.pageError(w, "Das Formular konnte nicht gelesen werden. Das Titelbild darf höchstens 6 MB groß sein.", http.StatusBadRequest)
-			return
-		}
 		editor.Draft = view.EditorDraft{Type: "event", Title: r.PostForm.Get("title"), Body: r.PostForm.Get("body"), Date: eventFormDate(r), Time: r.PostForm.Get("time"), Location: r.PostForm.Get("location")}
 		editor.RichBody = content.PlainRichText(editor.Draft.Body)
 		if r.PostForm.Has("rich_body") {

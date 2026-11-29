@@ -1,11 +1,10 @@
 package meetings
 
 import (
-	"bytes"
-	"context"
 	"database/sql"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/publicid"
@@ -13,13 +12,12 @@ import (
 
 func TestHistoricalIDsResolveOriginalObjectsAcrossRestarts(t *testing.T) {
 	s, blobs, reopen := persistentFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	files := []string{"same.pdf", "same.PDF", "historical-ä.pdf"}
 	for _, filename := range files {
-		if _, err := s.db.Exec(`INSERT INTO historical_meeting_documents(file,year,number,date,kind,note,bytes,sha256,sources,blob_key) VALUES(?,2020,1,'2020-01-02','Einladung','',1,'hash','[]',?)`, filename, "original/"+filename); err != nil {
-			t.Fatal(err)
-		}
-		blobs.objects["original/"+filename] = []byte("original bytes: " + filename)
+		execFixture(t, s.db, `INSERT INTO historical_meeting_documents(file,year,number,date,kind,note,bytes,sha256,sources,blob_key) VALUES(?,2020,1,'2020-01-02','Einladung','legacy note',1,'hash','["archive"]',?)`, filename, "original/"+filename)
+		data := "original bytes: " + filename
+		mustSucceed(t, blobs.Store.Upload(ctx, "original/"+filename, strings.NewReader(data), int64(len(data)), "application/pdf"))
 	}
 	reads := blobs.gets
 	s = reopen()
@@ -30,26 +28,34 @@ func TestHistoricalIDsResolveOriginalObjectsAcrossRestarts(t *testing.T) {
 	ids := make(map[string]string)
 	for _, filename := range files {
 		id, err := publicid.Lookup(ctx, s.db, "historical_documents", filename)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustSucceed(t, err)
 		ids[filename] = id
 		if !publicid.Valid(id) || seen[id] {
 			t.Fatalf("invalid or duplicate historical ID %q", id)
 		}
 		seen[id] = true
 		object, err := s.HistoricalDocumentByID(ctx, id)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustSucceed(t, err)
 		data, err := io.ReadAll(object)
 		err = errors.Join(err, object.Close())
-		if err != nil || !bytes.Equal(data, blobs.objects["original/"+filename]) {
+		if err != nil || string(data) != "original bytes: "+filename {
 			t.Fatalf("original bytes changed for %q: %q, %v", filename, data, err)
 		}
 	}
 	if blobs.gets != reads+len(files) {
 		t.Fatal("resolving IDs scanned unrelated objects")
+	}
+	all, err := s.AllContext(ctx)
+	if err != nil || len(all) != 1 || len(all[0].Documents) != len(files) {
+		t.Fatalf("historical catalogue did not group legacy documents: %+v, %v", all, err)
+	}
+	for _, d := range all[0].Documents {
+		if ids[d.File] == "" || d.PublicID != ids[d.File] || d.Stored || d.Note != "legacy note" || d.Bytes != 1 || d.SHA256 != "hash" || len(d.Sources) != 1 || d.Sources[0] != "archive" {
+			t.Fatalf("historical document metadata changed: %+v", d)
+		}
+	}
+	if blobs.gets != reads+len(files) {
+		t.Fatal("historical catalogue downloaded PDF objects")
 	}
 	for _, id := range []string{"same", "same.pdf", "h", publicid.New()} {
 		if _, err := s.HistoricalDocumentByID(ctx, id); !errors.Is(err, sql.ErrNoRows) {

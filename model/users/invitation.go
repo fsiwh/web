@@ -4,13 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/fachschaftinformatik/web/internal/datetime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/database"
+	"github.com/fachschaftinformatik/web/internal/datetime"
 	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/internal/urls"
 )
@@ -30,18 +30,18 @@ func (s *Service) InviteAccess(ctx context.Context, tx *sql.Tx, name, email, rol
 	q := database.New(tx)
 	user, err := q.GetUserByEmail(ctx, email)
 	if errors.Is(err, sql.ErrNoRows) {
-		var existing int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM users WHERE lower(email)=?`, email).Scan(&existing); err != nil {
-			return database.User{}, err
+		existing, lookupErr := q.AccountEmailInUse(ctx, email)
+		if lookupErr != nil {
+			return database.User{}, lookupErr
 		}
-		if existing != 0 {
+		if existing {
 			return database.User{}, ErrEmailExists
 		}
 		user, err = CreateUserTx(ctx, tx, database.CreateUserParams{Email: email, Name: strings.TrimSpace(name), Password: "!", Role: role, Active: 1})
 	} else if err == nil && (user.Role == "user" || role == "admin" && user.Role == "editor") {
 		user, err = q.SetUserRole(ctx, database.SetUserRoleParams{ID: user.ID, Role: role})
 		if err == nil {
-			_, err = tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE user_id=?`, user.ID)
+			err = q.DeleteUserWebSessions(ctx, &user.ID)
 		}
 		if err == nil {
 			err = q.DeleteUserSessions(ctx, user.ID)
@@ -54,7 +54,7 @@ func (s *Service) InviteAccess(ctx context.Context, tx *sql.Tx, name, email, rol
 		return database.User{}, err
 	}
 	if user.Verified != 1 {
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET invitation_pending=1 WHERE id=?`, user.ID); err != nil {
+		if err := q.SetAccountInvitationPending(ctx, database.SetAccountInvitationPendingParams{UserID: user.ID, Pending: 1}); err != nil {
 			return database.User{}, err
 		}
 		if err := s.queueLink(ctx, tx, user.ID, email, name, "verify", urls.AcceptInvitationPath); err != nil {
@@ -70,13 +70,11 @@ func (s *Service) Invitation(ctx context.Context, value string) (Invitation, err
 	if len(value) != 64 {
 		return Invitation{}, ErrToken
 	}
-	var result Invitation
-	err := s.db.QueryRowContext(ctx, `SELECT u.name,u.email FROM user_tokens t JOIN users u ON u.id=t.user_id WHERE t.id=? AND t.kind='verify' AND t.expires_at>? AND u.invitation_pending=1 AND u.verified=0 AND u.active=1 AND u.deleted_at IS NULL`, digest(value), datetime.FormatUTC(time.Now())).Scan(&result.Name, &result.Email)
+	row, err := s.queries.GetAccountInvitation(ctx, database.GetAccountInvitationParams{ID: digest(value), Now: datetime.FormatUTC(time.Now())})
 	if errors.Is(err, sql.ErrNoRows) {
 		return Invitation{}, ErrToken
 	}
-	result.Email = strings.ToLower(result.Email)
-	return result, err
+	return Invitation{Name: row.Name, Email: strings.ToLower(row.Email)}, err
 }
 
 func (s *Service) AcceptInvitation(ctx context.Context, value, password string) error {
@@ -96,30 +94,30 @@ func (s *Service) AcceptInvitation(ctx context.Context, value, password string) 
 		return err
 	}
 	defer tx.Rollback()
-	var userID int64
-	err = tx.QueryRowContext(ctx, `DELETE FROM user_tokens WHERE id=? AND kind='verify' AND expires_at>? AND user_id IN (SELECT id FROM users WHERE invitation_pending=1 AND verified=0 AND active=1 AND deleted_at IS NULL) RETURNING user_id`, digest(value), datetime.FormatUTC(time.Now())).Scan(&userID)
+	q := s.queries.WithTx(tx)
+	userID, err := q.ConsumeAccountInvitation(ctx, database.ConsumeAccountInvitationParams{ID: digest(value), Now: datetime.FormatUTC(time.Now())})
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrToken
 	}
 	if err != nil {
 		return err
 	}
-	if _, err := database.New(tx).UpdateUserPassword(ctx, database.UpdateUserPasswordParams{ID: userID, Password: hash}); err != nil {
+	if _, err := q.UpdateUserPassword(ctx, database.UpdateUserPasswordParams{ID: userID, Password: hash}); err != nil {
 		return err
 	}
-	if _, err := database.New(tx).VerifyUser(ctx, userID); err != nil {
+	if _, err := q.VerifyUser(ctx, userID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET invitation_pending=0 WHERE id=?`, userID); err != nil {
+	if err := q.SetAccountInvitationPending(ctx, database.SetAccountInvitationPendingParams{UserID: userID, Pending: 0}); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE user_id=?`, userID); err != nil {
+	if err := q.DeleteUserWebSessions(ctx, &userID); err != nil {
 		return err
 	}
-	if err := database.New(tx).DeleteUserSessions(ctx, userID); err != nil {
+	if err := q.DeleteUserSessions(ctx, userID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM mail_outbox WHERE user_id=? AND kind='verify'`, userID); err != nil {
+	if err := q.DeleteUserAccountLinkMailByKind(ctx, database.DeleteUserAccountLinkMailByKindParams{UserID: userID, Kind: "verify"}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -143,12 +141,8 @@ func (s *Service) ResendConfirmation(ctx context.Context, userID int64) (bool, e
 	if user.Verified == 1 {
 		return false, nil
 	}
-	var member bool
-	if err := tx.QueryRowContext(ctx, `SELECT invitation_pending=1 FROM users WHERE id=?`, userID).Scan(&member); err != nil {
-		return false, err
-	}
 	path := urls.ConfirmEmailPath
-	if member {
+	if user.InvitationPending == 1 {
 		path = urls.AcceptInvitationPath
 	}
 	if err := s.queueLink(ctx, tx, user.ID, user.Email, user.Name, "verify", path); err != nil {

@@ -8,15 +8,11 @@ import (
 func TestRegulationSourcesRespectQualificationAndArchiveYear(t *testing.T) {
 	s, db := examsService(t)
 	ctx := t.Context()
-	if _, err := db.Exec(`INSERT INTO programs(id,name) VALUES(3,'Informatik und Design (B. Sc.)');
-		INSERT INTO program_versions(program_id,name) VALUES(3,'2023')`); err != nil {
-		t.Fatal(err)
-	}
+	execFixture(t, db, `INSERT INTO programs(id,name) VALUES(3,'Informatik und Design (B. Sc.)');
+		INSERT INTO program_versions(program_id,name) VALUES(3,'2023')`)
 	seedPublicIDs(t, db, "programs", "3")
 	directory, err := s.Regulations(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	page, ok := directory.Filter(RegulationFilter{}, 1)
 	if !ok || page.Total != 4 {
 		t.Fatalf("PO list: %+v", page)

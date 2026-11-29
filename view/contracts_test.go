@@ -2,11 +2,27 @@ package view
 
 import (
 	"fmt"
+	"html/template"
+	"io"
 	"strings"
 	"testing"
 
 	"golang.org/x/net/html"
 )
+
+func TestPageBodyCannotReadOtherFeatureData(t *testing.T) {
+	page := Page{Posts: PostsPage{Thread: &Thread{}}, Invite: InvitationPage{Value: "invite-token"}}
+	for _, tc := range []struct{ page, field string }{
+		{"posts", "Invite"}, {"invite", "Posts"}, {"contact", "Posts"}, {"exams", "Invite"},
+	} {
+		t.Run(tc.page, func(t *testing.T) {
+			probe := template.Must(template.New("probe").Parse("{{ ." + tc.field + " }}"))
+			if err := probe.Execute(io.Discard, pageContent(tc.page, page)); err == nil {
+				t.Fatalf("%s body can access unrelated %s data", tc.page, tc.field)
+			}
+		})
+	}
+}
 
 func TestAllPageContracts(t *testing.T) {
 	renderer, err := NewRenderer()

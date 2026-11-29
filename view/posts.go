@@ -9,18 +9,12 @@ import (
 )
 
 type Post struct {
-	AuthorPublicID                                     string
-	AuthorID                                           int64
-	AuthorPublic                                       bool
 	ID, Title, Body, Author, Created, Type, BodyFormat string
 	Comments, Votes, UserVote                          int
 	Tags                                               []string
 }
 type Comment struct {
-	AuthorPublicID                     string
-	AuthorPublic                       bool
 	Votes, UserVote                    int
-	AuthorID                           int64
 	CanEdit                            bool
 	ID, Author, Text, Created, Updated string
 }
@@ -31,6 +25,29 @@ type Thread struct {
 }
 type PostsFilter struct{ Query string }
 
+type postSearchForm struct {
+	URL, ID, Name, Label, Query string
+	Forum                       bool
+}
+
+func postSearch(query string, news bool) postSearchForm {
+	if news {
+		return postSearchForm{"/news", "news-query", "Ankündigungen durchsuchen", "Ankündigungen durchsuchen", query, false}
+	}
+	return postSearchForm{"/posts", "posts-query", "Forum durchsuchen", "Beiträge durchsuchen", query, true}
+}
+
+type postListRow struct {
+	Post
+	Query         string
+	AlwaysSummary bool
+	Vote          VoteControl
+}
+
+func postListItem(page interface{ voteIdentity() VoteIdentity }, post Post, back, query string, alwaysSummary bool) postListRow {
+	return postListRow{post, query, alwaysSummary, voteControl(page, post.VoteURL(), back, post.Title, post.Votes, post.UserVote)}
+}
+
 func (p Post) URL() string                            { return urls.Post(p.ID) }
 func (p Post) EditURL() string                        { return urls.EditPost(p.ID) }
 func (p Post) VoteURL() string                        { return urls.PostVote(p.ID) }
@@ -38,9 +55,7 @@ func (p Post) CommentsURL() string                    { return urls.PostComments
 func (t Thread) CommentVoteURL(comment string) string { return urls.CommentVote(t.ID, comment) }
 func (t Thread) EditCommentURL(comment string) string { return urls.EditComment(t.ID, comment) }
 
-func (p Post) AuthorURL() string    { return "" }
-func (c Comment) AuthorURL() string { return "" }
-func (p Post) PostedLabel() string  { return postedLabel(p.Created) }
+func (p Post) PostedLabel() string { return postedLabel(p.Created) }
 func (p Post) DateISO() string {
 	if len(p.Created) < 10 {
 		return ""

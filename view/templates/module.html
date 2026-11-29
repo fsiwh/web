@@ -1,4 +1,3 @@
-{{ define "sidebar" }}{{ end }}
 {{ define "content" }}
   {{ with .Exams.Module }}
     <h2 class="govuk-heading-m">
@@ -21,13 +20,7 @@
           Lernmaterial für
           {{ .Title }}
         </caption>
-        <thead class="govuk-table__head" role="rowgroup">
-          <tr class="govuk-table__row" role="row">
-            <th class="govuk-table__header" scope="col" role="columnheader">Datum</th>
-            <th class="govuk-table__header" scope="col" role="columnheader">Gültig für</th>
-            <th class="govuk-table__header" scope="col" role="columnheader">Dokumente</th>
-          </tr>
-        </thead>
+        {{ template "table-head" (tableHead true "" "Datum" "Gültig für" "Dokumente") }}
         <tbody class="govuk-table__body" role="rowgroup">
           {{ range .Exams }}
             <tr class="govuk-table__row" role="row">

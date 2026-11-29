@@ -1,31 +1,12 @@
-{{ define "sidebar" }}{{ end }}
 {{ define "content" }}
   {{ if .Posts.Comment.Error }}
-    <div class="govuk-error-summary" data-module="govuk-error-summary">
-      <div role="alert">
-        <h2 class="govuk-error-summary__title">Es gibt ein Problem</h2>
-        <div class="govuk-error-summary__body">
-          <ul class="govuk-list govuk-error-summary__list">
-            <li><a href="#{{ .Posts.Comment.Anchor }}">{{ .Posts.Comment.Error }}</a></li>
-          </ul>
-        </div>
-      </div>
-    </div>
+    {{ template "field-error-summary" (problems (problem .Posts.Comment.Anchor .Posts.Comment.Error)) }}
   {{ end }}
   {{ with .Posts.Thread }}
     <article class="app-thread" aria-label="Beitrag">
       <p class="govuk-body-s">
-        {{ if .AuthorURL }}
-          <a class="govuk-link govuk-!-font-weight-bold" href="{{ .AuthorURL }}">{{ .Author }}</a>
-        {{ else }}
-          {{ .Author }}
-        {{ end }}
-        <time
-          datetime="{{ .Created }}"
-          title="{{ .PostedLabel }}"
-          aria-label="{{ .RelativeTime }}, {{ .PostedLabel }}"
-          >{{ .RelativeTime }}</time
-        >{{ if .Edited }}
+        {{ .Author }}
+        {{ template "relative-post-time" . }}{{ if .Edited }}
           <span title="Bearbeitet um {{ .EditedLabel }}"
             >(bearbeitet)<span class="govuk-visually-hidden"> um {{ .EditedLabel }}</span></span
           >
@@ -81,19 +62,10 @@
                     class="govuk-heading-s govuk-!-margin-bottom-0"
                     id="comment-heading-{{ .ID }}"
                   >
-                    {{ if .AuthorURL }}
-                      <a class="govuk-link" href="{{ .AuthorURL }}">{{ .Author }}</a>
-                    {{ else }}
-                      {{ .Author }}
-                    {{ end }}
+                    {{ .Author }}
                   </h3>
                   <p class="govuk-body-s govuk-!-margin-bottom-0">
-                    <time
-                      datetime="{{ .Created }}"
-                      title="{{ .PostedLabel }}"
-                      aria-label="{{ .RelativeTime }}, {{ .PostedLabel }}"
-                      >{{ .RelativeTime }}</time
-                    >{{ if .Edited }}
+                    {{ template "relative-post-time" . }}{{ if .Edited }}
                       <span title="Bearbeitet um {{ .EditedLabel }}"
                         >(bearbeitet)<span class="govuk-visually-hidden">
                           um {{ .EditedLabel }}</span
@@ -119,7 +91,7 @@
                         action="{{ $.Posts.Thread.EditCommentURL .ID }}"
                         novalidate
                       >
-                        <input type="hidden" name="csrf" value="{{ $.CSRF }}" />
+                        {{ template "csrf-input" $.CSRF }}
                         <div
                           class="govuk-form-group {{ if $invalid }}govuk-form-group--error{{ end }}"
                         >
@@ -159,7 +131,7 @@
       {{ if $.Posts.CanWrite }}
         {{ $invalid := and $.Posts.Comment.Error (eq $.Posts.Comment.ID "") }}
         <form method="post" action="{{ .CommentsURL }}" novalidate>
-          <input type="hidden" name="csrf" value="{{ $.CSRF }}" />
+          {{ template "csrf-input" $.CSRF }}
           <div class="govuk-form-group {{ if $invalid }}govuk-form-group--error{{ end }}">
             <label class="govuk-label govuk-label--s" for="comment-text">Kommentar schreiben</label>
             <p class="govuk-hint" id="comment-hint">Höchstens 10.000 Zeichen.</p>

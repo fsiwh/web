@@ -11,12 +11,8 @@ import (
 func TestLegalChairFollowsMemberAssignments(t *testing.T) {
 	c, db := testApplication(t)
 	store := c.members
-	if _, err := db.Exec(`INSERT INTO users(id,name,email,password,role) VALUES(999,'Neue Vorsitzperson','private@example.test','!','editor')`); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Refresh(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	fixtureExec(t, db, `INSERT INTO users(id,name,email,password,role) VALUES(999,'Neue Vorsitzperson','private@example.test','!','editor')`)
+	must(t, store.Refresh(context.Background()))
 	for _, role := range store.Roles("board") {
 		if role.Title == "Vorsitz" {
 			role.Title = "Sprecherkreis"
@@ -35,10 +31,7 @@ func TestLegalChairFollowsMemberAssignments(t *testing.T) {
 }
 
 func TestDocumentErrorsKeepStatusAndRecoveryWithoutDetails(t *testing.T) {
-	handler, err := testHandler(t)
-	if err != nil {
-		t.Fatal(err)
-	}
+	handler, _ := testApplication(t)
 	for _, path := range []string{"/missing", "/events/999", "/media/albums/missing"} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))

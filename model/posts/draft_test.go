@@ -15,6 +15,7 @@ func TestDraftValidation(t *testing.T) {
 		draft       Draft
 	}{
 		{"missing title", "title", Draft{Body: valid.Body, Type: valid.Type}},
+		{"short title", "title", Draft{Title: "x", Body: valid.Body, Type: valid.Type}},
 		{"short body", "body", Draft{Title: valid.Title, Body: "kurz", Type: valid.Type}},
 		{"long title", "title", Draft{Title: strings.Repeat("ü", 256), Body: valid.Body, Type: valid.Type}},
 		{"invalid type", "type", Draft{Title: valid.Title, Body: valid.Body, Type: "other"}},

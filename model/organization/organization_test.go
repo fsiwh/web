@@ -54,6 +54,7 @@ func utcDate() string { return time.Now().UTC().Format(time.DateOnly) }
 
 func TestOrganizationPolicyAndLegalRevision(t *testing.T) {
 	const admin, editor = 1, 2
+	s, _ := settingsStore(t)
 	for _, tt := range []struct {
 		name      string
 		actor     int64
@@ -72,23 +73,27 @@ func TestOrganizationPolicyAndLegalRevision(t *testing.T) {
 			d.SocialLinks[0].URL = "https://new-news.example.invalid"
 			d.ElectionLinks = []Link{{Title: "Election", URL: "https://vote.example.invalid"}}
 		}},
-		{name: "editor contact change revises legal information", actor: editor, edit: func(d *Details) { d.ContactEmail = "new@example.invalid" }, revise: true},
-		{name: "admin legal change revises legal information", actor: admin, edit: func(d *Details) { d.HostingURL = "https://new-host.example.invalid" }, revise: true},
+
 		{name: "submitted date is ignored", actor: admin, edit: func(d *Details) { d.LegalUpdated = "1900-01-01" }},
 		{name: "relative legal URL", actor: admin, edit: func(d *Details) { d.HostingURL = "/hosting" }, field: "HostingURL"},
 		{name: "unsupported link scheme", actor: editor, edit: func(d *Details) { d.SocialLinks[0].URL = "ftp://news.example.invalid" }, field: "SocialLinks"},
 		{name: "unknown chair", actor: editor, edit: func(d *Details) { d.ChairRole = "missing" }, field: "ChairRole"},
 		{name: "chair from another organization", actor: editor, edit: func(d *Details) { d.ChairRole = "outside" }, field: "ChairRole"},
 		{name: "publicity role in wrong group", actor: editor, edit: func(d *Details) { d.PublicityRole = "chair" }, field: "PublicityRole"},
+		{name: "editor contact change revises legal information", actor: editor, edit: func(d *Details) { d.ContactEmail = "new@example.invalid" }, revise: true},
+		{name: "admin legal change revises legal information", actor: admin, edit: func(d *Details) { d.HostingURL = "https://new-host.example.invalid" }, revise: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			s, _ := settingsStore(t)
-			before, draft := s.Current(), s.Current()
+			store := s
+			if tt.revise {
+				store, _ = settingsStore(t)
+			}
+			before, draft := store.Current(), store.Current()
 			if tt.edit != nil {
 				tt.edit(&draft)
 			}
 			start := utcDate()
-			fields, err := s.Save(t.Context(), tt.actor, draft)
+			fields, err := store.Save(t.Context(), tt.actor, draft)
 			want := before
 			switch {
 			case tt.forbidden:
@@ -104,19 +109,19 @@ func TestOrganizationPolicyAndLegalRevision(t *testing.T) {
 					t.Fatalf("Save: fields %v, error %v", fields, err)
 				}
 				want = draft
-				want.LegalUpdated = oldRevision
+				want.LegalUpdated = before.LegalUpdated
 				if tt.revise {
-					date := s.Current().LegalUpdated
+					date := store.Current().LegalUpdated
 					if end := utcDate(); date != start && date != end {
 						t.Errorf("revision = %q, want UTC date %q or %q", date, start, end)
 					}
 					want.LegalUpdated = date
 				}
 			}
-			if got := s.Current(); !reflect.DeepEqual(got, want) {
+			if got := store.Current(); !reflect.DeepEqual(got, want) {
 				t.Errorf("Current() = %+v, want %+v", got, want)
 			}
-			if got, err := s.Read(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
+			if got, err := store.Read(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
 				t.Errorf("Read() = %+v, %v; want %+v", got, err, want)
 			}
 		})

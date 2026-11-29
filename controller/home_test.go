@@ -26,9 +26,7 @@ func TestHomeSelectsFeaturedEventsAndAnnouncements(t *testing.T) {
 		}
 	}
 	page, err := c.home(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	var calendar, news []string
 	for _, event := range page.Events {
 		calendar = append(calendar, event.Title)

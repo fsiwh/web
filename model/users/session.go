@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"time"
 
+	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/datetime"
 )
 
@@ -23,11 +24,8 @@ func (s *Service) TouchSession(ctx context.Context, session *Session) error {
 	}
 	now := time.Now().UTC()
 	idle := minTime(now.Add(SessionIdleTimeout), session.Expires)
-	result, err := s.db.ExecContext(ctx, `UPDATE web_sessions SET idle_expires_at=? WHERE id=? AND expires_at>? AND idle_expires_at>?`, datetime.FormatUTC(idle), digest(session.ID), datetime.FormatUTC(now), datetime.FormatUTC(now))
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
+	idleAt := datetime.FormatUTC(idle)
+	n, err := s.queries.TouchWebSession(ctx, database.TouchWebSessionParams{IdleExpiresAt: &idleAt, ID: digest(session.ID), Now: datetime.FormatUTC(now)})
 	if err != nil {
 		return err
 	}

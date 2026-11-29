@@ -8,76 +8,61 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/publicid"
 )
 
-const eligibleAlbum = `e.deleted_at IS NULL AND EXISTS(SELECT 1 FROM media photos WHERE photos.event_id=e.id AND photos.deleted_at IS NULL AND photos.mime_type IN ` + imageTypes + `)`
-const albumSummary = `SELECT e.id,e.title,COALESCE(e.cover_path,''),(SELECT COUNT(*) FROM media m WHERE m.event_id=e.id AND m.deleted_at IS NULL AND m.mime_type IN ` + imageTypes + `),(SELECT CAST(m.id AS TEXT) FROM media m WHERE m.event_id=e.id AND m.deleted_at IS NULL AND m.mime_type IN ` + imageTypes + ` ORDER BY m.created_at DESC,m.id DESC LIMIT 1) FROM events e WHERE ` + eligibleAlbum
-
-func albumPhoto(id, title, description string, number int, albumTitle string) Image {
+func albumPhoto(id int64, title, description string, number int, albumTitle string) Image {
 	if strings.TrimSpace(title) == "" {
 		title = fmt.Sprintf("%s – Bild %d", albumTitle, number)
 	}
 	if strings.TrimSpace(description) == "" || strings.HasPrefix(description, "Photo by ") || strings.HasPrefix(description, "Video by ") {
 		description = title
 	}
-	return Image{ID: id, Title: title, Description: description}
+	return Image{ID: strconv.FormatInt(id, 10), Title: title, Description: description}
 }
-func scanAlbum(row interface{ Scan(...any) error }) (Album, error) {
-	var a Album
-	var id int64
-	var cover, first string
-	err := row.Scan(&id, &a.Title, &cover, &a.OriginalCount, &first)
-	if errors.Is(err, sql.ErrNoRows) {
-		return a, ErrNotFound
-	}
-	if err != nil {
-		return a, err
-	}
-	a.ID = strconv.FormatInt(id, 10)
-	a.InternalID = a.ID
+
+func (s *Service) album(ctx context.Context, row database.PublicAlbum) (Album, error) {
+	id := strconv.FormatInt(row.ID, 10)
+	a := Album{ID: id, Title: row.Title, OriginalCount: int(row.PhotoCount)}
 	if strings.TrimSpace(a.Title) == "" {
 		a.Title = "Fotoalbum"
 	}
-	if _, ok := sourceToken(cover, "events/", "/cover/source"); ok {
-		a.Cover = Image{ID: a.ID, Title: a.Title, Description: a.Title, AlbumCover: true}
+	if _, ok := sourceToken(row.CoverPath, "events/", "/cover/source"); ok {
+		a.Cover = Image{ID: id, Title: a.Title, Description: a.Title, AlbumCover: true}
 	} else {
-		a.Cover = albumPhoto(first, a.Title, a.Title, 1, a.Title)
+		a.Cover = albumPhoto(row.PhotoID, a.Title, a.Title, 1, a.Title)
 	}
-	return a, nil
+	err := s.albumReferences(ctx, &a)
+	return a, err
+}
+
+func pageBounds(page, size, total int) (offset, limit int64) {
+	size = min(100, max(1, size))
+	page = max(1, min(page, max(1, (total+size-1)/size)))
+	return int64((page - 1) * size), int64(size)
 }
 
 func (s *Service) AlbumPage(ctx context.Context, page, size int) ([]Album, int, error) {
-	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM events e WHERE `+eligibleAlbum).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	size = min(100, max(1, size))
-	page = max(1, min(page, max(1, (total+size-1)/size)))
-	rows, err := s.db.QueryContext(ctx, albumSummary+` ORDER BY e.created_at DESC,e.id DESC LIMIT ? OFFSET ?`, size, (page-1)*size)
+	q := database.New(s.db)
+	total, err := q.CountPublicAlbums(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
+	offset, limit := pageBounds(page, size, int(total))
+	rows, err := q.ListPublicAlbums(ctx, database.ListPublicAlbumsParams{PageOffset: offset, PageSize: limit})
+	if err != nil {
+		return nil, 0, err
+	}
 	var albums []Album
-	for rows.Next() {
-		a, err := scanAlbum(rows)
+	for _, row := range rows {
+		a, err := s.album(ctx, row)
 		if err != nil {
 			return nil, 0, err
 		}
 		albums = append(albums, a)
 	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, 0, err
-	}
-	for i := range albums {
-		if err := s.albumReferences(ctx, &albums[i]); err != nil {
-			return nil, 0, err
-		}
-	}
-	return albums, total, nil
+	return albums, int(total), nil
 }
 
 func (s *Service) Album(ctx context.Context, id string) (Album, error) {
@@ -85,11 +70,11 @@ func (s *Service) Album(ctx context.Context, id string) (Album, error) {
 	if err != nil {
 		return Album{}, err
 	}
-	a, err := scanAlbum(s.db.QueryRowContext(ctx, albumSummary+` AND e.id=?`, internal))
-	if err == nil {
-		err = s.albumReferences(ctx, &a)
+	row, err := database.New(s.db).GetPublicAlbum(ctx, internal)
+	if err != nil {
+		return Album{}, notFound(err)
 	}
-	return a, err
+	return s.album(ctx, row)
 }
 
 func (s *Service) ItemAlbum(ctx context.Context, value string) (string, error) {
@@ -97,16 +82,11 @@ func (s *Service) ItemAlbum(ctx context.Context, value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var album string
-	err = s.db.QueryRowContext(ctx, `SELECT CAST(e.id AS TEXT) FROM media m JOIN events e ON e.id=m.event_id
-		WHERE m.id=? AND m.deleted_at IS NULL AND m.mime_type IN `+imageTypes+` AND `+eligibleAlbum, id).Scan(&album)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
-	}
+	album, err := database.New(s.db).GetPhotoAlbum(ctx, id)
 	if err != nil {
-		return "", err
+		return "", notFound(err)
 	}
-	return publicid.Lookup(ctx, s.db, "albums", album)
+	return publicid.Lookup(ctx, s.db, "albums", strconv.FormatInt(album, 10))
 }
 
 func (s *Service) Photos(ctx context.Context, a Album, offset, limit int) ([]Image, error) {
@@ -114,46 +94,39 @@ func (s *Service) Photos(ctx context.Context, a Album, offset, limit int) ([]Ima
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT CAST(id AS TEXT),COALESCE(title,''),COALESCE(description,'') FROM media WHERE event_id=? AND deleted_at IS NULL AND mime_type IN `+imageTypes+` ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`, internal, min(100, max(1, limit)), max(0, offset))
+	rows, err := database.New(s.db).ListAlbumPhotos(ctx, database.ListAlbumPhotosParams{
+		Album: internal, PageSize: int64(min(100, max(1, limit))), PageOffset: int64(max(0, offset)),
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var images []Image
-	for rows.Next() {
-		var id, title, description string
-		if err := rows.Scan(&id, &title, &description); err != nil {
+	for i, row := range rows {
+		image := albumPhoto(row.ID, row.Title, row.Description, offset+i+1, a.Title)
+		if err := s.imageReference(ctx, &image); err != nil {
 			return nil, err
 		}
-		images = append(images, albumPhoto(id, title, description, offset+len(images)+1, a.Title))
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	for i := range images {
-		if err := s.imageReference(ctx, &images[i]); err != nil {
-			return nil, err
-		}
+		images = append(images, image)
 	}
 	return images, nil
 }
 
 func (s *Service) PhotoPosition(ctx context.Context, album, photo string) (int, error) {
-	var resolveErr error
-	album, resolveErr = resolve(ctx, s.db, "albums", album)
-	if resolveErr != nil {
-		return 0, resolveErr
+	album, err := resolve(ctx, s.db, "albums", album)
+	if err != nil {
+		return 0, err
 	}
-	photo, resolveErr = resolve(ctx, s.db, "media", photo)
-	if resolveErr != nil {
-		return 0, resolveErr
+	photo, err = resolve(ctx, s.db, "media", photo)
+	if err != nil {
+		return 0, err
 	}
-	var position int
-	err := s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM media preceding WHERE preceding.event_id=m.event_id AND preceding.deleted_at IS NULL AND preceding.mime_type IN `+imageTypes+` AND (preceding.created_at>m.created_at OR (preceding.created_at=m.created_at AND preceding.id>m.id))) FROM media m WHERE m.id=? AND m.event_id=? AND m.deleted_at IS NULL AND m.mime_type IN `+imageTypes, photo, album).Scan(&position)
+	position, err := database.New(s.db).GetPhotoPosition(ctx, database.GetPhotoPositionParams{Album: album, Photo: photo})
+	return int(position), notFound(err)
+}
+
+func notFound(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFound
+		return ErrNotFound
 	}
-	return position, err
+	return err
 }

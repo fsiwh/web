@@ -5,11 +5,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/fachschaftinformatik/web/internal/database"
-	"github.com/fachschaftinformatik/web/internal/testdb"
 	"github.com/fachschaftinformatik/web/storage"
 )
 
@@ -66,28 +65,15 @@ func (r *cancelledMeetingReader) Read([]byte) (int, error) {
 func TestMeetingCancellationRollsBackAndReleasesDatabase(t *testing.T) {
 	for _, stage := range []string{"save", "get", "publish", "cleanup"} {
 		t.Run(stage, func(t *testing.T) {
-			db, err := database.NewConnection(testdb.Path(t))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			if _, err := db.Exec(`INSERT INTO users(id,email,name,password,role,active,verified) VALUES(42,'meeting@example.org','Meeting','hash','editor',1,1)`); err != nil {
-				t.Fatal(err)
-			}
-			b := &stalledMeetingBlobs{meetingBlobs: &meetingBlobs{objects: make(map[string][]byte)}, started: make(chan struct{})}
-			s, err := NewStore(db, b)
-			if err != nil {
-				t.Fatal(err)
-			}
+			s, blobs, _ := persistentFixture(t)
+			db := s.db
+			b := &stalledMeetingBlobs{meetingBlobs: blobs, started: make(chan struct{})}
+			s.blobs = b
 			p := meetingDraft("cancelled-operation")
-			if err := s.Save(p); err != nil {
-				t.Fatal(err)
-			}
+			mustSucceed(t, s.SaveContext(t.Context(), p))
 			if stage == "cleanup" {
-				b.objects["obsolete"] = []byte("obsolete")
-				if _, err := db.Exec("INSERT INTO meeting_blob_cleanup(blob_key) VALUES('obsolete')"); err != nil {
-					t.Fatal(err)
-				}
+				mustSucceed(t, blobs.Store.Upload(t.Context(), "obsolete", strings.NewReader("obsolete"), 8, "application/pdf"))
+				execFixture(t, db, "INSERT INTO meeting_blob_cleanup(blob_key) VALUES('obsolete')")
 			}
 			b.stage = stage
 			ctx, cancel := context.WithCancel(context.Background())
@@ -141,21 +127,17 @@ func TestMeetingCancellationRollsBackAndReleasesDatabase(t *testing.T) {
 			if err := db.QueryRowContext(recovery, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil || foreignKeys != 1 {
 				t.Fatal("cancellation lost FK enforcement", foreignKeys, err)
 			}
-			if err := db.QueryRowContext(recovery, "SELECT count(*) FROM meeting_blob_cleanup").Scan(&queued); err != nil {
-				t.Fatal(err)
-			}
+			mustSucceed(t, db.QueryRowContext(recovery, "SELECT count(*) FROM meeting_blob_cleanup").Scan(&queued))
 			if stage == "cleanup" {
 				if queued != 1 {
 					t.Fatal("cancelled deletion was not retained for retry", queued)
 				}
-				if err := s.CleanupBlobs(recovery); err != nil {
-					t.Fatal(err)
-				}
+				mustSucceed(t, s.CleanupBlobs(recovery))
 			} else if queued != 0 {
 				t.Fatal("upload compensation failed", queued)
 			}
-			if len(b.objects) != 1 {
-				t.Fatal("cancelled operation leaked objects or deleted active content", len(b.objects))
+			if b.Len() != 1 {
+				t.Fatal("cancelled operation leaked objects or deleted active content", b.Len())
 			}
 		})
 	}

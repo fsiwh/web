@@ -23,61 +23,54 @@ func NewStore(db *sql.DB, provider storage.Provider) (*Store, error) {
 	if db == nil || provider == nil {
 		return nil, errors.New("Datenbank und Dateispeicher fehlen.")
 	}
-	if _, err := db.ExecContext(context.Background(), "SELECT id FROM meeting_publications LIMIT 0"); err != nil {
+	ctx := context.Background()
+	queries := database.New(db)
+	if err := queries.CheckMeetingPublications(ctx); err != nil {
 		return nil, err
 	}
-	files, err := historicalFiles(context.Background(), db)
+	files, err := historicalFiles(ctx, db, queries)
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: db, blobs: provider, historicalFiles: files}, nil
-}
-
-func (s *Store) Save(p Publication) (err error) {
-	return s.SaveContext(context.Background(), p)
+	return &Store{db: db, queries: queries, blobs: provider, historicalFiles: files}, nil
 }
 
 const operationTimeout = 30 * time.Second
 
-func publicationPermission(ctx context.Context, db database.DBTX, owner string) error {
+func publicationOwnerID(owner string) (int64, bool) {
 	id, err := strconv.ParseInt(owner, 10, 64)
-	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != owner {
+	return id, err == nil && id > 0 && strconv.FormatInt(id, 10) == owner
+}
+
+func publicationPermission(ctx context.Context, queries *database.Queries, ownerID int64) error {
+	_, err := queries.GetEditorialRole(ctx, ownerID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return content.ErrForbidden
 	}
-	var allowed bool
-	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND active=1 AND verified=1 AND deleted_at IS NULL AND role IN ('admin','editor'))", id).Scan(&allowed); err != nil {
-		return err
-	}
-	if !allowed {
-		return content.ErrForbidden
-	}
-	return nil
+	return err
 }
 
 func (s *Store) SaveContext(ctx context.Context, p Publication) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	ownerID, ownerErr := strconv.ParseInt(p.Owner, 10, 64)
-	if p.ID == "" || ownerErr != nil || ownerID <= 0 || strconv.FormatInt(ownerID, 10) != p.Owner || len(p.Data) > MaxPDFBytes {
+	ownerID, validOwner := publicationOwnerID(p.Owner)
+	if p.ID == "" || !validOwner || len(p.Data) > MaxPDFBytes {
 		return errors.New("Der Entwurf konnte nicht gespeichert werden.")
 	}
-	if err := publicationPermission(ctx, s.db, p.Owner); err != nil {
+	if err := publicationPermission(ctx, s.queries, ownerID); err != nil {
 		return err
 	}
-	var owner string
-	var oldKey, oldDigest string
-	var published bool
-	err = s.db.QueryRowContext(ctx, "SELECT owner,published,blob_key,sha256 FROM meeting_publications WHERE id=?", p.ID).Scan(&owner, &published, &oldKey, &oldDigest)
+	previous, err := s.queries.GetMeetingPublication(ctx, p.ID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if err == nil && (owner != p.Owner || published) {
+	if err == nil && (previous.Owner != p.Owner || previous.Published != 0) {
 		return errors.New("Dieser Entwurf kann nicht geändert werden.")
 	}
 	hash := sha256.Sum256(p.Data)
 	digest := hex.EncodeToString(hash[:])
-	key := oldKey
-	upload := oldKey == "" || oldDigest != digest
+	key := previous.BlobKey
+	upload := key == "" || previous.Sha256 != digest
 	if upload {
 		key = "meetings/" + rand.Text()
 	}
@@ -92,7 +85,7 @@ func (s *Store) SaveContext(ctx context.Context, p Publication) (err error) {
 			defer cancel()
 			if cleanup := s.blobs.Delete(cleanupCtx, key); cleanup != nil {
 				err = errors.Join(err, fmt.Errorf("Datei konnte nicht entfernt werden: %w", cleanup))
-				_, queueErr := s.db.ExecContext(cleanupCtx, "INSERT OR IGNORE INTO meeting_blob_cleanup(blob_key) VALUES(?)", key)
+				queueErr := s.queries.QueueFailedMeetingUploadCleanup(cleanupCtx, key)
 				err = errors.Join(err, queueErr)
 			}
 		}
@@ -102,39 +95,40 @@ func (s *Store) SaveContext(ctx context.Context, p Publication) (err error) {
 			return err
 		}
 	}
+	// Recheck the blob key under the writer lock before replacing it.
 	tx, err = s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "UPDATE meeting_publications SET id=id WHERE id=?", p.ID); err != nil {
+	queries := s.queries.WithTx(tx)
+	if err := queries.LockMeetingPublication(ctx, p.ID); err != nil {
 		return err
 	}
-	if err := publicationPermission(ctx, tx, p.Owner); err != nil {
+	if err := publicationPermission(ctx, queries, ownerID); err != nil {
 		return err
 	}
-	var currentKey string
-	err = tx.QueryRowContext(ctx, "SELECT owner,published,blob_key FROM meeting_publications WHERE id=?", p.ID).Scan(&owner, &published, &currentKey)
+	current, err := queries.GetMeetingPublication(ctx, p.ID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if err == nil && (owner != p.Owner || published) {
+	if err == nil && (current.Owner != p.Owner || current.Published != 0) {
 		return errors.New("Dieser Entwurf kann nicht geändert werden.")
 	}
-	if currentKey != oldKey {
+	if current.BlobKey != previous.BlobKey {
 		return errors.New("Der Entwurf wurde inzwischen geändert. Lade ihn erneut.")
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO meeting_publications(id,owner,date,number,kind,filename,blob_key,bytes,sha256)
-	VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET date=excluded.date,number=excluded.number,kind=excluded.kind,
-	filename=excluded.filename,blob_key=excluded.blob_key,bytes=excluded.bytes,sha256=excluded.sha256`, p.ID, p.Owner, p.Date, p.Number, p.Kind, p.Filename, key, len(p.Data), digest)
-	if err != nil {
+	if err := queries.SaveMeetingPublication(ctx, database.SaveMeetingPublicationParams{
+		ID: p.ID, Owner: p.Owner, Date: p.Date, Number: int64(p.Number), Kind: p.Kind,
+		Filename: p.Filename, BlobKey: key, Bytes: int64(len(p.Data)), Sha256: digest,
+	}); err != nil {
 		return err
 	}
 	if _, err = publicid.Ensure(ctx, tx, "publications", p.ID); err != nil {
 		return err
 	}
-	if upload && oldKey != "" {
-		if _, err = tx.ExecContext(ctx, "INSERT INTO meeting_blob_cleanup(blob_key) VALUES(?)", oldKey); err != nil {
+	if upload && previous.BlobKey != "" {
+		if err := queries.QueueMeetingBlobCleanup(ctx, previous.BlobKey); err != nil {
 			return err
 		}
 	}
@@ -146,20 +140,19 @@ func (s *Store) SaveContext(ctx context.Context, p Publication) (err error) {
 	return nil
 }
 
-type publicationRow interface{ Scan(...any) error }
-
-func (s *Store) readPublication(ctx context.Context, row publicationRow) (Publication, bool, error) {
-	var p Publication
-	var key, digest string
-	var size int64
-	err := row.Scan(&p.ID, &p.Owner, &p.Date, &p.Number, &p.Kind, &p.Filename, &key, &size, &digest, &p.Published)
+func (s *Store) readPublication(ctx context.Context, id string) (Publication, bool, error) {
+	row, err := s.queries.GetMeetingPublication(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return p, false, nil
+		return Publication{}, false, nil
 	}
 	if err != nil {
-		return p, false, err
+		return Publication{}, false, err
 	}
-	object, err := s.blobs.GetObject(ctx, key)
+	p := Publication{
+		ID: row.ID, Owner: row.Owner, Date: row.Date, Number: int(row.Number), Kind: row.Kind,
+		Filename: row.Filename, Published: row.Published != 0,
+	}
+	object, err := s.blobs.GetObject(ctx, row.BlobKey)
 	if err != nil {
 		return p, false, err
 	}
@@ -169,24 +162,18 @@ func (s *Store) readPublication(ctx context.Context, row publicationRow) (Public
 		return p, false, err
 	}
 	hash := sha256.Sum256(p.Data)
-	if int64(len(p.Data)) != size || hex.EncodeToString(hash[:]) != digest {
+	if int64(len(p.Data)) != row.Bytes || hex.EncodeToString(hash[:]) != row.Sha256 {
 		return p, false, errors.New("Die gespeicherte Datei ist beschädigt.")
 	}
 	return p, true, nil
 }
 
-const publicationColumns = "id,owner,date,number,kind,filename,blob_key,bytes,sha256,published"
-
-func (s *Store) GetWithError(id string) (Publication, bool, error) {
-	return s.GetContext(context.Background(), id)
-}
-
 func (s *Store) GetContext(ctx context.Context, id string) (Publication, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	p, ok, err := s.readPublication(ctx, s.db.QueryRowContext(ctx, "SELECT "+publicationColumns+" FROM meeting_publications WHERE id=?", id))
+	p, ok, err := s.readPublication(ctx, id)
 	if err != nil && ctx.Err() == nil {
-		p, ok, err = s.readPublication(ctx, s.db.QueryRowContext(ctx, "SELECT "+publicationColumns+" FROM meeting_publications WHERE id=?", id))
+		p, ok, err = s.readPublication(ctx, id)
 	}
 	if err == nil && ok {
 		p.PublicID, err = publicid.Ensure(ctx, s.db, "publications", p.ID)
@@ -205,21 +192,22 @@ func (s *Store) PublicID(ctx context.Context, internal string) (string, error) {
 	return publicid.Lookup(ctx, s.db, "publications", internal)
 }
 
-func (s *Store) Publish(id, owner string) error {
-	return s.PublishContext(context.Background(), id, owner)
-}
-
 func (s *Store) PublishContext(ctx context.Context, id, owner string) error {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	if err := publicationPermission(ctx, s.db, owner); err != nil {
+	ownerID, validOwner := publicationOwnerID(owner)
+	if !validOwner {
+		return content.ErrForbidden
+	}
+	if err := publicationPermission(ctx, s.queries, ownerID); err != nil {
 		return err
 	}
-	var owns bool
-	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM meeting_publications WHERE id=? AND owner=?)", id, owner).Scan(&owns); err != nil {
+	publication := database.OwnsMeetingPublicationParams{ID: id, Owner: owner}
+	owns, err := s.queries.OwnsMeetingPublication(ctx, publication)
+	if err != nil {
 		return err
 	}
-	if !owns {
+	if owns == 0 {
 		return errors.New("Dieser Entwurf wurde nicht gefunden.")
 	}
 	p, ok, err := s.GetContext(ctx, id)
@@ -237,29 +225,27 @@ func (s *Store) PublishContext(ctx context.Context, id, owner string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "UPDATE meeting_publications SET id=id WHERE id=?", id); err != nil {
+	queries := s.queries.WithTx(tx)
+	if err := queries.LockMeetingPublication(ctx, id); err != nil {
 		return err
 	}
-	if err := publicationPermission(ctx, tx, owner); err != nil {
+	if err := publicationPermission(ctx, queries, ownerID); err != nil {
 		return err
 	}
-	var current Publication
-	var checksum string
-	var size int64
-	err = tx.QueryRowContext(ctx, "SELECT id,owner,date,number,kind,filename,bytes,sha256,published FROM meeting_publications WHERE id=?", id).Scan(&current.ID, &current.Owner, &current.Date, &current.Number, &current.Kind, &current.Filename, &size, &checksum, &current.Published)
+	current, err := queries.GetMeetingPublication(ctx, id)
 	if err != nil {
 		return err
 	}
 	hash := sha256.Sum256(p.Data)
-	if current.Owner != owner || current.Date != p.Date || current.Number != p.Number || current.Kind != p.Kind || current.Filename != p.Filename || size != int64(len(p.Data)) || checksum != hex.EncodeToString(hash[:]) {
+	if current.Owner != owner || current.Date != p.Date || current.Number != int64(p.Number) || current.Kind != p.Kind || current.Filename != p.Filename || current.Bytes != int64(len(p.Data)) || current.Sha256 != hex.EncodeToString(hash[:]) {
 		return errors.New("Der Entwurf wurde inzwischen geändert. Lade ihn erneut.")
 	}
-	if current.Published {
+	if current.Published != 0 {
 		return nil
 	}
 	date, _ := time.Parse("2006-01-02", p.Date)
 	conflict := errors.New("Datum und Sitzungsnummer stimmen nicht mit der vorhandenen Sitzung überein.")
-	historical, err := s.historical(ctx, tx)
+	historical, err := s.historical(ctx, queries)
 	if err != nil {
 		return err
 	}
@@ -268,68 +254,47 @@ func (s *Store) PublishContext(ctx context.Context, id, owner string) error {
 			return conflict
 		}
 	}
-	var existing string
-	err = tx.QueryRowContext(ctx, "SELECT date FROM published_meetings WHERE year=? AND number=?", date.Year(), p.Number).Scan(&existing)
+	existing, err := queries.GetPublishedMeetingDate(ctx, database.GetPublishedMeetingDateParams{Year: int64(date.Year()), Number: int64(p.Number)})
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if err == nil && existing != p.Date {
 		return conflict
 	}
-	var number int
-	err = tx.QueryRowContext(ctx, "SELECT number FROM published_meetings WHERE date=?", p.Date).Scan(&number)
+	number, err := queries.GetPublishedMeetingNumber(ctx, p.Date)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if err == nil && number != p.Number {
+	if err == nil && number != int64(p.Number) {
 		return conflict
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO published_meetings(year,number,date) VALUES(?,?,?) ON CONFLICT DO NOTHING", date.Year(), p.Number, p.Date); err != nil {
+	if err := queries.InsertPublishedMeeting(ctx, database.InsertPublishedMeetingParams{Year: int64(date.Year()), Number: int64(p.Number), Date: p.Date}); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "UPDATE meeting_publications SET published=1 WHERE id=? AND owner=?", id, owner); err != nil {
+	if err := queries.PublishMeetingPublication(ctx, database.PublishMeetingPublicationParams{ID: id, Owner: owner}); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (s *Store) AllWithError() ([]Meeting, error) {
-	return s.AllContext(context.Background())
-}
-
 func (s *Store) AllContext(ctx context.Context) ([]Meeting, error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	records, err := s.historical(ctx, s.db)
+	records, err := s.historical(ctx, s.queries)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT id,date,number,kind,bytes FROM meeting_publications WHERE published=1 ORDER BY id")
+	rows, err := s.queries.ListPublishedMeetingPublications(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var publications []Publication
-	var sizes []int
-	for rows.Next() {
-		var p Publication
-		var size int
-		if err := rows.Scan(&p.ID, &p.Date, &p.Number, &p.Kind, &size); err != nil {
-			return nil, err
-		}
-		publications = append(publications, p)
-		sizes = append(sizes, size)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
-	for i, p := range publications {
-		p.PublicID, err = publicid.Ensure(ctx, s.db, "publications", p.ID)
+	for _, row := range rows {
+		id, err := publicid.Ensure(ctx, s.db, "publications", row.ID)
 		if err != nil {
 			return nil, err
 		}
-		records = appendPublication(records, p, sizes[i])
+		p := Publication{ID: row.ID, PublicID: id, Date: row.Date, Number: int(row.Number), Kind: row.Kind}
+		records = appendPublication(records, p, int(row.Bytes))
 	}
 	sortMeetings(records)
 	return records, nil
@@ -338,22 +303,7 @@ func (s *Store) AllContext(ctx context.Context) ([]Meeting, error) {
 func (s *Store) CleanupBlobs(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT blob_key FROM meeting_blob_cleanup
-	WHERE NOT EXISTS (SELECT 1 FROM meeting_publications p WHERE p.blob_key=meeting_blob_cleanup.blob_key)
-	ORDER BY attempts,blob_key LIMIT 16`)
-	if err != nil {
-		return err
-	}
-	var keys []string
-	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
-			rows.Close()
-			return err
-		}
-		keys = append(keys, key)
-	}
-	err = errors.Join(rows.Err(), rows.Close())
+	keys, err := s.queries.ListMeetingBlobCleanup(ctx)
 	if err != nil {
 		return err
 	}
@@ -361,12 +311,12 @@ func (s *Store) CleanupBlobs(ctx context.Context) error {
 	for _, key := range keys {
 		if err := s.blobs.Delete(ctx, key); err != nil {
 			failures = errors.Join(failures, err)
-			if _, err := s.db.ExecContext(ctx, "UPDATE meeting_blob_cleanup SET attempts=attempts+1 WHERE blob_key=?", key); err != nil {
+			if err := s.queries.RecordMeetingBlobCleanupFailure(ctx, key); err != nil {
 				return errors.Join(failures, err)
 			}
 			continue
 		}
-		if _, err := s.db.ExecContext(ctx, "DELETE FROM meeting_blob_cleanup WHERE blob_key=?", key); err != nil {
+		if err := s.queries.DeleteMeetingBlobCleanup(ctx, key); err != nil {
 			return err
 		}
 	}

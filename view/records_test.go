@@ -63,13 +63,21 @@ func TestExamsPresentationFormatsCanonicalRecords(t *testing.T) {
 }
 
 func TestAuthorPresentationRespectsVisibility(t *testing.T) {
-	p := Post{ID: "42", AuthorID: 7, AuthorPublicID: "m7Qp2Vx9aK4", AuthorPublic: true}
-	if p.URL() != "/posts/42" || p.AuthorURL() != "" {
-		t.Fatal("public author not linked")
+	renderer, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
 	}
-	p.AuthorPublic = false
-	if p.AuthorURL() != "" {
-		t.Fatal("private author linked")
+	page := contractPage("thread", false)
+	page.Posts.Thread.Author = "Post author"
+	page.Posts.Thread.Replies[0].Author = "Reply author"
+	var out strings.Builder
+	if err := renderer.RenderPage(&out, "thread", page); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Post author", "Reply author"} {
+		if !strings.Contains(out.String(), name) || strings.Contains(out.String(), name+"</a>") {
+			t.Fatalf("expected unlinked byline for %q", name)
+		}
 	}
 }
 

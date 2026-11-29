@@ -65,17 +65,17 @@ func (s *failingStorage) Delete(ctx context.Context, key string) error {
 }
 
 func TestFailedUploadOrCommitRetainsPreviousRevision(t *testing.T) {
+	s, db := examsService(t)
+	base := s.storage.(writableStorage)
+	input := submission(t, db)
+	input.RevisionOf = testPublicID(t, db, "documents", "101")
 	for _, mode := range []string{"storage", "database"} {
 		t.Run(mode, func(t *testing.T) {
-			s, db := examsService(t)
-			storage := &failingStorage{writableStorage: s.storage.(writableStorage)}
+			storage := &failingStorage{writableStorage: base}
 			s.storage = storage
-			input := submission(t, db)
 			if mode == "storage" {
 				storage.failAt = 1
 			} else {
-				input.RevisionOf = testPublicID(t, db, "documents", "101")
-
 				execFixture(t, db, `CREATE TRIGGER fail_archive BEFORE INSERT ON archive BEGIN SELECT RAISE(FAIL,'forced write failure'); END`)
 			}
 			if _, err := s.SaveDraft(t.Context(), 1, input); err == nil {

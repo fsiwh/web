@@ -1,46 +1,29 @@
 package controller
 
 import (
-	"context"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/testobjects"
-	"github.com/fachschaftinformatik/web/model/users"
 )
 
 func TestExamsPaginationKeepsFiltersAndGroupsModules(t *testing.T) {
 	storage := testobjects.New()
 	b, db := identityBrowserWithStorage(t, storage)
-	if _, err := db.Exec(`INSERT INTO programs(id,name) VALUES(1,'Informatik (B. Sc.)'); INSERT INTO program_versions(program_id,name) VALUES(1,2023); INSERT INTO users(id,email,name,password) VALUES(1,'pagination@council.example.invalid','Person','unused')`); err != nil {
-		t.Fatal(err)
-	}
+	fixtureExec(t, db, `INSERT INTO programs(id,name) VALUES(1,'Informatik (B. Sc.)'); INSERT INTO program_versions(program_id,name) VALUES(1,2023); INSERT INTO users(id,email,name,password) VALUES(1,'pagination@council.example.invalid','Person','unused')`)
 	for i := 1; i <= 45; i++ {
-		if _, err := db.Exec(`INSERT INTO modules(id,program_id,name) VALUES(?,1,?)`, i, fmt.Sprintf("Modul %02d", i)); err != nil {
-			t.Fatal(err)
-		}
+		fixtureExec(t, db, `INSERT INTO modules(id,program_id,name) VALUES(?,1,?)`, i, fmt.Sprintf("Modul %02d", i))
 		for j := 0; j < 2; j++ {
 			id := i*10 + j
-			if _, err := db.Exec(`INSERT INTO archive(id,group_id,user_id,module_id,version,exam_date,access_key,mime_type,nbytes,checksum) VALUES(?,?,1,?,2023,'2026-01-01',?,'application/pdf',5,?)`, id, id, i, fmt.Sprint(id), fmt.Sprint(id)); err != nil {
-				t.Fatal(err)
-			}
+			fixtureExec(t, db, `INSERT INTO archive(id,group_id,user_id,module_id,version,exam_date,access_key,mime_type,nbytes,checksum) VALUES(?,?,1,?,2023,'2026-01-01',?,'application/pdf',5,?)`, id, id, i, fmt.Sprint(id), fmt.Sprint(id))
 		}
 	}
-	seedExamPublicIDs(t, db)
-	if _, err := db.Exec(`UPDATE users SET active=1,verified=1 WHERE id=1`); err != nil {
-		t.Fatal(err)
-	}
-	session, err := users.NewService(db, "http://example.org", users.DomainPolicy{}).CreateSession(context.Background(), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	base, _ := url.Parse(b.server.URL)
-	b.client.Jar.SetCookies(base, []*http.Cookie{{Name: sessionCookie, Value: session.ID, Path: "/"}})
-	programID := examPublicID(t, db, "programs", "1")
+	seedPublicRefs(t, db)
+	fixtureExec(t, db, `UPDATE users SET active=1,verified=1 WHERE id=1`)
+	b.signInAs(1)
+	programID := publicRef(t, db, "programs", "1")
 	query := "?degree=bachelor&program=" + programID + "&version=2023&search=Modul"
 	for _, tc := range []struct {
 		page, rows      int
@@ -64,21 +47,8 @@ func TestExamsPaginationKeepsFiltersAndGroupsModules(t *testing.T) {
 			t.Fatal("invalid boundary navigation")
 		}
 	}
-	r, err := http.NewRequest("GET", b.server.URL+"/exams"+query+"&page=2", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.Header.Set("HX-Request", "true")
-	response, err := b.client.Do(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fragment, err := io.ReadAll(response.Body)
-	response.Body.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(fragment), "<!doctype") || !strings.Contains(string(fragment), "Modul 25") || !strings.Contains(string(fragment), "data-document-title") {
+	status, fragment, _ := b.request("GET", "/exams"+query+"&page=2", "", nil, "HX-Request", "true")
+	if status != 200 || strings.Contains(fragment, "<!doctype") || !strings.Contains(fragment, "Modul 25") || !strings.Contains(fragment, "data-document-title") {
 		t.Fatal("fragment lost pagination or title")
 	}
 	for _, page := range []string{"0", "-1", "999", "invalid"} {
@@ -91,9 +61,7 @@ func TestExamsPaginationKeepsFiltersAndGroupsModules(t *testing.T) {
 			t.Fatalf("invalid page %s: got %d want %d", page, status, want)
 		}
 	}
-	if status, _, _ := b.get("/exams/modules/" + examPublicID(t, db, "modules", "1") + "?page=2"); status != http.StatusNotFound {
-		t.Fatalf("out-of-range module page: %d", status)
-	}
+	b.expectGet("/exams/modules/"+publicRef(t, db, "modules", "1")+"?page=2", http.StatusNotFound)
 	status, body, _ := b.get("/exams?search=Modul+01")
 	if status != 200 || !strings.Contains(body, "1 Modul gefunden") || strings.Contains(body, `class="govuk-pagination"`) {
 		t.Fatal("single-result search has pagination")

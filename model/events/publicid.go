@@ -4,24 +4,24 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/fachschaftinformatik/web/internal/publicid"
 	"strconv"
+
+	"github.com/fachschaftinformatik/web/internal/publicid"
 )
 
-type registryDB interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}
-
-func resolve(ctx context.Context, db registryDB, namespace, ref string) (string, error) {
-	if !publicid.Valid(ref) {
-		return "", ErrNotFound
-	}
+func resolve(ctx context.Context, db publicid.Querier, namespace, ref string) (int64, error) {
 	internal, err := publicid.Resolve(ctx, db, namespace, ref)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
+		return 0, ErrNotFound
 	}
-	return internal, err
+	if err != nil {
+		return 0, err
+	}
+	id, err := strconv.ParseInt(internal, 10, 64)
+	if err != nil {
+		return 0, ErrNotFound
+	}
+	return id, nil
 }
 
 func (s *Service) references(ctx context.Context, e *Event) error {

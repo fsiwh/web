@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"slices"
 	"strings"
+
+	"github.com/fachschaftinformatik/web/internal/database"
 )
 
 const PerPage = 20
@@ -31,16 +33,26 @@ type Filter struct {
 	Query, Event, Outcome string
 }
 
-const accountJoins = ` FROM audit_events e
-	LEFT JOIN users a ON a.id=e.actor_user_id AND a.deleted_at IS NULL
-	LEFT JOIN public_ids ap ON ap.namespace='users' AND ap.record_id=CAST(a.id AS TEXT) AND ap.retired=0
-	LEFT JOIN users u ON u.id=e.user_id AND u.deleted_at IS NULL
-	LEFT JOIN public_ids up ON up.namespace='users' AND up.record_id=CAST(u.id AS TEXT) AND up.retired=0 `
+func (p *Page) addOptions(event, outcome string) {
+	if !slices.Contains(p.Events, event) {
+		p.Events = append(p.Events, event)
+	}
+	if !slices.Contains(p.Outcomes, outcome) {
+		p.Outcomes = append(p.Outcomes, outcome)
+	}
+}
 
-const filterWhere = ` WHERE (?='' OR e.event=?) AND (?='' OR e.outcome=?)
-	AND (?='' OR instr(lower(e.event),?)>0
-	OR instr(lower(coalesce(a.name,'')),?)>0 OR instr(lower(coalesce(a.email,'')),?)>0
-	OR instr(lower(coalesce(u.name,'')),?)>0 OR instr(lower(coalesce(u.email,'')),?)>0) `
+func (p *Page) setFilter(filter Filter) {
+	slices.Sort(p.Outcomes)
+	filter.Query = strings.TrimSpace(filter.Query)
+	if !slices.Contains(p.Events, filter.Event) {
+		filter.Event = ""
+	}
+	if !slices.Contains(p.Outcomes, filter.Outcome) {
+		filter.Outcome = ""
+	}
+	p.Filter = filter
+}
 
 func (s *Store) List(ctx context.Context, filter Filter, number int) (Page, error) {
 	var page Page
@@ -52,65 +64,32 @@ func (s *Store) List(ctx context.Context, filter Filter, number int) (Page, erro
 		return page, err
 	}
 	defer tx.Rollback()
-	options, err := tx.QueryContext(ctx, "SELECT DISTINCT event,outcome FROM audit_events ORDER BY event,outcome")
+	q := database.New(tx)
+	options, err := q.ListAuditOptions(ctx)
 	if err != nil {
 		return page, err
 	}
-	for options.Next() {
-		var event, outcome string
-		if err := options.Scan(&event, &outcome); err != nil {
-			options.Close()
-			return page, err
-		}
-		if !slices.Contains(page.Events, event) {
-			page.Events = append(page.Events, event)
-		}
-		if !slices.Contains(page.Outcomes, outcome) {
-			page.Outcomes = append(page.Outcomes, outcome)
-		}
+	for _, option := range options {
+		page.addOptions(option.Event, option.Outcome)
 	}
-	err = options.Err()
-	options.Close()
+	page.setFilter(filter)
+	f := page.Filter
+	query := strings.ToLower(f.Query)
+	total, err := q.CountAuditEntries(ctx, database.CountAuditEntriesParams{EventFilter: f.Event, OutcomeFilter: f.Outcome, Search: query})
 	if err != nil {
 		return page, err
 	}
-	slices.Sort(page.Outcomes)
-	filter.Query = strings.TrimSpace(filter.Query)
-	if !slices.Contains(page.Events, filter.Event) {
-		filter.Event = ""
-	}
-	if !slices.Contains(page.Outcomes, filter.Outcome) {
-		filter.Outcome = ""
-	}
-	page.Filter = filter
-	query := strings.ToLower(filter.Query)
-	args := []any{filter.Event, filter.Event, filter.Outcome, filter.Outcome, query, query, query, query, query, query}
-	if err := tx.QueryRowContext(ctx, "SELECT count(*)"+accountJoins+filterWhere, args...).Scan(&page.Total); err != nil {
-		return page, err
-	}
+	page.Total = int(total)
 	if number > max(1, (page.Total+PerPage-1)/PerPage) {
 		return page, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT e.occurred_at,e.event,e.outcome,
-		coalesce(e.actor_user_id,0),coalesce(a.name,''),coalesce(ap.public_id,''),
-		coalesce(e.user_id,0),coalesce(u.name,''),coalesce(up.public_id,'')
-		`+accountJoins+filterWhere+`ORDER BY e.occurred_at DESC,e.id DESC LIMIT ? OFFSET ?`, append(args, PerPage, (number-1)*PerPage)...)
+	rows, err := q.ListAuditEntries(ctx, database.ListAuditEntriesParams{EventFilter: f.Event, OutcomeFilter: f.Outcome, Search: query, PageSize: PerPage, PageOffset: int64(number-1) * PerPage})
 	if err != nil {
 		return page, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var e Entry
-		if err := rows.Scan(&e.OccurredAt, &e.Event, &e.Outcome, &e.Actor.ID, &e.Actor.Name, &e.Actor.PublicID, &e.User.ID, &e.User.Name, &e.User.PublicID); err != nil {
-			return page, err
-		}
-		page.Entries = append(page.Entries, e)
-	}
-	if err := rows.Err(); err != nil {
-		return page, err
-	}
-	if err := rows.Close(); err != nil {
-		return page, err
+	for _, row := range rows {
+		page.Entries = append(page.Entries, Entry{OccurredAt: row.OccurredAt, Event: row.Event, Outcome: row.Outcome,
+			Actor: Account{row.ActorID, row.ActorName, row.ActorPublicID}, User: Account{row.UserID, row.UserName, row.UserPublicID}})
 	}
 	return page, tx.Commit()
 }

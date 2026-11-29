@@ -10,11 +10,9 @@ import (
 
 func TestExamsResponses(t *testing.T) {
 	handler, db := testApplication(t)
-	seedPublicContent(t, db)
+	seedExamCatalogue(t, db)
 	session, err := handler.identity.CreateSession(context.Background(), 900)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	program := publicRef(t, db, "programs", "1")
 	for _, tc := range []struct {
 		name, path              string

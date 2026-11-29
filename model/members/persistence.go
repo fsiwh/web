@@ -27,77 +27,45 @@ func (s *Store) Refresh(ctx context.Context) error {
 }
 
 func (s *Store) refresh(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,COALESCE(NULLIF(public_name,''),name),public_email,email,verified=1,role FROM users WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE,id`)
+	q := database.New(s.db)
+	rows, err := q.ListMembers(ctx)
 	if err != nil {
 		return err
 	}
 	var records []Member
-	for rows.Next() {
-		var p Member
-		if err := rows.Scan(&p.UserID, &p.Name, &p.Email, &p.AccountEmail, &p.Confirmed, &p.AccessRole); err != nil {
-			rows.Close()
-			return err
-		}
-		p.ID = strconv.FormatInt(p.UserID, 10)
-		records = append(records, p)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for i := range records {
-		records[i].PublicID, err = publicid.Ensure(ctx, s.db, "users", records[i].ID)
+	for _, row := range rows {
+		id := strconv.FormatInt(row.ID, 10)
+		ref, err := publicid.Ensure(ctx, s.db, "users", id)
 		if err != nil {
 			return err
 		}
-		records[i].UserPublicID = records[i].PublicID
+		records = append(records, Member{ID: id, PublicID: ref, UserID: row.ID, UserPublicID: ref,
+			Name: row.DisplayName, Email: row.PublicEmail, AccountEmail: row.Email, Confirmed: row.Verified == 1, AccessRole: row.Role})
 	}
-	rows, err = s.db.QueryContext(ctx, `SELECT f.id,f.group_name,f.title,f.email,f.organization_id,o.name FROM functions f JOIN organizations o ON o.id=f.organization_id ORDER BY f.position,f.id`)
+	roleRows, err := q.ListMemberRoles(ctx)
 	if err != nil {
 		return err
 	}
 	var roles []MemberRole
-	for rows.Next() {
-		var r MemberRole
-		if err := rows.Scan(&r.ID, &r.Group, &r.Title, &r.Email, &r.OrganizationID, &r.Organization); err != nil {
-			rows.Close()
-			return err
-		}
-		roles = append(roles, r)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for i := range roles {
-		roles[i].PublicID, err = publicid.Ensure(ctx, s.db, "roles", roles[i].ID)
+	positions := make(map[string]int, len(roleRows))
+	for _, row := range roleRows {
+		ref, err := publicid.Ensure(ctx, s.db, "roles", row.ID)
 		if err != nil {
 			return err
 		}
+		positions[row.ID] = len(roles)
+		roles = append(roles, MemberRole{ID: row.ID, PublicID: ref, Group: row.GroupName, Title: row.Title,
+			Email: row.Email, OrganizationID: row.OrganizationID, Organization: row.Organization})
 	}
-	rows, err = s.db.QueryContext(ctx, `SELECT function_id,CAST(user_id AS TEXT) FROM user_functions ORDER BY position,user_id`)
+	assignments, err := q.ListFunctionAssignments(ctx)
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		var roleID, userID string
-		if err := rows.Scan(&roleID, &userID); err != nil {
-			rows.Close()
-			return err
-		}
-		for i := range roles {
-			if roles[i].ID == roleID {
-				roles[i].MemberIDs = append(roles[i].MemberIDs, userID)
-			}
+	for _, assignment := range assignments {
+		if i, ok := positions[assignment.FunctionID]; ok {
+			roles[i].MemberIDs = append(roles[i].MemberIDs, strconv.FormatInt(assignment.UserID, 10))
 		}
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
 	s.members, s.roles = records, roles
 	return nil
 }
@@ -181,35 +149,15 @@ func (s *Store) inviteAccount(ctx context.Context, identity *users.Service, name
 }
 
 func (s *Store) saveLinked(ctx context.Context, p Member) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE users SET name=?,public_email=? WHERE id=? AND deleted_at IS NULL`, p.Name, p.Email, p.UserID)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
+	count, err := database.New(s.db).SaveMemberRecord(ctx, database.SaveMemberRecordParams{ID: p.UserID, Name: p.Name, Email: p.Email})
 	if err == nil && count != 1 {
 		return sql.ErrNoRows
 	}
 	return err
 }
 
-type Organization struct {
-	ID   int64
-	Name string
-}
+type Organization = database.Organizations
 
 func (s *Store) Organizations(ctx context.Context) ([]Organization, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name FROM organizations ORDER BY name,id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var result []Organization
-	for rows.Next() {
-		var o Organization
-		if err := rows.Scan(&o.ID, &o.Name); err != nil {
-			return nil, err
-		}
-		result = append(result, o)
-	}
-	return result, rows.Err()
+	return database.New(s.db).ListMemberOrganizations(ctx)
 }

@@ -9,15 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/fachschaftinformatik/web/internal/datetime"
 	"log/slog"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/database"
+	"github.com/fachschaftinformatik/web/internal/datetime"
 	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/internal/urls"
 )
@@ -82,24 +81,24 @@ func (s *Service) CreateLoginSession(ctx context.Context, userID int64, remember
 		return nil, err
 	}
 	expires := time.Now().UTC().Add(8 * time.Hour)
-	var user any
-	var idle any
-	var role string
+	params := database.CreateWebSessionParams{ID: digest(value)}
 	if userID != 0 {
-		user = userID
-		if err := s.db.QueryRowContext(ctx, "SELECT role FROM users WHERE id=? AND deleted_at IS NULL", userID).Scan(&role); err != nil {
+		role, err := s.queries.GetAccountLoginRole(ctx, userID)
+		if err != nil {
 			return nil, err
 		}
-		remember = remember && role == "user"
-		if remember {
+		params.UserID = &userID
+		params.LoginRole = role
+		if remember && role == "user" {
+			params.Remembered = 1
 			expires = time.Now().UTC().Add(14 * 24 * time.Hour)
 		} else {
-			idle = datetime.FormatUTC(time.Now().UTC().Add(SessionIdleTimeout))
+			idle := datetime.FormatUTC(time.Now().UTC().Add(SessionIdleTimeout))
+			params.IdleExpiresAt = &idle
 		}
-	} else {
-		remember = false
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO web_sessions (id,user_id,expires_at,idle_expires_at,remembered,login_role) VALUES (?,?,?,?,?,?)`, digest(value), user, datetime.FormatUTC(expires), idle, remember, role); err != nil {
+	params.ExpiresAt = datetime.FormatUTC(expires)
+	if err := s.queries.CreateWebSession(ctx, params); err != nil {
 		return nil, err
 	}
 	result, err := s.Session(ctx, value)
@@ -113,26 +112,27 @@ func (s *Service) Session(ctx context.Context, value string) (*Session, error) {
 	if len(value) != 64 {
 		return nil, nil
 	}
-	var userID sql.NullInt64
-	var role, expiry, loginRole string
-	var idle sql.NullString
-	var remembered bool
-	var active, verified int
-	err := s.db.QueryRowContext(ctx, `SELECT ws.user_id, ws.expires_at, COALESCE(u.role,''), COALESCE(u.active,0), COALESCE(u.verified,0),ws.idle_expires_at,ws.remembered,ws.login_role FROM web_sessions ws LEFT JOIN users u ON u.id=ws.user_id AND u.deleted_at IS NULL WHERE ws.id=?`, digest(value)).Scan(&userID, &expiry, &role, &active, &verified, &idle, &remembered, &loginRole)
+	row, err := s.queries.GetWebSession(ctx, digest(value))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	expires, err := time.Parse(time.RFC3339, expiry)
+	expires, err := time.Parse(time.RFC3339, row.ExpiresAt)
 	var idleExpiry time.Time
-	if idle.Valid {
-		idleExpiry, _ = time.Parse(time.RFC3339, idle.String)
+	if row.IdleExpiresAt != nil {
+		idleExpiry, _ = time.Parse(time.RFC3339, *row.IdleExpiresAt)
 	}
-	idleExpired := idle.Valid && (idleExpiry.IsZero() || !time.Now().Before(idleExpiry))
-	roleChanged := userID.Valid && ((role == "admin" && loginRole != "admin") || (role == "editor" && loginRole != "admin" && loginRole != "editor"))
-	if err != nil || !time.Now().Before(expires) || idleExpired || roleChanged || userID.Valid && (active != 1 || verified != 1 || role == "") {
+	var userID int64
+	if row.UserID != nil {
+		userID = *row.UserID
+	}
+	authenticated := row.UserID != nil
+	idleExpired := row.IdleExpiresAt != nil && (idleExpiry.IsZero() || !time.Now().Before(idleExpiry))
+	role, loginRole := row.Role, row.LoginRole
+	roleChanged := authenticated && ((role == "admin" && loginRole != "admin") || (role == "editor" && loginRole != "admin" && loginRole != "editor"))
+	if err != nil || !time.Now().Before(expires) || idleExpired || roleChanged || authenticated && (row.Active != 1 || row.Verified != 1 || role == "") {
 		if err := s.DeleteSession(ctx, value); err != nil {
 			return nil, err
 		}
@@ -144,15 +144,14 @@ func (s *Service) Session(ctx context.Context, value string) (*Session, error) {
 		} else if idleExpired {
 			event, reason = "session.expired", "inactive"
 		}
-		audit.Audit(ctx, event, reason, userID.Int64)
+		audit.Audit(ctx, event, reason, userID)
 		return nil, nil
 	}
-	return &Session{ID: value, CSRF: digest("csrf:" + value), UserID: userID.Int64, Role: role, Authenticated: userID.Valid, Expires: expires, IdleExpires: idleExpiry, Remembered: remembered}, nil
+	return &Session{ID: value, CSRF: digest("csrf:" + value), UserID: userID, Role: role, Authenticated: authenticated, Expires: expires, IdleExpires: idleExpiry, Remembered: row.Remembered == 1}, nil
 }
 
 func (s *Service) DeleteSession(ctx context.Context, value string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM web_sessions WHERE id=?`, digest(value))
-	return err
+	return s.queries.DeleteWebSession(ctx, digest(value))
 }
 
 func (s *Service) Login(ctx context.Context, email, password string) (int64, error) {
@@ -186,52 +185,32 @@ func (s *Service) Login(ctx context.Context, email, password string) (int64, err
 }
 
 func (s *Service) Directory(ctx context.Context) (*Directory, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT u.id,u.name,lower(u.email),u.role,COALESCE(p.name,''),COALESCE(pq.degree,''),u.active=1,u.verified=1,u.invitation_pending=1 FROM users u LEFT JOIN programs p ON p.id=u.program_id LEFT JOIN program_qualifications pq ON pq.legacy_program_id=p.id WHERE u.deleted_at IS NULL ORDER BY u.name COLLATE NOCASE,u.id`)
+	rows, err := s.queries.ListAccountDirectory(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var records []User
-	for rows.Next() {
-		var user User
-		if err := rows.Scan(&user.ID, &user.Name, &user.Email, &user.Role, &user.Program, &user.Degree, &user.Active, &user.Verified, &user.InvitationPending); err != nil {
-			return nil, err
-		}
-		records = append(records, user)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
-	for i := range records {
-		records[i].PublicID, err = publicid.Ensure(ctx, s.db, "users", strconv.FormatInt(records[i].ID, 10))
+	records := make([]User, len(rows))
+	for i, row := range rows {
+		id, err := s.PublicID(ctx, row.ID)
 		if err != nil {
 			return nil, err
 		}
+		records[i] = User{ID: row.ID, PublicID: id, Name: row.Name, Email: row.Email, Role: row.Role,
+			Program: row.Program, Degree: row.Degree, Active: row.Active == 1, Verified: row.Verified == 1, InvitationPending: row.InvitationPending == 1}
 	}
 	return NewDirectory(records), nil
 }
 
 func (s *Service) Programs(ctx context.Context) ([]Program, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT pub.public_id,sp.name
-		FROM study_programs sp
-		JOIN program_qualifications pq ON pq.study_program_id=sp.id
-		JOIN programs p ON p.id=pq.legacy_program_id AND p.deleted_at IS NULL
-		JOIN public_ids pub ON pub.namespace='study_programs' AND pub.record_id=CAST(sp.id AS TEXT) AND pub.retired=0
-		ORDER BY sp.name COLLATE NOCASE,sp.id`)
+	rows, err := s.queries.ListAccountStudyPrograms(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var result []Program
-	for rows.Next() {
-		var p Program
-		if err := rows.Scan(&p.ID, &p.Name); err != nil {
-			return nil, err
-		}
-		result = append(result, p)
+	for _, row := range rows {
+		result = append(result, Program{ID: row.PublicID, Name: row.Name})
 	}
-	return result, rows.Err()
+	return result, nil
 }
 
 func (s *Service) RegistrationQualification(ctx context.Context, programID, degree string) (*int64, error) {
@@ -241,12 +220,7 @@ func (s *Service) RegistrationQualification(ctx context.Context, programID, degr
 	if !publicid.Valid(programID) || degree != "bachelor" && degree != "master" {
 		return nil, ErrQualification
 	}
-	var id int64
-	err := s.db.QueryRowContext(ctx, `SELECT p.id FROM public_ids pub
-		JOIN program_qualifications pq ON CAST(pq.study_program_id AS TEXT)=pub.record_id
-		JOIN programs p ON p.id=pq.legacy_program_id AND p.deleted_at IS NULL
-		WHERE pub.namespace='study_programs' AND pub.public_id=? AND pub.retired=0 AND lower(pq.degree)=?
-		ORDER BY p.id LIMIT 1`, programID, degree).Scan(&id)
+	id, err := s.queries.GetAccountQualification(ctx, database.GetAccountQualificationParams{PublicID: programID, Degree: degree})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrQualification
 	}
@@ -258,23 +232,7 @@ var ErrQualification = errors.New("Wähle einen gültigen Studiengang und Abschl
 var ErrProgramVersion = errors.New("Wähle eine gültige Prüfungsordnung für deinen Studiengang und Abschluss aus.")
 
 func (s *Service) ProgramVersions(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT pv.name FROM program_versions pv
-		JOIN programs p ON p.id=pv.program_id AND p.deleted_at IS NULL
-		JOIN program_qualifications pq ON pq.legacy_program_id=p.id
-		ORDER BY pv.name DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var versions []string
-	for rows.Next() {
-		var version string
-		if err := rows.Scan(&version); err != nil {
-			return nil, err
-		}
-		versions = append(versions, version)
-	}
-	return versions, rows.Err()
+	return s.queries.ListAccountProgramVersions(ctx)
 }
 
 func (s *Service) RegistrationVersion(ctx context.Context, programID, degree, version string) error {
@@ -288,8 +246,8 @@ func (s *Service) RegistrationVersion(ctx context.Context, programID, degree, ve
 	if program == nil {
 		return ErrProgramVersion
 	}
-	var exists bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM program_versions WHERE program_id=? AND name=?)`, *program, version).Scan(&exists); err != nil {
+	exists, err := s.queries.HasAccountProgramVersion(ctx, database.HasAccountProgramVersionParams{ProgramID: *program, Name: version})
+	if err != nil {
 		return err
 	}
 	if !exists {
@@ -319,11 +277,12 @@ func (s *Service) Register(ctx context.Context, name, email, password, programID
 		return err
 	}
 	defer tx.Rollback()
-	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE lower(email)=lower(?)`, strings.TrimSpace(email)).Scan(&count); err != nil {
+	q := s.queries.WithTx(tx)
+	taken, err := q.AccountEmailInUse(ctx, strings.TrimSpace(email))
+	if err != nil {
 		return err
 	}
-	if count != 0 {
+	if taken {
 		if err := tx.Rollback(); err != nil {
 			return err
 		}
@@ -338,7 +297,7 @@ func (s *Service) Register(ctx context.Context, name, email, password, programID
 		programs, _ := json.Marshal([]string{programID})
 		degrees, _ := json.Marshal([]string{degree})
 		versions, _ := json.Marshal([]string{version})
-		if _, err := tx.ExecContext(ctx, `INSERT INTO user_archive_preferences(user_id,programs,degrees,versions) VALUES(?,?,?,?)`, user.ID, string(programs), string(degrees), string(versions)); err != nil {
+		if err := q.InsertAccountArchivePreferences(ctx, database.InsertAccountArchivePreferencesParams{UserID: user.ID, Programs: string(programs), Degrees: string(degrees), Versions: string(versions)}); err != nil {
 			return err
 		}
 	}
@@ -369,15 +328,14 @@ func (s *Service) queueLink(ctx context.Context, tx *sql.Tx, userID int64, email
 	if kind == "verify" {
 		duration = 24 * time.Hour
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO user_tokens (id,user_id,kind,expires_at) VALUES (?,?,?,?) ON CONFLICT(user_id,kind) DO UPDATE SET id=excluded.id,expires_at=excluded.expires_at`, digest(value), userID, kind, datetime.FormatUTC(time.Now().Add(duration)))
-	if err != nil {
+	q := s.queries.WithTx(tx)
+	if err := q.UpsertAccountToken(ctx, database.UpsertAccountTokenParams{ID: digest(value), UserID: userID, Kind: kind, ExpiresAt: datetime.FormatUTC(time.Now().Add(duration))}); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM mail_outbox WHERE user_id=? AND kind=?`, userID, kind); err != nil {
+	if err := q.DeleteUserAccountLinkMailByKind(ctx, database.DeleteUserAccountLinkMailByKindParams{UserID: userID, Kind: kind}); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO mail_outbox (user_id,kind,recipient,name,link) VALUES (?,?,?,?,?)`, userID, kind, email, name, s.baseURL+path+"?token="+url.QueryEscape(value))
-	return err
+	return q.InsertAccountLinkMail(ctx, database.InsertAccountLinkMailParams{UserID: userID, Kind: kind, Recipient: email, Name: name, Link: s.baseURL + path + "?token=" + url.QueryEscape(value)})
 }
 
 func (s *Service) RequestReset(ctx context.Context, email string) error {
@@ -422,8 +380,8 @@ func (s *Service) ConsumeToken(ctx context.Context, value, kind, password string
 	}
 	var hash string
 	if kind == "reset" {
-		var valid bool
-		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM user_tokens t JOIN users u ON u.id=t.user_id WHERE t.id=? AND t.kind='reset' AND t.expires_at>? AND u.deleted_at IS NULL)`, digest(value), datetime.FormatUTC(time.Now())).Scan(&valid); err != nil {
+		valid, err := s.queries.HasAccountResetToken(ctx, database.HasAccountResetTokenParams{ID: digest(value), Now: datetime.FormatUTC(time.Now())})
+		if err != nil {
 			return err
 		}
 		if !valid {
@@ -434,7 +392,6 @@ func (s *Service) ConsumeToken(ctx context.Context, value, kind, password string
 		if message != "" {
 			return errors.New(message)
 		}
-		var err error
 		hash, err = HashPassword(password)
 		if err != nil {
 			return err
@@ -445,25 +402,27 @@ func (s *Service) ConsumeToken(ctx context.Context, value, kind, password string
 		return err
 	}
 	defer tx.Rollback()
-	var userID int64
+	q := s.queries.WithTx(tx)
+	tokenID := digest(value)
 	var replacement, previous string
-	if _, err := tx.ExecContext(ctx, "UPDATE user_tokens SET id=id WHERE id=?", digest(value)); err != nil {
+	if err := q.LockAccountTokenForWrite(ctx, tokenID); err != nil {
 		return err
 	}
 	if kind == "verify" {
-		err := tx.QueryRowContext(ctx, `SELECT c.email,c.previous_email FROM account_email_changes c JOIN users u ON u.id=c.user_id WHERE c.token_id=? AND u.active=1 AND u.verified=1 AND u.deleted_at IS NULL AND lower(u.email)=lower(c.previous_email)`, digest(value)).Scan(&replacement, &previous)
+		change, err := q.GetPendingAccountEmailChange(ctx, tokenID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		var pending bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM account_email_changes WHERE token_id=?)`, digest(value)).Scan(&pending); err != nil {
+		replacement, previous = change.Email, change.PreviousEmail
+		pending, err := q.HasPendingAccountEmailChange(ctx, tokenID)
+		if err != nil {
 			return err
 		}
 		if pending && (replacement == "" || s.EmailError(replacement) != "") {
 			return ErrToken
 		}
 	}
-	err = tx.QueryRowContext(ctx, `DELETE FROM user_tokens WHERE id=? AND kind=? AND expires_at>? AND user_id IN (SELECT id FROM users WHERE deleted_at IS NULL AND (?<>'verify' OR invitation_pending=0)) RETURNING user_id`, digest(value), kind, datetime.FormatUTC(time.Now()), kind).Scan(&userID)
+	userID, err := q.ConsumeAccountToken(ctx, database.ConsumeAccountTokenParams{ID: tokenID, Kind: kind, Now: datetime.FormatUTC(time.Now())})
 	if errors.Is(err, sql.ErrNoRows) {
 		if err := tx.Rollback(); err != nil {
 			return err
@@ -475,41 +434,41 @@ func (s *Service) ConsumeToken(ctx context.Context, value, kind, password string
 		return err
 	}
 	if replacement != "" {
-		var taken bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE lower(email)=lower(?) AND id<>?)`, replacement, userID).Scan(&taken); err != nil {
-			return err
+		taken, lookupErr := q.OtherAccountEmailInUse(ctx, database.OtherAccountEmailInUseParams{Email: replacement, UserID: userID})
+		if lookupErr != nil {
+			return lookupErr
 		}
 		if taken {
 			return ErrEmailExists
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE users SET email=?,password_reset_token=NULL,password_reset_expires=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=? AND lower(email)=lower(?)`, replacement, userID, previous)
+		err = q.ApplyAccountEmailChange(ctx, database.ApplyAccountEmailChangeParams{Email: replacement, UserID: userID, PreviousEmail: previous})
 		if err == nil {
-			err = revokeAccountLinks(ctx, tx, userID)
+			err = revokeAccountLinks(ctx, q, userID)
 		}
 		if err == nil {
-			err = queueAccountChange(ctx, tx, userID, "email_changed", previous)
+			err = queueAccountChange(ctx, q, userID, "email_changed", previous)
 		}
 	} else if kind == "verify" {
-		_, err = database.New(tx).VerifyUser(ctx, userID)
+		_, err = q.VerifyUser(ctx, userID)
 	} else {
-		_, err = database.New(tx).UpdateUserPassword(ctx, database.UpdateUserPasswordParams{ID: userID, Password: hash})
+		_, err = q.UpdateUserPassword(ctx, database.UpdateUserPasswordParams{ID: userID, Password: hash})
 		if err == nil {
-			_, err = tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE user_id=?`, userID)
+			err = q.DeleteUserWebSessions(ctx, &userID)
 		}
 		if err == nil {
-			err = database.New(tx).DeleteUserSessions(ctx, userID)
+			err = q.DeleteUserSessions(ctx, userID)
 		}
 		if err == nil {
-			err = revokeAccountLinks(ctx, tx, userID)
+			err = revokeAccountLinks(ctx, q, userID)
 		}
 		if err == nil {
-			err = queueAccountChange(ctx, tx, userID, "password_changed", "")
+			err = queueAccountChange(ctx, q, userID, "password_changed", "")
 		}
 	}
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM mail_outbox WHERE user_id=? AND kind=?`, userID, kind); err != nil {
+	if err := q.DeleteUserAccountLinkMailByKind(ctx, database.DeleteUserAccountLinkMailByKindParams{UserID: userID, Kind: kind}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -536,26 +495,7 @@ func (s *Service) DeliverMail(ctx context.Context, mailer Mailer) error {
 	if err := s.PurgeExpired(ctx); err != nil {
 		return err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,user_id,kind,recipient,name,link FROM mail_outbox
-		UNION ALL SELECT id,user_id,kind,recipient,name,'' FROM account_change_mail ORDER BY id LIMIT 20`)
-	if err != nil {
-		return err
-	}
-	type message struct {
-		id, userID           int64
-		kind, to, name, link string
-	}
-	var pending []message
-	for rows.Next() {
-		var m message
-		if err := rows.Scan(&m.id, &m.userID, &m.kind, &m.to, &m.name, &m.link); err != nil {
-			rows.Close()
-			return err
-		}
-		pending = append(pending, m)
-	}
-	err = rows.Err()
-	rows.Close()
+	pending, err := s.queries.ListPendingAccountMail(ctx)
 	if err != nil {
 		return err
 	}
@@ -564,27 +504,28 @@ func (s *Service) DeliverMail(ctx context.Context, mailer Mailer) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		change := m.kind == "password_changed" || m.kind == "email_changed"
+		change := m.Kind == "password_changed" || m.Kind == "email_changed"
 		if change {
-			err = mailer.SendAccountChangedEmail(m.to, m.name, m.kind)
-		} else if m.kind == "verify" {
-			err = mailer.SendVerificationEmail(m.to, m.name, m.link)
+			err = mailer.SendAccountChangedEmail(m.Recipient, m.Name, m.Kind)
+		} else if m.Kind == "verify" {
+			err = mailer.SendVerificationEmail(m.Recipient, m.Name, m.Link)
 		} else {
-			err = mailer.SendPasswordResetEmail(m.to, m.name, m.link)
+			err = mailer.SendPasswordResetEmail(m.Recipient, m.Name, m.Link)
 		}
 		if err != nil {
-			audit.Audit(ctx, "account.mail", "smtp_failed", m.userID, slog.Int64("mail_id", m.id), slog.String("kind", m.kind))
+			audit.Audit(ctx, "account.mail", "smtp_failed", m.UserID, slog.Int64("mail_id", m.ID), slog.String("kind", m.Kind))
 			failures = append(failures, fmt.Errorf("deliver queued mail: %w", err))
 			continue
 		}
-		statement := `DELETE FROM mail_outbox WHERE id=?`
 		if change {
-			statement = `DELETE FROM account_change_mail WHERE id=?`
+			err = s.queries.DeleteAccountChangeMail(ctx, m.ID)
+		} else {
+			err = s.queries.DeleteAccountLinkMail(ctx, m.ID)
 		}
-		if _, err = s.db.ExecContext(ctx, statement, m.id); err != nil {
+		if err != nil {
 			return err
 		}
-		audit.Audit(ctx, "account.mail", "smtp_accepted", m.userID, slog.Int64("mail_id", m.id), slog.String("kind", m.kind))
+		audit.Audit(ctx, "account.mail", "smtp_accepted", m.UserID, slog.Int64("mail_id", m.ID), slog.String("kind", m.Kind))
 	}
 	return errors.Join(failures...)
 }
@@ -596,27 +537,24 @@ func (s *Service) PurgeExpired(ctx context.Context) error {
 	}
 	defer tx.Rollback()
 	now := datetime.FormatUTC(time.Now())
-	rows, err := tx.QueryContext(ctx, `DELETE FROM web_sessions WHERE expires_at<=? OR idle_expires_at<=? RETURNING user_id`, now, now)
+	q := s.queries.WithTx(tx)
+	sessions, err := q.PurgeExpiredWebSessions(ctx, now)
 	if err != nil {
 		return err
 	}
 	expired := map[int64]int64{}
-	for rows.Next() {
-		var userID sql.NullInt64
-		if err := rows.Scan(&userID); err != nil {
-			rows.Close()
-			return err
+	for _, userID := range sessions {
+		if userID == nil {
+			expired[0]++
+		} else {
+			expired[*userID]++
 		}
-		expired[userID.Int64]++
 	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
-	}
-	tokens, err := tx.ExecContext(ctx, `DELETE FROM user_tokens WHERE expires_at<=?`, now)
+	tokens, err := q.PurgeExpiredAccountTokens(ctx, now)
 	if err != nil {
 		return err
 	}
-	mail, err := tx.ExecContext(ctx, `DELETE FROM mail_outbox WHERE NOT EXISTS (SELECT 1 FROM user_tokens t JOIN users u ON u.id=t.user_id WHERE t.user_id=mail_outbox.user_id AND t.kind=mail_outbox.kind AND u.deleted_at IS NULL)`)
+	mail, err := q.PurgeRevokedAccountLinkMail(ctx)
 	if err != nil {
 		return err
 	}

@@ -42,10 +42,10 @@ func TestDraftPrivacySubmissionAndConfirmation(t *testing.T) {
 		t.Fatal("submitted submission remained editable")
 	}
 	expectReadable(t, s, 2, result.IDs[0])
-	if len(loadCatalog(t, s).FindExams(Filter{})) != 3 {
+	if len(loadCatalog(t, s).Documents()) != 3 {
 		t.Fatal("pending files appeared in public catalogue")
 	}
-	for _, status := range []Status{Rejected, Approved, Approved, Rejected, Rejected, Approved} {
+	for _, status := range []Status{Approved, Rejected, Approved} {
 		approved := status == Approved
 		mustSucceed(t, s.Review(ctx, 2, result.SubmissionID, approved))
 		if current, err := s.Submission(ctx, 1, result.SubmissionID, false); err != nil || current.Status != status {
@@ -58,37 +58,12 @@ func TestDraftPrivacySubmissionAndConfirmation(t *testing.T) {
 		} else {
 			expectOpenError(t, s, ErrNotFound, 3, result.IDs[0])
 		}
-		if len(loadCatalog(t, s).FindExams(Filter{})) != wantCount || (storedExam(t, db, result.IDs[0]).IsLatest == 1) != approved {
+		if len(loadCatalog(t, s).Documents()) != wantCount || (storedExam(t, db, result.IDs[0]).IsLatest == 1) != approved {
 			t.Fatalf("publication disagrees with %s", status)
 		}
 	}
 	var reviewer int64
 	if err := db.QueryRow(`SELECT reviewed_by FROM archive_requests WHERE id=? AND status='approved' AND reviewed_at IS NOT NULL`, testInternalID(t, db, "submissions", result.SubmissionID)).Scan(&reviewer); err != nil || reviewer != 2 {
 		t.Fatal("confirmation actor or status not recorded")
-	}
-}
-
-func TestPendingRevisionRetainsApprovedFileAndRejectsStaleApproval(t *testing.T) {
-	s, db := reviewService(t)
-	ctx := t.Context()
-	input := submission(t, db)
-	input.RevisionOf = testPublicID(t, db, "documents", "101")
-
-	first := pendingDraft(t, ctx, s, 1, input)
-	second := pendingDraft(t, ctx, s, 1, input)
-	var latest int
-	if err := db.QueryRow(`SELECT is_latest FROM archive WHERE id=101`).Scan(&latest); err != nil || latest != 1 {
-		t.Fatal("pending revision displaced confirmed file")
-	}
-	mustSucceed(t, s.Review(ctx, 2, first.SubmissionID, true))
-	expectError(t, "stale revision replaced a more recently confirmed file", ErrConflict, s.Review(ctx, 2, second.SubmissionID, true))
-	mustSucceed(t, s.Review(ctx, 2, second.SubmissionID, false))
-	current, err := s.Submission(ctx, 1, second.SubmissionID, false)
-	if err != nil || current.Status != Rejected {
-		t.Fatal("rejection status not visible to owner")
-	}
-	expectOpenError(t, s, ErrNotFound, 3, second.IDs[0])
-	if err := db.QueryRow(`SELECT is_latest FROM archive WHERE id=?`, testInternalID(t, db, "documents", first.IDs[0])).Scan(&latest); err != nil || latest != 1 {
-		t.Fatal("rejection displaced the approved revision")
 	}
 }

@@ -192,25 +192,25 @@ func TestMemberAssignments(t *testing.T) {
 		if got := onlyRole(t, s, "board").MemberIDs; !slices.Equal(got, []string{p.ID}) {
 			t.Errorf("assignments = %v, want [%s]", got, p.ID)
 		}
+		if fields := s.SaveMember(Member{ID: p.ID, Name: "Robin Updated"}); len(fields) != 0 {
+			t.Fatal(fields)
+		}
+		if got := s.AssignableMembers(); len(got) != 1 || got[0].Name != "Robin Updated" || got[0].AccessRole != "admin" {
+			t.Fatalf("profile edit changed access: %+v", got)
+		}
 		requireEmpty(t, db, "mail_outbox")
 	})
 
-	for _, tt := range []struct {
-		name string
-		ids  []string
-	}{
-		{name: "missing functions"},
-		{name: "unknown function", ids: []string{"AAAAAAAAAAA"}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			s, identity, db := invitationStore(t)
-			fields, err := s.InviteAccount(t.Context(), identity, "Alex Example", "alex@council.example.invalid", "editor", tt.ids)
+	t.Run("invalid functions", func(t *testing.T) {
+		s, identity, db := invitationStore(t)
+		for _, ids := range [][]string{nil, {"AAAAAAAAAAA"}} {
+			fields, err := s.InviteAccount(t.Context(), identity, "Alex Example", "alex@council.example.invalid", "editor", ids)
 			if err != nil || fields["functions"] == "" {
-				t.Errorf("InviteAccount: fields %v, error %v; want functions error", fields, err)
+				t.Fatalf("InviteAccount with %v: fields %v, error %v; want functions error", ids, fields, err)
 			}
 			requireEmpty(t, db, "users", "user_functions", "mail_outbox")
-		})
-	}
+		}
+	})
 
 	t.Run("failed assignment rolls back invitation", func(t *testing.T) {
 		s, identity, db := invitationStore(t)
@@ -236,7 +236,8 @@ func TestMemberAssignments(t *testing.T) {
 
 	t.Run("replacement keeps assignment order", func(t *testing.T) {
 		db := memberDB(t)
-		seed(t, fixture.New(db).SeedOrderUsers, fixture.New(db).SeedOrderRoles, fixture.New(db).SeedOrderAssignments)
+		q := fixture.New(db)
+		seed(t, q.SeedOrderUsers, q.SeedOrderRoles, q.SeedOrderAssignments)
 		s := openStore(t, db)
 		role := onlyRole(t, s, "board")
 		role.MemberIDs = []string{"2", "1", "2"}

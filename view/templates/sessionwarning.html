@@ -8,7 +8,7 @@
       <button class="govuk-button" type="button" id="session-continue" data-module="govuk-button">Angemeldet bleiben</button>
       <a class="govuk-button" href="/login" id="session-sign-in" hidden>Erneut anmelden</a>
       <form action="/logout" method="post">
-        <input type="hidden" name="csrf" value="{{ .CSRF }}" />
+        {{ template "csrf-input" .CSRF }}
         <button class="govuk-button govuk-button--secondary" type="submit" data-module="govuk-button">Abmelden</button>
       </form>
     </div>

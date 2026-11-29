@@ -33,8 +33,7 @@ func (s *Service) ModuleCatalog(ctx context.Context) (Catalog, error) {
 	if err := result.loadModules(ctx, tx, nil); err != nil {
 		return Catalog{}, err
 	}
-	result.sortPrograms()
-	slices.Sort(result.degrees)
+	result.sortFilters()
 	if err := tx.Commit(); err != nil {
 		return Catalog{}, err
 	}

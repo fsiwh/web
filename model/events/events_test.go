@@ -23,18 +23,14 @@ func eventService(t *testing.T) (*Service, *sql.DB, *testobjects.Store) {
 	t.Helper()
 	path := testdb.Path(t)
 	db, err := database.NewConnection(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	t.Cleanup(func() { db.Close() })
 	_, err = db.Exec(`INSERT INTO users(id,email,name,password,role,active,verified) VALUES
 	(1,'admin@council.example.invalid','Admin','unused','admin',1,1),(2,'editor@council.example.invalid','Editor','unused','editor',1,1),
 	(3,'user@council.example.invalid','User','unused','user',1,1),(4,'inactive@council.example.invalid','Inactive','unused','admin',0,1),
 	(5,'unverified@council.example.invalid','Unverified','unused','editor',1,0),(6,'deleted@council.example.invalid','Deleted','unused','editor',1,1);
 	UPDATE users SET deleted_at='2026-01-01T00:00:00Z' WHERE id=6;`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	objects := testobjects.New()
 	return NewService(db, objects), db, objects
 }
@@ -48,9 +44,7 @@ func eventPhoto(t *testing.T, width, height int) []byte {
 	var b bytes.Buffer
 	i := image.NewNRGBA(image.Rect(0, 0, width, height))
 	i.Set(0, 0, color.NRGBA{R: 255, A: 255})
-	if err := png.Encode(&b, i); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, png.Encode(&b, i))
 	return b.Bytes()
 }
 
@@ -59,24 +53,14 @@ func TestDeletedHighestEventKeyIsNeverReused(t *testing.T) {
 	ctx := context.Background()
 	d := Draft{Title: "An event", Body: "An event description."}
 	first, err := s.Save(ctx, 1, "", d, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	old, err := s.Lookup(ctx, first)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`DELETE FROM calendar_events WHERE id=?`, old.InternalID); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
+	execFixture(t, db, `DELETE FROM calendar_events WHERE id=?`, old.InternalID)
 	next, err := s.Save(ctx, 1, "", d, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	current, err := s.Lookup(ctx, next)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	if first == next || old.InternalID == current.InternalID {
 		t.Fatal("deleted event identity was reused")
 	}
@@ -87,19 +71,16 @@ func TestDeletedHighestEventKeyIsNeverReused(t *testing.T) {
 
 func TestLinkedPostResolvesItsEventRatherThanEqualID(t *testing.T) {
 	s, db, _ := eventService(t)
-	if _, err := db.Exec(`INSERT INTO discussion_posts(id,title,body,type,user_id) VALUES(50,'Original post','Body','event',1);
+	execFixture(t, db, `INSERT INTO discussion_posts(id,title,body,type,user_id) VALUES(50,'Original post','Body','event',1);
 		INSERT INTO calendar_events(id,title,body,user_id,legacy_post_id) VALUES
-		(60,'Linked event','Body',1,50),(50,'Unrelated event','Body',1,NULL)`); err != nil {
-		t.Fatal(err)
-	}
+		(60,'Linked event','Body',1,50),(50,'Unrelated event','Body',1,NULL)`)
 	postRef := reference(t, db, "posts", "50")
+	want := reference(t, db, "events", "60")
 	event, err := s.ForPost(context.Background(), postRef)
-	if err != nil || event.ID != reference(t, db, "events", "60") {
+	if err != nil || event.ID != want {
 		t.Fatalf("linked event = %q, %v", event.ID, err)
 	}
-	if _, err := db.Exec(`UPDATE calendar_events SET deleted_at='2026-10-18T00:00:00Z' WHERE id=60`); err != nil {
-		t.Fatal(err)
-	}
+	execFixture(t, db, `UPDATE calendar_events SET deleted_at='2026-10-18T00:00:00Z' WHERE id=60`)
 	for _, post := range []string{postRef, "999"} {
 		if _, err := s.ForPost(context.Background(), post); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("post %s: %v", post, err)
@@ -117,13 +98,9 @@ func TestStandaloneEventsPersistCoversAndRestrictPublishing(t *testing.T) {
 		}
 	}
 	value, err := s.Save(ctx, 1, "", d, `<p><strong>Gemeinsam grillen</strong></p><script>bad()</script>`, &CoverUpload{Data: coverPhoto(t), Alt: "Ein Grill im Innenhof"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	e, err := s.Lookup(ctx, value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	if !publicid.Valid(value) {
 		t.Fatalf("noncanonical public event ID %q", value)
 	}
@@ -144,9 +121,7 @@ func TestStandaloneEventsPersistCoversAndRestrictPublishing(t *testing.T) {
 		t.Fatalf("created discussion posts: %d %v", count, err)
 	}
 	object, err := s.OpenCover(ctx, value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	photo, err := jpeg.Decode(object)
 	object.Close()
 	if err != nil || photo.Bounds().Dy() != 1600 || object.Info.ContentType != "image/jpeg" {
@@ -183,9 +158,7 @@ func TestStandaloneEventsPersistCoversAndRestrictPublishing(t *testing.T) {
 	if _, err := s.OpenCover(ctx, value); !errors.Is(err, ErrNotFound) {
 		t.Fatal("removed image still public")
 	}
-	if _, err := db.Exec(`UPDATE calendar_events SET deleted_at='2026-01-01T00:00:00Z' WHERE id=?`, e.InternalID); err != nil {
-		t.Fatal(err)
-	}
+	execFixture(t, db, `UPDATE calendar_events SET deleted_at='2026-01-01T00:00:00Z' WHERE id=?`, e.InternalID)
 	if _, err := s.Lookup(ctx, value); !errors.Is(err, ErrNotFound) {
 		t.Fatal("deleted event visible")
 	}
@@ -204,19 +177,15 @@ func TestInvalidUploadsAndFailedTransactionsPreserveStorage(t *testing.T) {
 			t.Fatal("invalid upload saved")
 		}
 	}
-	if _, err := db.Exec(`CREATE TRIGGER fail_event BEFORE INSERT ON calendar_events BEGIN SELECT RAISE(ABORT,'test rollback'); END;`); err != nil {
-		t.Fatal(err)
-	}
+	execFixture(t, db, `CREATE TRIGGER fail_event BEFORE INSERT ON calendar_events BEGIN SELECT RAISE(ABORT,'test rollback'); END;`)
 	if _, err := s.Save(ctx, 1, "", d, "", &CoverUpload{Data: photo, Alt: "Test"}); err == nil {
 		t.Fatal("failed transaction succeeded")
 	}
 	if n := objects.Len(); n != 0 {
 		t.Fatalf("rollback left %d objects", n)
 	}
-	if _, err := db.Exec(`DROP TRIGGER fail_event; INSERT INTO calendar_events(id,title,body,user_id,cover_key) VALUES(10,'Hidden key','Body',1,'avatars/1/source')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.OpenCover(ctx, "10"); !errors.Is(err, ErrNotFound) {
+	execFixture(t, db, `DROP TRIGGER fail_event; INSERT INTO calendar_events(id,title,body,user_id,cover_key) VALUES(10,'Hidden key','Body',1,'avatars/1/source')`)
+	if _, err := s.OpenCover(ctx, reference(t, db, "events", "10")); !errors.Is(err, ErrNotFound) {
 		t.Fatal("exposed arbitrary storage key")
 	}
 }
@@ -225,11 +194,22 @@ func TestEventWithoutStartTimeDoesNotInventMidnight(t *testing.T) {
 	s, _, _ := eventService(t)
 	ctx := context.Background()
 	value, err := s.Save(ctx, 1, "", Draft{Title: "LAN-Party", Body: "Uhrzeit und Ort folgen.", Date: "27.11.2026"}, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	event, err := s.Lookup(ctx, value)
 	if err != nil || event.EventDate != "2026-11-27" {
 		t.Fatalf("date-only event: %+v %v", event, err)
 	}
+}
+
+func mustSucceed(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func execFixture(t *testing.T, db *sql.DB, query string, args ...any) {
+	t.Helper()
+	_, err := db.ExecContext(t.Context(), query, args...)
+	mustSucceed(t, err)
 }

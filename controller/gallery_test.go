@@ -2,7 +2,6 @@ package controller
 
 import (
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/fachschaftinformatik/web/model/users"
@@ -10,13 +9,13 @@ import (
 
 func TestGalleryManagement(t *testing.T) {
 	c, db := testApplication(t, users.User{ID: 42, Name: "Member", Email: "member@students.example.invalid", Verified: true})
-	seedPublicContent(t, db)
+	fixtureExec(t, db, `INSERT INTO events(id,title) VALUES(10,'LAN Party');
+INSERT INTO media(id,event_id,user_id,title,description,access_key,mime_type,nbytes,homepage_visible) VALUES(101,10,900,'Foto','Teilnehmende','101','image/jpeg',5,1);`)
+	publicRef(t, db, "albums", "10")
 	staff, member := contentSession(t, c, 900), contentSession(t, c, 42)
-	photo := publicRef(t, db, "media", "140126343856652289")
+	photo := publicRef(t, db, "media", "101")
 	for who, want := range map[*session]int{nil: 303, member: 403, staff: 200} {
-		if w := contentRequest(c, "GET", "/media/manage", who, nil); w.Code != want {
-			t.Errorf("gallery management: %d, want %d", w.Code, want)
-		}
+		expectHTTP(t, contentRequest(c, "GET", "/media/manage", who, nil), want)
 	}
 	path, image := "/media/"+photo+"/visibility", "/images/"+photo+"/1200"
 	for _, tc := range []struct {
@@ -24,20 +23,10 @@ func TestGalleryManagement(t *testing.T) {
 		token, page string
 		status      int
 	}{{staff, "invalid", "1", 403}, {member, member.CSRF, "1", 403}, {staff, staff.CSRF, "0", 400}} {
-		if w := contentForm(c, path, tc.who, url.Values{"csrf": {tc.token}, "page": {tc.page}}); w.Code != tc.status {
-			t.Errorf("invalid visibility change: %d, want %d", w.Code, tc.status)
-		}
+		expectHTTP(t, contentForm(c, path, tc.who, url.Values{"csrf": {tc.token}, "page": {tc.page}}), tc.status)
 	}
-	if w := contentRequest(c, "GET", "/", nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), image) {
-		t.Fatalf("selected homepage image missing: %d", w.Code)
-	}
-	if w := contentForm(c, path, staff, url.Values{"csrf": {staff.CSRF}, "page": {"2"}}); w.Code != 303 || w.Header().Get("Location") != "/media/manage?page=2&saved=1" {
-		t.Fatalf("visibility redirect: %d %v", w.Code, w.Header())
-	}
-	if w := contentRequest(c, "GET", "/", nil, nil); w.Code != 200 || strings.Contains(w.Body.String(), image) {
-		t.Fatalf("unselected image remained on homepage: %d", w.Code)
-	}
-	if w := contentRequest(c, "GET", "/media/"+photo, nil, nil); w.Code != 200 {
-		t.Fatalf("unselected image disappeared from public viewer: %d", w.Code)
-	}
+	expectHTTP(t, contentRequest(c, "GET", "/", nil, nil), 200, hasText(image))
+	expectHTTP(t, contentForm(c, path, staff, url.Values{"csrf": {staff.CSRF}, "page": {"2"}}), 303, headerIs("Location", "/media/manage?page=2&saved=1"))
+	expectHTTP(t, contentRequest(c, "GET", "/", nil, nil), 200, lacksText(image))
+	expectHTTP(t, contentRequest(c, "GET", "/media/"+photo, nil, nil), 200)
 }

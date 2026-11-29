@@ -51,7 +51,7 @@ func (c *Handler) AccountPreferences(w http.ResponseWriter, r *http.Request) {
 			c.serverError(w, err)
 			return
 		}
-		catalog, err := c.exams.Catalog(r.Context())
+		catalog, err := c.exams.CatalogOptions(r.Context())
 		if err != nil {
 			c.serverError(w, err)
 			return

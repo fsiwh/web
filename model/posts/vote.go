@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/fachschaftinformatik/web/internal/database"
 )
 
 func viewerID(viewer []int64) int64 {
@@ -22,42 +24,45 @@ func (s *Service) Vote(ctx context.Context, user int64, post, comment string, va
 		return err
 	}
 	defer tx.Rollback()
-	post, err = resolve(ctx, tx, "posts", post)
+	q := s.q.WithTx(tx)
+	postID, err := resolve(ctx, tx, "posts", post)
 	if err != nil {
 		return err
 	}
+	var commentID int64
 	if comment != "" {
-		comment, err = resolve(ctx, tx, "comments", comment)
+		commentID, err = resolve(ctx, tx, "comments", comment)
 		if err != nil {
 			return err
 		}
 	}
-	if err := permission(ctx, tx, user, 0, false); err != nil {
+	if err := permission(ctx, q, user, 0); err != nil {
 		return err
 	}
-	var exists int
-	err = tx.QueryRowContext(ctx, `SELECT 1 FROM discussion_posts WHERE id=? AND deleted_at IS NULL`, post).Scan(&exists)
+	_, err = q.GetDiscussionPost(ctx, postID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	table, column, target := "discussion_votes", "post_id", post
 	if comment != "" {
-		err = tx.QueryRowContext(ctx, `SELECT 1 FROM discussion_comments WHERE id=? AND post_id=? AND deleted_at IS NULL`, comment, post).Scan(&exists)
+		_, err = q.GetDiscussionCommentOwner(ctx, database.GetDiscussionCommentOwnerParams{CommentID: commentID, PostID: postID})
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		table, column, target = "discussion_comment_votes", "comment_id", comment
-	}
-	if value == 0 {
-		_, err = tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE "+column+"=? AND user_id=?", target, user)
+		if value == 0 {
+			err = q.DeleteDiscussionCommentVote(ctx, database.DeleteDiscussionCommentVoteParams{CommentID: commentID, UserID: user})
+		} else {
+			err = q.SetDiscussionCommentVote(ctx, database.SetDiscussionCommentVoteParams{CommentID: commentID, UserID: user, Vote: int64(value)})
+		}
+	} else if value == 0 {
+		err = q.DeleteDiscussionVote(ctx, database.DeleteDiscussionVoteParams{PostID: postID, UserID: user})
 	} else {
-		_, err = tx.ExecContext(ctx, "INSERT INTO "+table+" ("+column+",user_id,vote) VALUES(?,?,?) ON CONFLICT("+column+",user_id) DO UPDATE SET vote=excluded.vote", target, user, value)
+		err = q.SetDiscussionVote(ctx, database.SetDiscussionVoteParams{PostID: postID, UserID: user, Vote: int64(value)})
 	}
 	if err != nil {
 		return err

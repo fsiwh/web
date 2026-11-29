@@ -35,7 +35,6 @@ func openConnection(ctx context.Context, dsn string, migration bool) (*sql.DB, e
 	return db, nil
 }
 
-// Set SQLite pragmas on replacement connections too.
 type configuredConnector struct {
 	driver.Connector
 	migration bool

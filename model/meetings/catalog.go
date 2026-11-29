@@ -3,10 +3,10 @@ package meetings
 import (
 	"bytes"
 	"database/sql"
-	_ "embed"
 	"slices"
 	"time"
 
+	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/storage"
 )
 
@@ -36,6 +36,7 @@ type Publication struct {
 
 type Store struct {
 	db              *sql.DB
+	queries         *database.Queries
 	blobs           storage.Provider
 	historicalFiles map[string]string
 }
@@ -71,11 +72,6 @@ func PDFError(data []byte) string {
 	return ""
 }
 
-func (s *Store) Get(id string) (Publication, bool) {
-	p, ok, _ := s.GetWithError(id)
-	return p, ok
-}
-
 func appendPublication(records []Meeting, p Publication, size int) []Meeting {
 	date, _ := time.Parse("2006-01-02", p.Date)
 	doc := Document{Kind: p.Kind, File: p.ID, PublicID: p.PublicID, Bytes: size, Stored: true}
@@ -102,5 +98,3 @@ func sortMeetings(records []Meeting) {
 		return b.Number - a.Number
 	})
 }
-
-func (s *Store) All() []Meeting { records, _ := s.AllWithError(); return records }

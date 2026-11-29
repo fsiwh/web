@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/fachschaftinformatik/web/internal/content"
+	"github.com/fachschaftinformatik/web/internal/database"
 )
 
 type Draft struct {
@@ -27,9 +28,8 @@ func (d Draft) Validate() []FieldError {
 	return errors
 }
 
-func editorialPermission(ctx context.Context, db querier, user int64) error {
-	var role string
-	err := db.QueryRowContext(ctx, `SELECT role FROM users WHERE id=? AND active=1 AND verified=1 AND deleted_at IS NULL AND role IN ('admin','editor')`, user).Scan(&role)
+func editorialPermission(ctx context.Context, q *database.Queries, user int64) error {
+	_, err := q.GetEditorialRole(ctx, user)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrForbidden
 	}
@@ -37,5 +37,5 @@ func editorialPermission(ctx context.Context, db querier, user int64) error {
 }
 
 func (s *Service) CanPublish(ctx context.Context, user int64) error {
-	return editorialPermission(ctx, s.db, user)
+	return editorialPermission(ctx, s.q, user)
 }

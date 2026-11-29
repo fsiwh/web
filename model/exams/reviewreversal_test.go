@@ -11,7 +11,18 @@ func TestReversedRevisionRestoresPredecessorAndProtectsNewerHead(t *testing.T) {
 	input := submission(t, db)
 	input.RevisionOf = testPublicID(t, db, "documents", "101")
 	first := pendingDraft(t, ctx, s, 1, input)
-	for _, approve := range []bool{true, false, true} {
+	stale := pendingDraft(t, ctx, s, 1, input)
+	if revisionHead(t, db, 100) != 101 {
+		t.Fatal("pending revisions displaced the published head")
+	}
+	mustSucceed(t, s.Review(ctx, 2, first.SubmissionID, true))
+	expectError(t, "stale sibling approval", ErrConflict, s.Review(ctx, 2, stale.SubmissionID, true))
+	mustSucceed(t, s.Review(ctx, 2, stale.SubmissionID, false))
+	if got := mustValue(s.Submission(ctx, 1, stale.SubmissionID, false))(t); got.Status != Rejected || revisionHead(t, db, 100) != storedExam(t, db, first.IDs[0]).ID {
+		t.Fatal("rejecting a stale sibling changed the published head or hid owner status")
+	}
+	expectOpenError(t, s, ErrNotFound, 3, stale.IDs[0])
+	for _, approve := range []bool{false, true} {
 		mustSucceed(t, s.Review(ctx, 2, first.SubmissionID, approve))
 		head, want := revisionHead(t, db, 100), int64(101)
 		if approve {
@@ -83,8 +94,8 @@ func TestMergedApplicabilityCanBeRejectedAndConfirmedAgain(t *testing.T) {
 	mustSucceed(t, s.Review(ctx, 2, first.SubmissionID, true))
 	input.Assignments = []Assignment{{ModuleID: testPublicID(t, db, "modules", "11"), Version: "2023"}}
 	second := pendingDraft(t, ctx, s, 1, input)
-	before := len(loadCatalog(t, s).FindExams(Filter{}))
-	for _, approve := range []bool{true, false, true, false, true} {
+	before := len(loadCatalog(t, s).Documents())
+	for _, approve := range []bool{true, false, true} {
 		mustSucceed(t, s.Review(ctx, 2, second.SubmissionID, approve))
 		base := storedExam(t, db, first.IDs[0])
 		head, want := revisionHead(t, db, base.GroupID), base.ID
@@ -95,7 +106,7 @@ func TestMergedApplicabilityCanBeRejectedAndConfirmedAgain(t *testing.T) {
 			t.Fatalf("merged head %d, want %d", head, want)
 		}
 	}
-	if current := reviewedSubmission(t, ctx, s, second.SubmissionID); len(current.Assignments) != 2 || len(loadCatalog(t, s).FindExams(Filter{})) != before {
+	if current := reviewedSubmission(t, ctx, s, second.SubmissionID); len(current.Assignments) != 2 || len(loadCatalog(t, s).Documents()) != before {
 		t.Fatal("merge lost existing applicability or duplicated a logical document")
 	}
 	var cycles int

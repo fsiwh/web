@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"fmt"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -13,18 +12,12 @@ import (
 
 func TestAuditListRequiresAdministrator(t *testing.T) {
 	handler, db := testApplication(t)
-	server := httptest.NewServer(handler)
-	defer server.Close()
-	b := newAdminBrowser(t, server)
-	if status, _, _ := b.get("/admin/audit"); status != 303 {
-		t.Fatalf("anonymous status %d", status)
-	}
+	b := serveBrowser(t, handler)
+	b.expectGet("/admin/audit", 303)
 	b.login()
 	store := audit.NewStore(db)
 	for i := 0; i < 21; i++ {
-		if err := store.Record(context.Background(), audit.Record{Time: time.Date(2026, 10, 25, 12, 0, i, 0, time.UTC), Event: "account.login", Outcome: "success", ActorUserID: 900, UserID: 42}); err != nil {
-			t.Fatal(err)
-		}
+		must(t, store.Record(context.Background(), audit.Record{Time: time.Date(2026, 10, 25, 12, 0, i, 0, time.UTC), Event: "account.login", Outcome: "success", ActorUserID: 900, UserID: 42}))
 	}
 	actor := publicRef(t, db, "users", "900")
 	subject := publicRef(t, db, "users", "42")
@@ -40,28 +33,20 @@ func TestAuditListRequiresAdministrator(t *testing.T) {
 		query  string
 		status int
 	}{{"?page=0", 400}, {"?page=999", 404}, {"?page=invalid", 400}} {
-		if status, _, _ := b.get("/admin/audit" + tc.query); status != tc.status {
-			t.Fatalf("%s: %d", tc.query, status)
-		}
+		b.expectGet("/admin/audit"+tc.query, tc.status)
 	}
-	if _, err := db.Exec("UPDATE users SET deleted_at='2026-10-25T13:00:00Z' WHERE id=42"); err != nil {
-		t.Fatal(err)
-	}
+	fixtureExec(t, db, "UPDATE users SET deleted_at='2026-10-25T13:00:00Z' WHERE id=42")
 	_, body, _ = b.get("/admin/audit")
 	if !strings.Contains(body, "Gelöschtes Konto (42)") || strings.Contains(body, "/admin/users/"+subject) {
 		t.Fatal("deleted account history lost or stale link retained")
 	}
 	for _, role := range []string{"editor", "user"} {
-		if _, err := db.Exec("UPDATE users SET role=? WHERE id=900", role); err != nil {
-			t.Fatal(err)
-		}
+		setFixtureRole(t, db, 900, role)
 		wantStatus := 403
 		if role == "editor" {
 			wantStatus = 200
 		}
-		if status, body, _ := b.get("/admin/audit"); status != wantStatus || strings.Contains(body, "account.login") {
-			t.Fatalf("%s can read audit history: %d", role, status)
-		}
+		b.expectGet("/admin/audit", wantStatus, lacksText("account.login"))
 		_, body, _ = b.get("/admin")
 		if strings.Contains(body, `href="/admin/audit"`) != (role == "editor") {
 			t.Fatalf("%s sees audit navigation", role)
@@ -71,9 +56,7 @@ func TestAuditListRequiresAdministrator(t *testing.T) {
 
 func TestAuditListEmpty(t *testing.T) {
 	handler, _ := testApplication(t)
-	server := httptest.NewServer(handler)
-	defer server.Close()
-	b := newAdminBrowser(t, server)
+	b := serveBrowser(t, handler)
 	b.login()
 	status, body, _ := b.get("/admin/audit")
 	if status != 200 || !strings.Contains(body, "Es wurden noch keine Aktivitäten protokolliert.") {
@@ -83,9 +66,7 @@ func TestAuditListEmpty(t *testing.T) {
 
 func TestAuditFiltersKeepContextAndCompactPresentation(t *testing.T) {
 	handler, db := testApplication(t)
-	server := httptest.NewServer(handler)
-	defer server.Close()
-	b := newAdminBrowser(t, server)
+	b := serveBrowser(t, handler)
 	b.login()
 	store := audit.NewStore(db)
 	for i := 0; i < 25; i++ {
@@ -96,9 +77,7 @@ func TestAuditFiltersKeepContextAndCompactPresentation(t *testing.T) {
 		if i == 24 {
 			outcome = "incorrect_password"
 		}
-		if err := store.Record(context.Background(), audit.Record{Time: time.Date(2026, 10, 25, 12, 0, i, 0, time.UTC), Event: event, Outcome: outcome, ActorUserID: 42, UserID: 42}); err != nil {
-			t.Fatal(err)
-		}
+		must(t, store.Record(context.Background(), audit.Record{Time: time.Date(2026, 10, 25, 12, 0, i, 0, time.UTC), Event: event, Outcome: outcome, ActorUserID: 42, UserID: 42}))
 	}
 	path := "/admin/audit?search=Kim&event=account.login&outcome=success"
 	status, body, _ := b.get(path)

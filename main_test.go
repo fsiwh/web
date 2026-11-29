@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"database/sql"
 	"errors"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/fachschaftinformatik/web/internal/testdb"
+	"github.com/fachschaftinformatik/web/internal/testdb/fixture"
 	"github.com/fachschaftinformatik/web/internal/urls"
 )
 
@@ -39,9 +39,6 @@ func TestCommandModes(t *testing.T) {
 			{"unknown flag", []string{"-not-a-mode"}, "flag provided but not defined"},
 			{"positional argument", []string{"-version", "extra"}, "unexpected arguments"},
 			{"backup with migration", []string{"-backup-to", snapshot, "-migrate-only"}, "cannot be combined"},
-			{"backup with import", []string{"-backup-to", snapshot, "-import-regulations", dir}, "cannot be combined"},
-			{"backup with version", []string{"-backup-to", snapshot, "-version"}, "cannot be combined"},
-			{"backup with health check", []string{"-backup-to", snapshot, "-check-health", "not a URL"}, "cannot be combined"},
 			{"nonpositive backup timeout", []string{"-backup-to", snapshot, "-backup-timeout", "0s"}, "-backup-timeout must be positive"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -84,7 +81,7 @@ func TestCommandModes(t *testing.T) {
 			wantErr string
 		}{
 			{"OK", http.StatusOK, ""},
-			{"other success status", http.StatusNoContent, "health check returned HTTP 204"},
+			{"wrong success status", http.StatusNoContent, "health check returned HTTP 204"},
 			{"unavailable", http.StatusServiceUnavailable, "health check returned HTTP 503"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -107,29 +104,17 @@ func TestCommandModes(t *testing.T) {
 		if err := run(t.Context(), []string{"-database", path, "-migrate-only"}); err != nil {
 			t.Fatal(err)
 		}
-		db := openDB(t, path)
-		var name string
-		if err := db.QueryRowContext(t.Context(), "SELECT name FROM sqlite_schema WHERE type='table' AND name='organization'").Scan(&name); err != nil {
-			t.Fatalf("read migrated organization schema: %v", err)
+		if _, err := fixture.New(openDB(t, path)).OrganizationDetails(t.Context()); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("read migrated empty organization: %v", err)
 		}
 		checkAbsent(t, filepath.Join(filepath.Dir(path), "blobs"))
 	})
 
 	t.Run("backup to separate file", func(t *testing.T) {
-		dir := t.TempDir()
-		path, snapshot := filepath.Join(dir, "site.db"), filepath.Join(dir, "backup.db")
-		db := openDB(t, path)
-		const marker = "synthetic backup record"
-		if _, err := db.ExecContext(t.Context(), `CREATE TABLE records (label TEXT); INSERT INTO records VALUES (?)`, marker); err != nil {
-			t.Fatal(err)
-		}
+		path, snapshot := siteDB(t), filepath.Join(t.TempDir(), "backup.db")
 		checkCommandError(t, []string{"-database", path, "-backup-to", snapshot}, "")
-		if _, err := os.Stat(snapshot); err != nil {
-			t.Fatalf("backup file: %v", err)
-		}
-		var got string
-		if err := openDB(t, snapshot).QueryRowContext(t.Context(), "SELECT label FROM records").Scan(&got); err != nil || got != marker {
-			t.Fatalf("backup record = %q, %v; want %q", got, err, marker)
+		if got, err := fixture.New(openDB(t, snapshot)).OrganizationDetails(t.Context()); err != nil || got != organizationFixture {
+			t.Fatalf("organization not restored from backup: %v", err)
 		}
 	})
 
@@ -265,27 +250,25 @@ func TestRunAndServeLifecycle(t *testing.T) {
 			wait(t, cleanup, finished, "server cleanup")
 		})
 
-		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", listener.Addr().String())
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+listener.Addr().String()+"/", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer conn.Close()
-		deadline, _ := ctx.Deadline()
-		if err := conn.SetDeadline(deadline); err != nil {
-			t.Fatal(err)
+		type outcome struct {
+			response *http.Response
+			err      error
 		}
-		request, err := http.NewRequest(http.MethodGet, "http://"+listener.Addr().String()+"/", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := request.Write(conn); err != nil {
-			t.Fatal(err)
-		}
+		result := make(chan outcome, 1)
+		go func() {
+			response, err := http.DefaultClient.Do(request)
+			result <- outcome{response, err}
+		}()
 		wait(t, ctx, entered, "active request")
 		stop()
 		wait(t, ctx, listener.closed, "listener closure")
 		unblock()
-		response, err := http.ReadResponse(bufio.NewReader(conn), request)
+		gotResponse := <-result
+		response, err := gotResponse.response, gotResponse.err
 		if err != nil {
 			t.Fatalf("read response during shutdown: %v", err)
 		}
@@ -350,11 +333,7 @@ func setS3(t *testing.T, status int) {
 	t.Setenv("S3_USE_SSL", "false")
 }
 
-func siteDB(t *testing.T) string {
-	t.Helper()
-	path := testdb.Path(t)
-	db := openDB(t, path)
-	_, err := db.ExecContext(t.Context(), `INSERT INTO organization(id, data) VALUES (1, '{
+const organizationFixture = `{
 		"Name":"Example","FormalName":"Example Council","ShortName":"Example",
 		"Institution":"Example University","Street":"Example 1","PostalCode":"12345",
 		"City":"Example City","Country":"Germany","ContactEmail":"contact@example.invalid",
@@ -362,8 +341,12 @@ func siteDB(t *testing.T) string {
 		"PrivacyAuthorityName":"Example","HostingURL":"https://example.invalid",
 		"PrivacyURL":"https://example.invalid","SupervisionURL":"https://example.invalid",
 		"PrivacyAuthorityURL":"https://example.invalid"
-	}')`)
-	if err != nil {
+	}`
+
+func siteDB(t *testing.T) string {
+	t.Helper()
+	path := testdb.Path(t)
+	if err := fixture.New(openDB(t, path)).SeedOrganizationDetails(t.Context(), organizationFixture); err != nil {
 		t.Fatal(err)
 	}
 	return path

@@ -18,15 +18,11 @@
       <caption class="govuk-visually-hidden">
         Einreichungen von Lernmaterial
       </caption>
-      <thead class="govuk-table__head">
-        <tr class="govuk-table__row">
-          <th class="govuk-table__header" scope="col">Modul</th>
-          {{ if .Reviewing }}
-            <th class="govuk-table__header" scope="col">Eingereicht von</th>
-          {{ end }}
-          <th class="govuk-table__header" scope="col">Status</th>
-        </tr>
-      </thead>
+      {{ if .Reviewing }}
+        {{ template "table-head" (tableHead false "" "Modul" "Eingereicht von" "Status") }}
+      {{ else }}
+        {{ template "table-head" (tableHead false "" "Modul" "Status") }}
+      {{ end }}
       <tbody class="govuk-table__body">
         {{ range .Submissions }}
           <tr class="govuk-table__row">

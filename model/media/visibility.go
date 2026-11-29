@@ -7,15 +7,13 @@ import (
 
 	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/content"
+	"github.com/fachschaftinformatik/web/internal/database"
 )
 
 var ErrForbidden = content.ErrForbidden
 
-func galleryPermission(ctx context.Context, db interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, user int64) error {
-	var allowed int
-	err := db.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id=? AND active=1 AND verified=1 AND deleted_at IS NULL AND role IN ('admin','editor')`, user).Scan(&allowed)
+func galleryPermission(ctx context.Context, q *database.Queries, user int64) error {
+	_, err := q.GetEditorialRole(ctx, user)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrForbidden
 	}
@@ -23,7 +21,7 @@ func galleryPermission(ctx context.Context, db interface {
 }
 
 func (s *Service) CanManage(ctx context.Context, user int64) error {
-	return galleryPermission(ctx, s.db, user)
+	return galleryPermission(ctx, database.New(s.db), user)
 }
 
 type GalleryItem struct {
@@ -36,38 +34,25 @@ func (s *Service) GalleryPage(ctx context.Context, user int64, page, size int) (
 	if err := s.CanManage(ctx, user); err != nil {
 		return nil, 0, err
 	}
-	const eligible = `m.deleted_at IS NULL AND e.deleted_at IS NULL AND m.mime_type IN ` + imageTypes
-	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM media m JOIN events e ON e.id=m.event_id WHERE `+eligible).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	size = min(100, max(1, size))
-	page = max(1, min(page, max(1, (total+size-1)/size)))
-	rows, err := s.db.QueryContext(ctx, `SELECT CAST(m.id AS TEXT),COALESCE(m.title,''),COALESCE(m.description,''),e.title,m.homepage_visible FROM media m JOIN events e ON e.id=m.event_id WHERE `+eligible+` ORDER BY e.created_at DESC,e.id DESC,m.created_at DESC,m.id DESC LIMIT ? OFFSET ?`, size, (page-1)*size)
+	q := database.New(s.db)
+	total, err := q.CountGalleryPhotos(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
+	offset, limit := pageBounds(page, size, int(total))
+	rows, err := q.ListGalleryPhotos(ctx, database.ListGalleryPhotosParams{PageOffset: offset, PageSize: limit})
+	if err != nil {
+		return nil, 0, err
+	}
 	var items []GalleryItem
-	for rows.Next() {
-		var item GalleryItem
-		if err := rows.Scan(&item.ID, &item.Title, &item.Description, &item.AlbumTitle, &item.Visible); err != nil {
+	for i, row := range rows {
+		image := albumPhoto(row.ID, row.Title, row.Description, int(offset)+i+1, row.AlbumTitle)
+		if err := s.imageReference(ctx, &image); err != nil {
 			return nil, 0, err
 		}
-		item.Image = albumPhoto(item.ID, item.Title, item.Description, (page-1)*size+len(items)+1, item.AlbumTitle)
-		items = append(items, item)
+		items = append(items, GalleryItem{Image: image, AlbumTitle: row.AlbumTitle, Visible: row.HomepageVisible != 0})
 	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, 0, err
-	}
-	for i := range items {
-		if err := s.imageReference(ctx, &items[i].Image); err != nil {
-			return nil, 0, err
-		}
-	}
-	return items, total, nil
+	return items, int(total), nil
 }
 
 func (s *Service) SetHomepageVisibility(ctx context.Context, user int64, value string, visible bool) error {
@@ -76,18 +61,19 @@ func (s *Service) SetHomepageVisibility(ctx context.Context, user int64, value s
 		return err
 	}
 	defer tx.Rollback()
-	if err := galleryPermission(ctx, tx, user); err != nil {
+	q := database.New(tx)
+	if err := galleryPermission(ctx, q, user); err != nil {
 		return err
 	}
 	id, err := resolve(ctx, tx, "media", value)
 	if err != nil {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE media SET homepage_visible=? WHERE id=? AND deleted_at IS NULL AND mime_type IN `+imageTypes+` AND event_id IN (SELECT id FROM events WHERE deleted_at IS NULL)`, visible, id)
-	if err != nil {
-		return err
+	var selection int64
+	if visible {
+		selection = 1
 	}
-	n, err := result.RowsAffected()
+	n, err := q.SetPhotoHomepageVisibility(ctx, database.SetPhotoHomepageVisibilityParams{ID: id, Visible: selection})
 	if err != nil {
 		return err
 	}

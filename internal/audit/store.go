@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"time"
+
+	"github.com/fachschaftinformatik/web/internal/database"
 )
 
 type Record struct {
@@ -29,17 +31,17 @@ func (s *Store) Record(ctx context.Context, record Record) error {
 	if err != nil {
 		return err
 	}
-	var actor, user any
+	var actor, user *int64
 	if record.ActorUserID != 0 {
-		actor = record.ActorUserID
+		actor = &record.ActorUserID
 	}
 	if record.UserID != 0 {
-		user = record.UserID
+		user = &record.UserID
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO audit_events
-		(occurred_at,event,outcome,actor_user_id,user_id,request_id,method,route,details)
-		VALUES(?,?,?,?,?,?,?,?,?)`, record.Time.UTC().Format(time.RFC3339), record.Event, record.Outcome, actor, user, record.RequestID, record.Method, record.Route, string(details))
-	return err
+	return database.New(s.db).InsertAuditEvent(ctx, database.InsertAuditEventParams{
+		OccurredAt: record.Time.UTC().Format(time.RFC3339), Event: record.Event, Outcome: record.Outcome,
+		ActorUserID: actor, UserID: user, RequestID: record.RequestID, Method: record.Method, Route: record.Route, Details: string(details),
+	})
 }
 
 func attributes(values []slog.Attr) map[string]any {

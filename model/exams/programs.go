@@ -12,56 +12,34 @@ import (
 )
 
 type qualification struct {
-	program, legacy, name, degree string
+	program, legacy, degree string
 }
 
 func (c *Catalog) loadPrograms(ctx context.Context, db database.DBTX) error {
-	rows, err := db.QueryContext(ctx, `SELECT p.id,p.name,pq.study_program_id,COALESCE(sp.name,p.name),COALESCE(pq.degree,'')
-		FROM programs p LEFT JOIN program_qualifications pq ON pq.legacy_program_id=p.id
-		LEFT JOIN study_programs sp ON sp.id=pq.study_program_id WHERE p.deleted_at IS NULL`)
-	if err != nil {
-		return err
-	}
-	var records []struct {
-		id, studyID         sql.NullInt64
-		name, label, degree string
-	}
-	for rows.Next() {
-		var record struct {
-			id, studyID         sql.NullInt64
-			name, label, degree string
-		}
-		if err := rows.Scan(&record.id, &record.name, &record.studyID, &record.label, &record.degree); err != nil {
-			rows.Close()
-			return err
-		}
-		records = append(records, record)
-	}
-	err = rows.Err()
-	rows.Close()
+	records, err := database.New(db).ExamQualifications(ctx)
 	if err != nil {
 		return err
 	}
 	c.qualifications = make(map[int64]qualification)
 	c.programLabels = make(map[string]string)
 	for _, record := range records {
-		legacy, err := lookupID(ctx, db, "programs", record.id.Int64)
+		legacy, err := lookupID(ctx, db, "programs", record.ID)
 		if err != nil {
 			return err
 		}
 		program := legacy
-		if record.studyID.Valid {
-			program, err = lookupID(ctx, db, "study_programs", record.studyID.Int64)
+		if record.StudyProgramID != nil {
+			program, err = lookupID(ctx, db, "study_programs", *record.StudyProgramID)
 			if err != nil {
 				return err
 			}
 		}
-		degree := record.degree
+		degree := record.Degree
 		if degree == "" {
-			_, degree = ProgramName(record.name)
+			_, degree = ProgramName(record.Name)
 		}
-		c.qualifications[record.id.Int64] = qualification{program: program, legacy: legacy, name: record.label, degree: DegreeValue(degree)}
-		c.programLabels[program] = record.label
+		c.qualifications[record.ID] = qualification{program: program, legacy: legacy, degree: DegreeValue(degree)}
+		c.programLabels[program] = record.Label
 	}
 	return nil
 }
@@ -121,8 +99,7 @@ func (c Catalog) sortPrograms() {
 }
 
 func studyProgramID(ctx context.Context, db database.DBTX, legacy int64) (string, error) {
-	var id int64
-	err := db.QueryRowContext(ctx, "SELECT study_program_id FROM program_qualifications WHERE legacy_program_id=?", legacy).Scan(&id)
+	id, err := database.New(db).ExamStudyProgramID(ctx, legacy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return lookupID(ctx, db, "programs", legacy)
 	}

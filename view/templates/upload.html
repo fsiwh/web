@@ -2,29 +2,7 @@
 {{ define "content" }}
   {{ with .Upload }}
     {{ if .Errors }}
-      <div class="govuk-error-summary" data-module="govuk-error-summary">
-        <div role="alert">
-          <h2 class="govuk-error-summary__title">Es gibt ein Problem</h2>
-          <div class="govuk-error-summary__body">
-            <ul class="govuk-list govuk-error-summary__list">
-              {{ range .ErrorFields }}
-                <li>
-                  <a
-                    href="#{{- if eq . "date" -}}
-                      {{ $.Upload.DateAnchor }}
-                    {{- else if or (eq . "program") (eq . "degree") (eq . "version") -}}
-                      {{ . }}-0
-                    {{- else -}}
-                      {{ . }}
-                    {{- end -}}"
-                    >{{ index $.Upload.Errors . }}</a
-                  >
-                </li>
-              {{ end }}
-            </ul>
-          </div>
-        </div>
-      </div>
+      {{ template "field-error-summary" .Problems }}
     {{ end }}
     {{ if .ChooseScope }}
       <p class="govuk-body">
@@ -56,7 +34,7 @@
         hx-select="#main-content"
         hx-swap="outerHTML"
       >
-        <input type="hidden" name="csrf" value="{{ $.CSRF }}" />
+        {{ template "csrf-input" $.CSRF }}
         <input type="hidden" name="module_selection" value="1" />
         {{ if .RevisionID }}
           <input type="hidden" name="revision" value="{{ .RevisionID }}" />
@@ -115,42 +93,7 @@
             </div>
           </fieldset>
         </div>
-        <div class="govuk-form-group {{ if index .Errors "date" }}govuk-form-group--error{{ end }}">
-          <fieldset
-            class="govuk-fieldset"
-            role="group"
-            {{ if index .Errors "date" }}aria-describedby="date-error"{{ end }}
-          >
-            <legend class="govuk-fieldset__legend">Prüfungsdatum</legend>
-            {{ if index .Errors "date" }}
-              <p class="govuk-error-message" id="date-error">
-                <span class="govuk-visually-hidden">Fehler:</span> {{ index .Errors "date" }}
-              </p>
-            {{ end }}
-            <div class="govuk-date-input" id="date">
-              {{ range .DateParts }}
-                <div class="govuk-date-input__item">
-                  <div class="govuk-form-group">
-                    <label class="govuk-label govuk-date-input__label" for="date-{{ .ID }}"
-                      >{{ .Label }}</label
-                    >
-                    <input
-                      class="govuk-input govuk-date-input__input govuk-input--width-{{ .Width }} {{ if .Invalid }}
-                        govuk-input--error
-                      {{ end }}"
-                      id="date-{{ .ID }}"
-                      name="date-{{ .ID }}"
-                      type="text"
-                      inputmode="numeric"
-                      value="{{ .Value }}"
-                      {{ if .Invalid }}aria-invalid="true" aria-describedby="date-error"{{ end }}
-                    />
-                  </div>
-                </div>
-              {{ end }}
-            </div>
-          </fieldset>
-        </div>
+        {{ template "date-field" .DateControl }}
         <div class="govuk-form-group">
           <label class="govuk-label" for="comment">Anmerkung (optional)</label
           ><textarea class="govuk-textarea" id="comment" name="comment" rows="3">

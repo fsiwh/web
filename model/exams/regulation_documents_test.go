@@ -34,9 +34,7 @@ func TestRegulationImportPreservesAndVerifiesSnapshots(t *testing.T) {
 		t.Fatal("duplicate snapshots")
 	}
 	directoryResult, err := s.Regulations(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	page, _ := directoryResult.Filter(RegulationFilter{Version: "2023"}, 1)
 	for _, record := range page.Records {
 		if !strings.HasPrefix(record.Source.PO.URL, "/admin/regulation-documents/") {
@@ -46,9 +44,7 @@ func TestRegulationImportPreservesAndVerifiesSnapshots(t *testing.T) {
 	var id, key string
 	db.QueryRow("SELECT id,blob_key FROM regulation_documents LIMIT 1").Scan(&id, &key)
 	object, _, err := s.RegulationDocument(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	data, err := io.ReadAll(object)
 	object.Close()
 	if err != nil || string(data) != "%PDF-test" {

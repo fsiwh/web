@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"strings"
+
+	"github.com/fachschaftinformatik/web/internal/database"
 )
 
 const StudyProgramsPerPage = 20
@@ -22,36 +24,24 @@ type StudyProgramPage struct {
 }
 
 func (s *Service) StudyPrograms(ctx context.Context) (StudyProgramDirectory, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT sp.id,sp.name,COALESCE(pq.degree,''),COUNT(m.id)
-		FROM study_programs sp
-		LEFT JOIN program_qualifications pq ON pq.study_program_id=sp.id
-			AND EXISTS(SELECT 1 FROM programs p WHERE p.id=pq.legacy_program_id AND p.deleted_at IS NULL)
-		LEFT JOIN modules m ON m.program_id=pq.legacy_program_id AND m.deleted_at IS NULL
-		GROUP BY sp.id,sp.name,pq.degree ORDER BY sp.name COLLATE NOCASE,sp.id,pq.degree`)
+	rows, err := database.New(s.db).ExamStudyPrograms(ctx)
 	if err != nil {
 		return StudyProgramDirectory{}, err
 	}
-	defer rows.Close()
 	result := StudyProgramDirectory{}
 	indices := map[int64]int{}
-	for rows.Next() {
-		var id int64
-		var name, degree string
-		var count int
-		if err := rows.Scan(&id, &name, &degree, &count); err != nil {
-			return StudyProgramDirectory{}, err
-		}
-		index, exists := indices[id]
+	for _, row := range rows {
+		index, exists := indices[row.ID]
 		if !exists {
 			index = len(result.programs)
-			indices[id] = index
-			result.programs = append(result.programs, StudyProgram{Name: name})
+			indices[row.ID] = index
+			result.programs = append(result.programs, StudyProgram{Name: row.Name})
 		}
 		program := &result.programs[index]
-		program.Degrees = appendUnique(program.Degrees, DegreeValue(degree))
-		program.Modules += count
+		program.Degrees = appendUnique(program.Degrees, DegreeValue(row.Degree))
+		program.Modules += int(row.ModuleCount)
 	}
-	return result, rows.Err()
+	return result, nil
 }
 
 func (d StudyProgramDirectory) Filter(query, degree string, number int) (StudyProgramPage, bool) {

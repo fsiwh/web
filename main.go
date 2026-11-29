@@ -33,7 +33,6 @@ import (
 )
 
 var Version = "dev"
-
 var Revision string
 
 func main() {
@@ -199,8 +198,9 @@ func newApplication(ctx context.Context, databasePath string) (_ *application, e
 		buildVersion = cfg.AppVersion
 	}
 	auditStore := audit.NewStore(db)
+	sender := email.NewSender(cfg, org)
 	app.handler, err = controller.New(controller.Services{
-		FeedbackMail:  email.NewSender(cfg, org),
+		FeedbackMail:  sender,
 		Audit:         auditStore,
 		BuildVersion:  buildVersion,
 		BuildRevision: Revision,
@@ -217,27 +217,23 @@ func newApplication(ctx context.Context, databasePath string) (_ *application, e
 	})
 	maintenanceCtx, cancel := context.WithCancel(audit.WithRecorder(ctx, auditStore))
 	app.cancel, app.done = cancel, make(chan struct{})
+	maintain := func(label string, operation func() error) {
+		if err := operation(); err != nil && maintenanceCtx.Err() == nil {
+			log.Printf("%s maintenance: %v", label, err)
+		}
+	}
 	go func() {
 		defer close(app.done)
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
-		sender := email.NewSender(cfg, org)
 		for {
-			if err := examDocuments.CleanupBlobs(maintenanceCtx); err != nil && maintenanceCtx.Err() == nil {
-				log.Printf("Exam document maintenance: %v", err)
-			}
-			if err := publications.CleanupBlobs(maintenanceCtx); err != nil && maintenanceCtx.Err() == nil {
-				log.Printf("Meeting file maintenance: %v", err)
-			}
+			maintain("Exam document", func() error { return examDocuments.CleanupBlobs(maintenanceCtx) })
+			maintain("Meeting file", func() error { return publications.CleanupBlobs(maintenanceCtx) })
 			var err error
 			if cfg.SMTPHost != "" {
 				err = identity.DeliverMail(maintenanceCtx, sender)
-				if err := examDocuments.DeliverSubmissionMail(maintenanceCtx, sender); err != nil && maintenanceCtx.Err() == nil {
-					log.Printf("Submission mail maintenance: %v", err)
-				}
-				if err := examDocuments.DeliverSubmissionDecisionMail(maintenanceCtx, sender); err != nil && maintenanceCtx.Err() == nil {
-					log.Printf("Submission decision mail maintenance: %v", err)
-				}
+				maintain("Submission mail", func() error { return examDocuments.DeliverSubmissionMail(maintenanceCtx, sender) })
+				maintain("Submission decision mail", func() error { return examDocuments.DeliverSubmissionDecisionMail(maintenanceCtx, sender) })
 			} else {
 				err = identity.PurgeExpired(maintenanceCtx)
 			}

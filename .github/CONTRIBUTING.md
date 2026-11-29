@@ -21,16 +21,16 @@ go test -race ./...
 go vet ./...
 ```
 
-Run `go generate ./internal/database ./internal/testdb` when changing SQL queries
+After changing queries, run `go generate ./internal/database ./internal/testdb ./internal/publicid`
 and include the generated changes. Write queries in `.sql` files and call the
 sqlc-generated Go methods in application and test code. Use model APIs for
 test setup when they express the intended state. Use synthetic data and reserved
-addresses such as
-`person@example.invalid` in tests. Test each behavior at the layer that owns it.
+addresses such as `person@example.invalid` in tests. Test each behavior at the
+layer that owns it.
 
 Use clear English names in code, lowercase English URL paths, and consistent
-German terms in the UI. Follow [Effective Go](https://go.dev/doc/effective_go#names) and run
-`go fmt ./...`. Keep comments short and reserve them for non-obvious constraints.
+German terms in the UI. Follow [Effective Go](https://go.dev/doc/effective_go#names)
+and run `go fmt ./...`. Keep only comments that explain non-obvious constraints.
 Use separate lines instead of semicolons to join shell commands.
 
 ## Commit and open a pull request

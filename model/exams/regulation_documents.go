@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/model/meetings"
 	"github.com/fachschaftinformatik/web/storage"
@@ -22,6 +23,7 @@ func (s *Service) ImportRegulationDocuments(ctx context.Context, directory strin
 	if !ok {
 		return ErrStorage
 	}
+	queries := database.New(s.db)
 	documents := map[string]bool{}
 	for _, source := range regulationSources() {
 		all := append([]RegulationDocument{source.PO, source.Handbook}, source.Amendments...)
@@ -45,14 +47,12 @@ func (s *Service) ImportRegulationDocuments(ctx context.Context, directory strin
 		}
 		digest := sha256.Sum256(data)
 		checksum := hex.EncodeToString(digest[:])
-		var key, storedChecksum string
-		var size int64
-		err = s.db.QueryRowContext(ctx, "SELECT blob_key,sha256,nbytes FROM regulation_documents WHERE source_url=?", source).Scan(&key, &storedChecksum, &size)
+		snapshot, err := queries.ExamRegulationSnapshot(ctx, source)
 		if err == nil {
-			if storedChecksum != checksum {
+			if snapshot.Sha256 != checksum {
 				return fmt.Errorf("snapshot differs: %s", filename)
 			}
-			if err := verifyStoredObject(ctx, s.storage, key, checksum, size); err != nil {
+			if err := verifyStoredObject(ctx, s.storage, snapshot.BlobKey, checksum, snapshot.Nbytes); err != nil {
 				return err
 			}
 			continue
@@ -61,12 +61,14 @@ func (s *Service) ImportRegulationDocuments(ctx context.Context, directory strin
 			return err
 		}
 		id := publicid.New()
-		key = "regulations/" + storage.NewObjectToken() + "/" + filename
+		key := "regulations/" + storage.NewObjectToken() + "/" + filename
 		if err = provider.Upload(ctx, key, bytes.NewReader(data), int64(len(data)), "application/pdf"); err != nil {
 			_ = provider.Delete(ctx, key)
 			return err
 		}
-		_, err = s.db.ExecContext(ctx, "INSERT INTO regulation_documents(id,source_url,filename,blob_key,sha256,nbytes) VALUES(?,?,?,?,?,?)", id, source, filename, key, checksum, len(data))
+		err = queries.ExamInsertRegulationDocument(ctx, database.ExamInsertRegulationDocumentParams{
+			ID: id, SourceUrl: source, Filename: filename, BlobKey: key, Sha256: checksum, Nbytes: int64(len(data)),
+		})
 		if err != nil {
 			return errors.Join(err, provider.Delete(ctx, key))
 		}
@@ -75,30 +77,22 @@ func (s *Service) ImportRegulationDocuments(ctx context.Context, directory strin
 }
 
 func (s *Service) RegulationDocument(ctx context.Context, id string) (*storage.Object, string, error) {
-	var key, filename string
-	if err := s.db.QueryRowContext(ctx, "SELECT blob_key,filename FROM regulation_documents WHERE id=?", id).Scan(&key, &filename); err != nil {
+	document, err := database.New(s.db).ExamRegulationDocument(ctx, id)
+	if err != nil {
 		return nil, "", err
 	}
-	object, err := s.storage.GetObject(ctx, key)
-	return object, filename, err
+	object, err := s.storage.GetObject(ctx, document.BlobKey)
+	return object, document.Filename, err
 }
 
 func (s *Service) storedRegulationSources(ctx context.Context) ([]RegulationSource, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT source_url,id FROM regulation_documents")
+	rows, err := database.New(s.db).ExamRegulationLinks(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	links := map[string]string{}
-	for rows.Next() {
-		var source, id string
-		if err := rows.Scan(&source, &id); err != nil {
-			return nil, err
-		}
-		links[source] = "/admin/regulation-documents/" + id
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	for _, row := range rows {
+		links[row.SourceUrl] = "/admin/regulation-documents/" + row.ID
 	}
 	sources := regulationSources()
 	replace := func(d *RegulationDocument) {

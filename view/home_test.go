@@ -11,7 +11,7 @@ func TestLandingContentRendersWithoutPageState(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	if err := renderer.pages["landing"].ExecuteTemplate(&out, "home/content", LandingContent{
+	if err := renderer.pages["landing"].ExecuteTemplate(&out, "content", LandingContent{
 		Organization: Organization{ShortName: "FS <Informatik>"},
 	}); err != nil {
 		t.Fatal(err)
@@ -49,7 +49,7 @@ func TestHomeSectionsRenderTheirOwnContracts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			page := Page{SignedIn: signedIn, CSRF: "csrf-token", Home: HomePage{Posts: []HomePost{post}}}
 			var out strings.Builder
-			if err := renderer.pages["landing"].ExecuteTemplate(&out, "home/forum", page.LandingContent().Posts); err != nil {
+			if err := renderer.pages["landing"].ExecuteTemplate(&out, "home/latest", homeLatest(page.LandingContent(), true)); err != nil {
 				t.Fatal(err)
 			}
 			body := out.String()
@@ -74,7 +74,7 @@ func TestHomeSectionsRenderTheirOwnContracts(t *testing.T) {
 	}
 	t.Run("announcements", func(t *testing.T) {
 		var out strings.Builder
-		if err := renderer.pages["landing"].ExecuteTemplate(&out, "home/announcements", []HomePost{post}); err != nil {
+		if err := renderer.pages["landing"].ExecuteTemplate(&out, "home/latest", homeLatest(LandingContent{Announcements: []HomePost{post}}, false)); err != nil {
 			t.Fatal(err)
 		}
 		body := out.String()

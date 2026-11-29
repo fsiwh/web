@@ -1,8 +1,4 @@
-{{ define "sidebar" }}{{ end }}
 {{ define "content" }}
-  {{ template "home/content" . }}
-{{ end }}
-{{ define "home/content" }}
   <div class="app-masthead">
     <div class="govuk-width-container">
       <div class="app-masthead__layout">
@@ -93,7 +89,6 @@
                       <img
                         class="app-event-carousel__image"
                         src="{{ $cover.Source }}"
-                        {{ if $cover.Width }}width="{{ $cover.Width }}" height="{{ $cover.Height }}"{{ end }}
                         alt=""
                         {{ if $index }}loading="lazy"{{ else }}fetchpriority="high"{{ end }}
                         decoding="async"
@@ -147,68 +142,39 @@
     </div>
   </div>
   <div class="govuk-width-container govuk-main-wrapper govuk-main-wrapper--l">
-    {{ template "home/announcements" .Announcements }}
-    {{ template "home/forum" .Posts }}
+    {{ template "home/latest" (homeLatest . false) }}
+    {{ template "home/latest" (homeLatest . true) }}
     {{ template "home/organisation" . }}
   </div>
 {{ end }}
-{{ define "home/announcements" }}
-    <section class="app-home-latest" aria-labelledby="home-announcements">
-      <h2 class="govuk-heading-m app-home-latest__heading" id="home-announcements">Ankündigungen</h2>
-      <div class="govuk-grid-row">
-        <div class="govuk-grid-column-two-thirds">
-          {{ if . }}
-            <ul class="govuk-list app-home-latest__list" role="list">
-              {{ range . }}
-                <li>
-                  <h3 class="govuk-heading-s app-home-latest__title">
-                    <a class="govuk-link" href="{{ .URL }}">{{ .Title }}</a>
-                  </h3>
-                  <p class="govuk-body-s app-home-latest__metadata">
-                    <span class="govuk-visually-hidden">Veröffentlicht am </span><time datetime="{{ .DateISO }}">{{ .Date }}</time>
-                  </p>
-                </li>
-              {{ end }}
-            </ul>
-          {{ else }}
-            <p class="govuk-body">Noch keine Ankündigungen veröffentlicht.</p>
-          {{ end }}
-          <p class="govuk-body app-home-latest__all"><a class="govuk-link" href="/news">Alle Ankündigungen</a></p>
-        </div>
-      </div>
-    </section>
-{{ end }}
-{{ define "home/forum" }}
-    <section class="app-home-latest" aria-labelledby="home-forum">
-      <h2 class="govuk-heading-m app-home-latest__heading" id="home-forum">Aktuelle Beiträge</h2>
-      <div class="govuk-grid-row">
-        <div class="govuk-grid-column-two-thirds">
-        {{ if . }}
+{{ define "home/latest" }}
+  <section class="app-home-latest" aria-labelledby="{{ .ID }}">
+    <h2 class="govuk-heading-m app-home-latest__heading" id="{{ .ID }}">{{ .Title }}</h2>
+    <div class="govuk-grid-row">
+      <div class="govuk-grid-column-two-thirds">
+        {{ if .Posts }}
           <ul class="govuk-list app-home-latest__list" role="list">
-            {{ range . }}
+            {{ range .Posts }}
               <li>
-                <h3 class="govuk-heading-s app-home-latest__title">
-                  <a class="govuk-link" href="{{ .URL }}">{{ .Title }}</a>
-                </h3>
-                {{ if .Summary }}
-                  <p class="govuk-body govuk-!-margin-bottom-2">{{ .Summary }}</p>
+                <h3 class="govuk-heading-s app-home-latest__title"><a class="govuk-link" href="{{ .URL }}">{{ .Title }}</a></h3>
+                {{ if $.Forum }}
+                  {{ if .Summary }}<p class="govuk-body govuk-!-margin-bottom-2">{{ .Summary }}</p>{{ end }}
+                  <div class="app-post-meta">{{ template "vote" .Vote }}
                 {{ end }}
-                <div class="app-post-meta">
-                  {{ template "vote" .Vote }}
-                  <p class="govuk-body-s app-home-latest__metadata">
-                    <span class="govuk-visually-hidden">Veröffentlicht am </span><time datetime="{{ .DateISO }}">{{ .Date }}</time>
-                  </p>
-                </div>
+                <p class="govuk-body-s app-home-latest__metadata">
+                  <span class="govuk-visually-hidden">Veröffentlicht am </span><time datetime="{{ .DateISO }}">{{ .Date }}</time>
+                </p>
+                {{ if $.Forum }}</div>{{ end }}
               </li>
             {{ end }}
           </ul>
         {{ else }}
-          <p class="govuk-body">Noch keine Themen veröffentlicht.</p>
+          <p class="govuk-body">{{ .Empty }}</p>
         {{ end }}
-        <p class="govuk-body app-home-latest__all"><a class="govuk-link" href="/posts">Alle Beiträge im Forum</a></p>
-        </div>
+        <p class="govuk-body app-home-latest__all"><a class="govuk-link" href="{{ .URL }}">{{ .All }}</a></p>
       </div>
-    </section>
+    </div>
+  </section>
 {{ end }}
 {{ define "home/organisation" }}
     <section class="app-home-organisation app-home-about" aria-labelledby="home-what-we-do">

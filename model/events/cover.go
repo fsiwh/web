@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/fachschaftinformatik/web/internal/datetime"
 	"image"
 	"image/color"
 	"image/draw"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fachschaftinformatik/web/internal/database"
+	"github.com/fachschaftinformatik/web/internal/datetime"
 	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/storage"
 	xdraw "golang.org/x/image/draw"
@@ -31,9 +32,8 @@ type CoverUpload struct {
 	Remove bool
 }
 
-func permission(ctx context.Context, db querier, user int64) error {
-	var role string
-	err := db.QueryRowContext(ctx, `SELECT role FROM users WHERE id=? AND active=1 AND verified=1 AND deleted_at IS NULL AND role IN ('admin','editor')`, user).Scan(&role)
+func permission(ctx context.Context, q *database.Queries, user int64) error {
+	_, err := q.GetEditorialRole(ctx, user)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrForbidden
 	}
@@ -41,7 +41,7 @@ func permission(ctx context.Context, db querier, user int64) error {
 }
 
 func (s *Service) CanPublish(ctx context.Context, user int64) error {
-	return permission(ctx, s.db, user)
+	return permission(ctx, s.q, user)
 }
 
 func prepareCover(data []byte) ([]byte, int, int, error) {
@@ -76,26 +76,25 @@ func prepareCover(data []byte) ([]byte, int, int, error) {
 	return encoded.Bytes(), w, h, nil
 }
 
-func (s *Service) OpenCover(ctx context.Context, post string) (*storage.Object, error) {
-	post, resolveErr := resolve(ctx, s.db, "events", post)
-	if resolveErr != nil {
-		return nil, resolveErr
+func (s *Service) OpenCover(ctx context.Context, event string) (*storage.Object, error) {
+	id, err := resolve(ctx, s.db, "events", event)
+	if err != nil {
+		return nil, err
 	}
-	var key string
-	err := s.db.QueryRowContext(ctx, `SELECT cover_key FROM calendar_events WHERE id=? AND deleted_at IS NULL AND cover_key!=''`, post).Scan(&key)
+	cover, err := s.q.GetCalendarEventCover(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	if !validCoverKey(key) {
+	if !validCoverKey(cover.CoverKey) {
 		return nil, ErrNotFound
 	}
 	if s.storage == nil {
 		return nil, ErrCoverStorage
 	}
-	object, err := s.storage.GetObject(ctx, key)
+	object, err := s.storage.GetObject(ctx, cover.CoverKey)
 	if err != nil {
 		return nil, ErrCoverStorage
 	}

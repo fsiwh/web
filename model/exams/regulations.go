@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"strings"
+
+	"github.com/fachschaftinformatik/web/internal/database"
 )
 
 const RegulationsPerPage = 20
@@ -21,31 +23,7 @@ type RegulationPage struct {
 }
 
 func (s *Service) Regulations(ctx context.Context) (RegulationDirectory, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT pv.program_id,COALESCE(sp.name,p.name),COALESCE(pq.degree,''),pv.name
-		FROM program_versions pv JOIN programs p ON p.id=pv.program_id AND p.deleted_at IS NULL
-		LEFT JOIN program_qualifications pq ON pq.legacy_program_id=p.id
-		LEFT JOIN study_programs sp ON sp.id=pq.study_program_id
-		ORDER BY pv.name DESC,COALESCE(sp.name,p.name) COLLATE NOCASE,pq.degree,p.id`)
-	if err != nil {
-		return RegulationDirectory{}, err
-	}
-	var result RegulationDirectory
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		var record Regulation
-		if err := rows.Scan(&id, &record.Program, &record.Degree, &record.Version); err != nil {
-			rows.Close()
-			return RegulationDirectory{}, err
-		}
-		if record.Degree == "" {
-			record.Program, record.Degree = ProgramName(record.Program)
-		}
-		result.records = append(result.records, record)
-		ids = append(ids, id)
-	}
-	err = rows.Err()
-	rows.Close()
+	rows, err := database.New(s.db).ExamRegulations(ctx)
 	if err != nil {
 		return RegulationDirectory{}, err
 	}
@@ -53,9 +31,13 @@ func (s *Service) Regulations(ctx context.Context) (RegulationDirectory, error) 
 	if err != nil {
 		return RegulationDirectory{}, err
 	}
-	for i := range result.records {
-		r := &result.records[i]
-		r.ProgramID, err = lookupID(ctx, s.db, "programs", ids[i])
+	var result RegulationDirectory
+	for _, row := range rows {
+		r := Regulation{Program: row.Program, Degree: row.Degree, Version: row.Version}
+		if r.Degree == "" {
+			r.Program, r.Degree = ProgramName(r.Program)
+		}
+		r.ProgramID, err = lookupID(ctx, s.db, "programs", row.ProgramID)
 		if err != nil {
 			return RegulationDirectory{}, err
 		}
@@ -67,6 +49,7 @@ func (s *Service) Regulations(ctx context.Context) (RegulationDirectory, error) 
 				break
 			}
 		}
+		result.records = append(result.records, r)
 	}
 	return result, nil
 }

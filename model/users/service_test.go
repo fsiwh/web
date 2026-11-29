@@ -1,13 +1,16 @@
 package users
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/testdb"
 	"golang.org/x/crypto/bcrypt"
@@ -17,9 +20,7 @@ func testService(t *testing.T) (*Service, *sql.DB) {
 	t.Helper()
 	path := testdb.Path(t)
 	db, err := database.NewConnection(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	t.Cleanup(func() { db.Close() })
 	return NewService(db, "https://example.org", DomainPolicy{Registration: []string{"students.example.invalid"}, Accounts: []string{"students.example.invalid", "council.example.invalid"}}), db
 }
@@ -28,35 +29,25 @@ func TestExistingCredentialsAndPersistentSessionPolicy(t *testing.T) {
 	s, db := testService(t)
 	ctx := context.Background()
 	hash, err := bcrypt.GenerateFromPassword([]byte("existing password"), bcrypt.MinCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO users (id,email,name,password,role,active,verified) VALUES (42,'existing@council.example.invalid','Existing',?,'admin',1,1)`, string(hash)); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
+	execFixture(t, db, `INSERT INTO users (id,email,name,password,role,active,verified) VALUES (42,'existing@council.example.invalid','Existing',?,'admin',1,1)`, string(hash))
 	id, err := s.Login(ctx, "existing@council.example.invalid", "existing password")
 	if err != nil || id != 42 {
 		t.Fatalf("legacy login: %d %v", id, err)
 	}
 	session, err := s.CreateSession(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	restarted := NewService(db, "https://example.org", DomainPolicy{Registration: []string{"students.example.invalid"}, Accounts: []string{"students.example.invalid", "council.example.invalid"}})
 	loaded, err := restarted.Session(ctx, session.ID)
 	if err != nil || loaded == nil || !loaded.CanAdmin() || loaded.CSRF != session.CSRF {
 		t.Fatalf("persisted session: %+v %v", loaded, err)
 	}
-	if _, err := db.Exec(`UPDATE users SET role='user' WHERE id=42`); err != nil {
-		t.Fatal(err)
-	}
+	execFixture(t, db, `UPDATE users SET role='user' WHERE id=42`)
 	loaded, err = restarted.Session(ctx, session.ID)
 	if err != nil || loaded == nil || loaded.CanAdmin() {
 		t.Fatal("role changes did not take effect")
 	}
-	if _, err := db.Exec(`UPDATE users SET active=0 WHERE id=42`); err != nil {
-		t.Fatal(err)
-	}
+	execFixture(t, db, `UPDATE users SET active=0 WHERE id=42`)
 	loaded, err = restarted.Session(ctx, session.ID)
 	if err != nil || loaded != nil {
 		t.Fatal("inactive user retained session")
@@ -69,13 +60,9 @@ func TestExistingCredentialsAndPersistentSessionPolicy(t *testing.T) {
 func queuedToken(t *testing.T, db *sql.DB, kind string) string {
 	t.Helper()
 	var link string
-	if err := db.QueryRow(`SELECT link FROM mail_outbox WHERE kind=?`, kind).Scan(&link); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, db.QueryRow(`SELECT link FROM mail_outbox WHERE kind=?`, kind).Scan(&link))
 	u, err := url.Parse(link)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	wantPath := "/email/confirm"
 	if kind == "reset" {
 		wantPath = "/password/reset"
@@ -88,42 +75,37 @@ func queuedToken(t *testing.T, db *sql.DB, kind string) string {
 
 func TestRegistrationVerificationAndSingleUseReset(t *testing.T) {
 	s, db := testService(t)
-	ctx := context.Background()
+	var logs bytes.Buffer
+	ctx := audit.WithLogger(t.Context(), slog.New(slog.NewJSONHandler(&logs, nil)))
+	ctx = audit.WithRecorder(ctx, audit.NewStore(db))
 	password := strings.Repeat("🔐", 40)
-	if err := s.Register(ctx, "Kim Beispiel", "KIM@students.example.invalid", password, "", "", ""); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.Register(ctx, "Kim Beispiel", "KIM@students.example.invalid", password, "", "", ""))
 	if _, err := s.Login(ctx, "kim@students.example.invalid", password); !errors.Is(err, ErrUnverified) {
 		t.Fatal(err)
 	}
-	verify := queuedToken(t, db, "verify")
-	if err := s.ConsumeToken(ctx, verify, "verify", ""); err != nil {
-		t.Fatal(err)
+	if err := s.Register(ctx, "Kim Beispiel", "kim@students.example.invalid", password, "", "", ""); !errors.Is(err, ErrEmailExists) {
+		t.Fatal("duplicate registration was not rejected", err)
 	}
+	verify := queuedToken(t, db, "verify")
+	mustSucceed(t, s.ConsumeToken(ctx, verify, "verify", ""))
 	if err := s.ConsumeToken(ctx, verify, "verify", ""); !errors.Is(err, ErrToken) {
 		t.Fatal("verification link reused")
 	}
+	var rejected int
+	if err := db.QueryRow(`SELECT count(DISTINCT outcome) FROM audit_events WHERE outcome IN ('email_exists','invalid_or_expired_link')`).Scan(&rejected); err != nil || rejected != 2 || strings.Contains(logs.String(), "audit persistence failed") {
+		t.Fatal("transactional rejections did not persist their audit outcomes", rejected, err)
+	}
 	userID, err := s.Login(ctx, "kim@students.example.invalid", password)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	session, err := s.CreateSession(ctx, userID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	if session.CanAdmin() {
 		t.Fatal("registration granted administration")
 	}
-	if err := s.RequestReset(ctx, "missing@council.example.invalid"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RequestReset(ctx, "kim@students.example.invalid"); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.RequestReset(ctx, "missing@council.example.invalid"))
+	mustSucceed(t, s.RequestReset(ctx, "kim@students.example.invalid"))
 	reset := queuedToken(t, db, "reset")
-	if err := s.ConsumeToken(ctx, reset, "reset", "new password"); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.ConsumeToken(ctx, reset, "reset", "new password"))
 	if err := s.ConsumeToken(ctx, reset, "reset", "other password"); !errors.Is(err, ErrToken) {
 		t.Fatal("reset link reused")
 	}
@@ -162,9 +144,11 @@ func (m *queuedMailer) SendPasswordResetEmail(to, name, link string) error {
 func TestOutboxRetriesAndExpiredTokens(t *testing.T) {
 	s, db := testService(t)
 	ctx := context.Background()
-	for _, email := range []string{"first@students.example.invalid", "second@students.example.invalid"} {
-		if err := s.Register(ctx, "Test Person", email, "valid password", "", "", ""); err != nil {
-			t.Fatal(err)
+	execFixture(t, db, `INSERT INTO users(id,email,name,password,active,verified) VALUES
+		(1,'first@students.example.invalid','First','!',1,0),(2,'second@students.example.invalid','Second','!',1,0)`)
+	for _, user := range []int64{1, 2} {
+		if queued, err := s.ResendConfirmation(ctx, user); err != nil || !queued {
+			t.Fatalf("queue confirmation for %d: queued=%t, %v", user, queued, err)
 		}
 	}
 	mailer := &queuedMailer{failTo: "first@students.example.invalid"}
@@ -179,25 +163,17 @@ func TestOutboxRetriesAndExpiredTokens(t *testing.T) {
 		t.Fatal("failed message not retained")
 	}
 	mailer.failTo = ""
-	if err := s.DeliverMail(ctx, mailer); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.DeliverMail(ctx, mailer))
 	if len(mailer.delivered) != 2 {
 		t.Fatal("retry lost or duplicated mail")
 	}
-	if err := s.RequestReset(ctx, "first@students.example.invalid"); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.RequestReset(ctx, "first@students.example.invalid"))
 	value := queuedToken(t, db, "reset")
-	if _, err := db.Exec(`UPDATE user_tokens SET expires_at='2000-01-01T00:00:00Z' WHERE kind='reset'`); err != nil {
-		t.Fatal(err)
-	}
+	execFixture(t, db, `UPDATE user_tokens SET expires_at='2000-01-01T00:00:00Z' WHERE kind='reset'`)
 	if err := s.ConsumeToken(ctx, value, "reset", "changed password"); !errors.Is(err, ErrToken) {
 		t.Fatal("expired link accepted")
 	}
-	if err := s.DeliverMail(ctx, mailer); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.DeliverMail(ctx, mailer))
 	if len(mailer.delivered) != 2 {
 		t.Fatal("expired link was sent")
 	}
@@ -205,6 +181,7 @@ func TestOutboxRetriesAndExpiredTokens(t *testing.T) {
 
 func TestInvalidResetLinkRejectedBeforePasswordWork(t *testing.T) {
 	s, _ := testService(t)
+	// An invalid link takes precedence even over invalid password input.
 	if err := s.ConsumeToken(context.Background(), strings.Repeat("a", 64), "reset", ""); !errors.Is(err, ErrToken) {
 		t.Fatalf("unknown link reached password handling: %v", err)
 	}
@@ -213,29 +190,32 @@ func TestInvalidResetLinkRejectedBeforePasswordWork(t *testing.T) {
 func TestInvitationPromotionRevokesExistingSessions(t *testing.T) {
 	s, db := testService(t)
 	ctx := context.Background()
-	if _, err := db.Exec(`INSERT INTO users (id,email,name,password,role,active,verified) VALUES (42,'existing@council.example.invalid','Existing','!','user',1,1)`); err != nil {
-		t.Fatal(err)
-	}
+	execFixture(t, db, `INSERT INTO users (id,email,name,password,role,active,verified) VALUES (42,'existing@council.example.invalid','Existing','!','user',1,1)`)
 	session, err := s.CreateSession(ctx, 42)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	defer tx.Rollback()
 	user, err := s.Invite(ctx, tx, "Existing", "existing@council.example.invalid")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
+	mustSucceed(t, tx.Commit())
 	if user.Role != "editor" {
 		t.Fatal("invitation did not promote member")
 	}
 	if loaded, err := s.Session(ctx, session.ID); err != nil || loaded != nil {
 		t.Fatalf("old session gained editor privileges: %+v %v", loaded, err)
 	}
+}
+
+func mustSucceed(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func execFixture(t *testing.T, db *sql.DB, query string, args ...any) {
+	t.Helper()
+	_, err := db.ExecContext(t.Context(), query, args...)
+	mustSucceed(t, err)
 }

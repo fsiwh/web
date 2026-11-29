@@ -2,12 +2,12 @@ package view
 
 import (
 	"fmt"
+
 	"github.com/fachschaftinformatik/web/internal/urls"
 )
 
 type Image struct {
 	ID, Title, Description string
-	Width, Height          int
 	AlbumCover             bool
 }
 

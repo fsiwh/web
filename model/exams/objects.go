@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"time"
 
 	"github.com/fachschaftinformatik/web/internal/database"
@@ -25,15 +26,43 @@ type stagedObject struct {
 	existing      bool
 }
 
-// Stage bytes before taking SQLite's writer lock.
+func (s *Service) discardStaged(ctx context.Context, storage writableStorage, attempts []string, err error) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	for _, key := range attempts {
+		if cleanupErr := storage.Delete(cleanup, key); cleanupErr != nil {
+			queueErr := database.New(s.db).ExamQueueObjectCleanup(cleanup, key)
+			err = errors.Join(errors.Join(err, fmt.Errorf("remove uncommitted object: %w", cleanupErr)), queueErr)
+		}
+	}
+	return err
+}
+
+func retireObjects(ctx context.Context, tx *sql.Tx) error {
+	queries := database.New(tx)
+	if err := queries.ExamQueueRetiredObjects(ctx); err != nil {
+		return err
+	}
+	if err := queries.ExamQueueRetiredLegacyObjects(ctx); err != nil {
+		return err
+	}
+	return queries.ExamRemoveRetiredObjects(ctx)
+}
+
+func (s *Service) cleanupReplaced(ctx context.Context, label string) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := s.CleanupBlobs(cleanup); err != nil {
+		log.Printf("Remove replaced %s object: %v", label, err)
+	}
+}
+
 func stageObject(ctx context.Context, db database.DBTX, storage writableStorage, value []byte, attempts *[]string) (stagedObject, error) {
 	digest := sha256.Sum256(value)
 	checksum := hex.EncodeToString(digest[:])
-	var key string
-	var size int64
-	err := db.QueryRowContext(ctx, "SELECT blob_key,nbytes FROM archive_objects WHERE checksum=?", checksum).Scan(&key, &size)
+	stored, err := database.New(db).ExamObject(ctx, checksum)
 	if err == nil {
-		object, err := storage.GetObject(ctx, key)
+		object, err := storage.GetObject(ctx, stored.BlobKey)
 		if err != nil {
 			return stagedObject{}, fmt.Errorf("%w: %w", ErrStorage, err)
 		}
@@ -43,15 +72,15 @@ func stageObject(ctx context.Context, db database.DBTX, storage writableStorage,
 		if readErr != nil {
 			return stagedObject{}, fmt.Errorf("%w: %w", ErrStorage, readErr)
 		}
-		if n != int64(len(value)) || size != n || hex.EncodeToString(hash.Sum(nil)) != checksum {
+		if n != int64(len(value)) || stored.Nbytes != n || hex.EncodeToString(hash.Sum(nil)) != checksum {
 			return stagedObject{}, fmt.Errorf("%w: Prüfsumme der vorhandenen Datei stimmt nicht überein", ErrStorage)
 		}
-		return stagedObject{checksum: checksum, key: key, size: size, existing: true}, nil
+		return stagedObject{checksum: checksum, key: stored.BlobKey, size: stored.Nbytes, existing: true}, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return stagedObject{}, err
 	}
-	key = "archive/objects/" + checksum + "/" + rand.Text() + ".pdf"
+	key := "archive/objects/" + checksum + "/" + rand.Text() + ".pdf"
 	*attempts = append(*attempts, key)
 	if err := storage.Upload(ctx, key, bytes.NewReader(value), int64(len(value)), "application/pdf"); err != nil {
 		return stagedObject{}, fmt.Errorf("%w: %w", ErrStorage, err)
@@ -60,26 +89,24 @@ func stageObject(ctx context.Context, db database.DBTX, storage writableStorage,
 }
 
 func (o stagedObject) attach(ctx context.Context, tx *sql.Tx) (string, error) {
+	queries := database.New(tx)
 	if o.existing {
-		var key string
-		var size int64
-		if err := tx.QueryRowContext(ctx, "SELECT blob_key,nbytes FROM archive_objects WHERE checksum=?", o.checksum).Scan(&key, &size); errors.Is(err, sql.ErrNoRows) {
-			return "", ErrConflict
-		} else if err != nil {
-			return "", err
-		}
-		// Never revive an object already selected for cleanup.
-		if key != o.key || size != o.size {
+		stored, err := queries.ExamObject(ctx, o.checksum)
+		if errors.Is(err, sql.ErrNoRows) {
 			return "", ErrConflict
 		}
-	} else {
-		result, err := tx.ExecContext(ctx, "INSERT INTO archive_objects(checksum,blob_key,nbytes) VALUES(?,?,?) ON CONFLICT(checksum) DO NOTHING", o.checksum, o.key, o.size)
 		if err != nil {
 			return "", err
 		}
-		if n, err := result.RowsAffected(); err != nil {
+		if stored.BlobKey != o.key || stored.Nbytes != o.size {
+			return "", ErrConflict
+		}
+	} else {
+		n, err := queries.ExamAttachObject(ctx, database.ExamAttachObjectParams{Checksum: o.checksum, BlobKey: o.key, Nbytes: o.size})
+		if err != nil {
 			return "", err
-		} else if n != 1 {
+		}
+		if n != 1 {
 			return "", ErrConflict
 		}
 	}
@@ -93,20 +120,8 @@ func (s *Service) CleanupBlobs(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT blob_key FROM archive_blob_cleanup WHERE NOT EXISTS(SELECT 1 FROM archive_objects o WHERE o.blob_key=archive_blob_cleanup.blob_key) LIMIT 16")
-	if err != nil {
-		return err
-	}
-	var keys []string
-	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
-			rows.Close()
-			return err
-		}
-		keys = append(keys, key)
-	}
-	err = errors.Join(rows.Err(), rows.Close())
+	queries := database.New(s.db)
+	keys, err := queries.ExamObjectCleanupBatch(ctx)
 	if err != nil {
 		return err
 	}
@@ -116,53 +131,35 @@ func (s *Service) CleanupBlobs(ctx context.Context) error {
 			failures = errors.Join(failures, err)
 			continue
 		}
-		if _, err := s.db.ExecContext(ctx, "DELETE FROM archive_blob_cleanup WHERE blob_key=?", key); err != nil {
+		if err := queries.ExamRemoveObjectCleanup(ctx, key); err != nil {
 			return err
 		}
 	}
-	rows, err = s.db.QueryContext(ctx, `SELECT c.blob_key,c.checksum,o.blob_key,o.nbytes FROM archive_legacy_copies c JOIN archive_objects o ON o.checksum=c.checksum ORDER BY c.blob_key LIMIT 16`)
-	if err != nil {
-		return err
-	}
-	type redundant struct {
-		key, checksum, target string
-		size                  int64
-	}
-	var copies []redundant
-	for rows.Next() {
-		var copy redundant
-		if err := rows.Scan(&copy.key, &copy.checksum, &copy.target, &copy.size); err != nil {
-			rows.Close()
-			return err
-		}
-		copies = append(copies, copy)
-	}
-	err = errors.Join(rows.Err(), rows.Close())
+	copies, err := queries.ExamLegacyObjectBatch(ctx)
 	if err != nil {
 		return err
 	}
 	for _, copy := range copies {
-		if err := verifyStoredObject(ctx, storage, copy.target, copy.checksum, copy.size); err != nil {
+		if err := verifyStoredObject(ctx, storage, copy.Target, copy.Checksum, copy.Nbytes); err != nil {
 			failures = errors.Join(failures, err)
 			continue
 		}
-		if err := verifyStoredObject(ctx, storage, copy.key, copy.checksum, copy.size); err != nil && !errors.Is(err, objectstore.ErrNotFound) {
+		if err := verifyStoredObject(ctx, storage, copy.BlobKey, copy.Checksum, copy.Nbytes); err != nil && !errors.Is(err, objectstore.ErrNotFound) {
 			failures = errors.Join(failures, err)
 			continue
 		}
-		// A concurrent edit may have retired the target.
-		var active bool
-		if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM archive_objects WHERE checksum=? AND blob_key=?)", copy.checksum, copy.target).Scan(&active); err != nil {
+		active, err := queries.ExamObjectStillActive(ctx, database.ExamObjectStillActiveParams{Checksum: copy.Checksum, BlobKey: copy.Target})
+		if err != nil {
 			return err
 		}
-		if !active {
+		if active == 0 {
 			continue
 		}
-		if err := storage.Delete(ctx, copy.key); err != nil {
+		if err := storage.Delete(ctx, copy.BlobKey); err != nil {
 			failures = errors.Join(failures, err)
 			continue
 		}
-		if _, err := s.db.ExecContext(ctx, "DELETE FROM archive_legacy_copies WHERE blob_key=?", copy.key); err != nil {
+		if err := queries.ExamRemoveLegacyObject(ctx, copy.BlobKey); err != nil {
 			return err
 		}
 	}

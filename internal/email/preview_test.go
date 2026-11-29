@@ -2,16 +2,12 @@ package email
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"flag"
 	"html/template"
-	"io"
-	"mime"
-	"mime/multipart"
-	"net/mail"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/database"
@@ -42,7 +38,7 @@ func TestEmailPreviews(t *testing.T) {
 	if err := fixture.New(db).SeedOrganizationDetails(t.Context(), string(details)); err != nil {
 		t.Fatal(err)
 	}
-	org, err := organization.NewStore(context.Background(), db)
+	org, err := organization.NewStore(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,36 +91,18 @@ func TestEmailPreviews(t *testing.T) {
 				s.cfg.SMTPReplyTo = "fachschaft@example.org"
 				return tc.Send(s)
 			})
-			message, err := mail.ReadMessage(bytes.NewReader(raw))
-			if err != nil {
-				t.Fatal(err)
-			}
+			_, plain, html := readMIME(t, raw)
 			previews = append(previews, preview{tc.ID, tc.Label})
-			_, params, err := mime.ParseMediaType(message.Header.Get("Content-Type"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			parts := multipart.NewReader(message.Body, params["boundary"])
-			for _, ext := range []string{"txt", "html"} {
-				part, err := parts.NextPart()
-				if err != nil {
-					t.Fatal(err)
-				}
-				body, err := io.ReadAll(part)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !bytes.Contains(body, []byte(domain)) || bytes.Contains(body, []byte("ZgotmplZ")) {
+			for _, body := range []string{plain, html} {
+				if !strings.Contains(body, domain) || strings.Contains(body, "ZgotmplZ") {
 					t.Fatal("email lost its domain or contains an invalid template URL")
 				}
-				if ext == "html" && bytes.Count(body, []byte("<h1")) != 1 {
-					t.Fatal("email must contain exactly one main heading")
-				}
-				write(tc.ID+"."+ext, body)
 			}
-			if _, err := parts.NextPart(); err != io.EOF {
-				t.Fatal("unexpected MIME part", err)
+			if strings.Count(html, "<h1") != 1 {
+				t.Fatal("email must contain exactly one main heading")
 			}
+			write(tc.ID+".txt", []byte(plain))
+			write(tc.ID+".html", []byte(html))
 			write(tc.ID+".eml", raw)
 		})
 	}

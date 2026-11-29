@@ -1,0 +1,10 @@
+version: "2"
+sql:
+  - engine: sqlite
+    schema: ["../database/migrations", "../database/schema.sql"]
+    queries: "registry.sql"
+    gen:
+      go:
+        package: registry
+        out: registry
+        omit_unused_structs: true

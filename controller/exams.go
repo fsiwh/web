@@ -29,7 +29,6 @@ func (c *Handler) preferredExamsFilter(w http.ResponseWriter, r *http.Request) (
 }
 
 func (c *Handler) ExamSettings(w http.ResponseWriter, r *http.Request) {
-
 	user := w.(*sessionResponse).session.UserID
 	account := r.URL.Path == urls.AccountStudiesPath
 	if !account && r.Method == http.MethodPost && r.PostForm.Get("intent") == "submission-mail" {
@@ -46,7 +45,7 @@ func (c *Handler) ExamSettings(w http.ResponseWriter, r *http.Request) {
 		c.examsWriteError(w, r, err)
 		return
 	}
-	catalog, err := c.exams.Catalog(r.Context())
+	catalog, err := c.exams.CatalogOptions(r.Context())
 	if err != nil {
 		c.serverError(w, err)
 		return
@@ -73,7 +72,6 @@ func (c *Handler) ExamSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			page.Upload.Errors = fields
 			status = 422
-			page.DocumentTitle = "Fehler: " + page.Title
 		} else {
 			if account {
 				flash(w, "Deine Angaben zum Studium wurden gespeichert.")
@@ -84,16 +82,20 @@ func (c *Handler) ExamSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	page.Upload.Programs = view.UploadOptions(catalog.Programs(), filter.Programs)
-	page.Upload.Degrees = view.UploadOptions(catalog.Degrees(), filter.Degrees)
-	for i := range page.Upload.Programs {
-		page.Upload.Programs[i].Label = catalog.ProgramLabel(page.Upload.Programs[i].Name)
-	}
-	for i := range page.Upload.Degrees {
-		page.Upload.Degrees[i].Label = exams.DegreeLabel(page.Upload.Degrees[i].Name)
-	}
-	page.Upload.Versions = view.UploadOptions(catalog.Versions(), filter.Versions)
+	page.Upload.Programs, page.Upload.Degrees, page.Upload.Versions = examOptions(catalog, filter)
 	c.renderStatus(w, "examsettings", false, page, status)
+}
+
+func examOptions(catalog exams.Catalog, filter exams.Filter) (programs, degrees, versions []view.FilterOption) {
+	programs = view.UploadOptions(catalog.Programs(), filter.Programs)
+	degrees = view.UploadOptions(catalog.Degrees(), filter.Degrees)
+	for i := range programs {
+		programs[i].Label = catalog.ProgramLabel(programs[i].Name)
+	}
+	for i := range degrees {
+		degrees[i].Label = exams.DegreeLabel(degrees[i].Name)
+	}
+	return programs, degrees, view.UploadOptions(catalog.Versions(), filter.Versions)
 }
 
 func examsFilter(r *http.Request) exams.Filter {
@@ -107,11 +109,8 @@ func (c *Handler) Exams(w http.ResponseWriter, r *http.Request) {
 		c.serverError(w, err)
 		return
 	}
-	pageNumber, _ := strconv.Atoi(r.URL.Query().Get("page"))
-	pageNumber = max(1, pageNumber)
-
+	pageNumber := requestedPage(r)
 	catalog, total, err := c.exams.CatalogPage(r.Context(), filter, pageNumber, view.ExamsPageSize)
-
 	if err != nil {
 		c.serverError(w, err)
 		return
@@ -120,21 +119,10 @@ func (c *Handler) Exams(w http.ResponseWriter, r *http.Request) {
 	if !c.validPageRange(w, r, total, view.ExamsPageSize) {
 		return
 	}
-	programs := make([]view.FilterOption, 0)
-	for _, program := range catalog.Programs() {
-		programs = append(programs, view.FilterOption{Name: program, Label: catalog.ProgramLabel(program), Selected: slices.Contains(filter.Programs, program)})
-	}
-	versions := make([]view.FilterOption, 0)
-	for _, version := range catalog.Versions() {
-		versions = append(versions, view.FilterOption{Name: version, Selected: slices.Contains(filter.Versions, version)})
-	}
-	degrees := make([]view.FilterOption, 0)
-	for _, degree := range catalog.Degrees() {
-		degrees = append(degrees, view.FilterOption{Name: degree, Label: exams.DegreeLabel(degree), Selected: slices.Contains(filter.Degrees, degree)})
-	}
+	programs, degrees, versions := examOptions(catalog, filter)
 	data := view.Page{
 		Title: "Lernmaterial", Active: "exams",
-		Exams: view.ExamsPage{Filter: examsFilterView(filter), Programs: programs, Versions: versions, Degrees: degrees, Modules: mapRecords(catalog.FindModules(filter), moduleView)},
+		Exams: view.ExamsPage{Filter: examsFilterView(filter), Programs: programs, Versions: versions, Degrees: degrees, Modules: mapRecords(catalog.ExamModules(), moduleView)},
 	}
 
 	data.Exams.Total = total

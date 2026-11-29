@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/fachschaftinformatik/web/internal/database"
 )
 
 type Link struct{ Title, URL string }
@@ -31,9 +33,9 @@ type Details struct {
 }
 
 func Load(ctx context.Context, db *sql.DB) (Details, error) {
-	var raw string
 	var d Details
-	if err := db.QueryRowContext(ctx, "SELECT data FROM organization WHERE id=1").Scan(&raw); err != nil {
+	raw, err := database.New(db).LoadOrganizationSettings(ctx)
+	if err != nil {
 		return d, fmt.Errorf("load organization settings: %w", err)
 	}
 	if err := json.Unmarshal([]byte(raw), &d); err != nil {
@@ -117,14 +119,15 @@ func (s *Store) Save(ctx context.Context, user int64, d Details) (map[string]str
 		return nil, err
 	}
 	defer tx.Rollback()
-	var role string
-	if err = tx.QueryRowContext(ctx, "SELECT role FROM users WHERE id=? AND active=1 AND verified=1 AND role IN ('admin','editor') AND deleted_at IS NULL", user).Scan(&role); errors.Is(err, sql.ErrNoRows) {
+	q := database.New(tx)
+	role, err := q.GetEditorialRole(ctx, user)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrForbidden
 	} else if err != nil {
 		return nil, err
 	}
-	var rawBefore string
-	if err := tx.QueryRowContext(ctx, "SELECT data FROM organization WHERE id=1").Scan(&rawBefore); err != nil {
+	rawBefore, err := q.LoadOrganizationSettings(ctx)
+	if err != nil {
 		return nil, err
 	}
 	var before Details
@@ -157,11 +160,11 @@ func (s *Store) Save(ctx context.Context, user int64, d Details) (map[string]str
 		if value == "" {
 			continue
 		}
-		var count int
-		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM functions WHERE id=? AND group_name=? AND organization_id=1", value, group).Scan(&count); err != nil {
+		exists, err := q.HasOrganizationFunction(ctx, database.HasOrganizationFunctionParams{ID: value, GroupName: group})
+		if err != nil {
 			return nil, err
 		}
-		if count != 1 {
+		if !exists {
 			fields[key] = "Wähle eine vorhandene Funktion aus."
 		}
 	}
@@ -172,11 +175,7 @@ func (s *Store) Save(ctx context.Context, user int64, d Details) (map[string]str
 	if err != nil {
 		return nil, err
 	}
-	result, err := tx.ExecContext(ctx, "UPDATE organization SET data=? WHERE id=1", string(raw))
-	if err != nil {
-		return nil, err
-	}
-	count, err := result.RowsAffected()
+	count, err := q.SaveOrganizationSettings(ctx, string(raw))
 	if err != nil {
 		return nil, err
 	}

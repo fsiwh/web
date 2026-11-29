@@ -1,29 +1,18 @@
 package controller
 
 import (
-	"context"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
 	"testing"
-
-	"github.com/fachschaftinformatik/web/model/users"
 )
 
 func TestUserInvitationRegistrationJourney(t *testing.T) {
 	for _, role := range []string{"editor", "admin"} {
 		t.Run(role, func(t *testing.T) {
 			b, db := identityBrowser(t)
-			if _, err := db.Exec(`INSERT INTO users(id,email,name,password,role,active,verified) VALUES(42,'admin@council.example.invalid','Admin','unused','admin',1,1)`); err != nil {
-				t.Fatal(err)
-			}
-			identity := users.NewService(db, "https://example.org", users.DomainPolicy{Accounts: []string{"council.example.invalid", "students.example.invalid"}})
-			session, err := identity.CreateSession(context.Background(), 42)
-			if err != nil {
-				t.Fatal(err)
-			}
-			b.client.Jar.SetCookies(mustURL(t, b.server.URL), []*http.Cookie{{Name: sessionCookie, Value: session.ID, Path: "/"}})
+			fixtureExec(t, db, `INSERT INTO users(id,email,name,password,role,active,verified) VALUES(42,'admin@council.example.invalid','Admin','unused','admin',1,1)`)
+			b.signInAs(42)
 			status, body, _ := b.get("/admin/users/create")
 			if status != 200 || !strings.Contains(body, "Systemadministration") || strings.Contains(body, `id="functions"`) || strings.Contains(body, `id="organization"`) {
 				t.Fatal("access question missing or unrelated questions visible")
@@ -97,40 +86,28 @@ func TestUserInvitationRegistrationJourney(t *testing.T) {
 			}
 			var link string
 			var id int64
-			if err := db.QueryRow(`SELECT id FROM users WHERE email='new@students.example.invalid'`).Scan(&id); err != nil {
-				t.Fatal(err)
-			}
-			if err := db.QueryRow(`SELECT link FROM mail_outbox WHERE user_id=?`, id).Scan(&link); err != nil {
-				t.Fatal(err)
-			}
+			must(t, db.QueryRow(`SELECT id FROM users WHERE email='new@students.example.invalid'`).Scan(&id))
+			must(t, db.QueryRow(`SELECT link FROM mail_outbox WHERE user_id=?`, id).Scan(&link))
 			target, err := url.Parse(link)
-			if err != nil {
-				t.Fatal(err)
-			}
+			must(t, err)
 			invitee := newAdminBrowser(t, b.server)
 			status, body, _ = invitee.get(target.RequestURI())
 			if status != 200 || !strings.Contains(body, `id="invite-email"`) || !strings.Contains(body, "disabled") {
 				t.Fatal("fixed invitation fields missing")
 			}
 			accept := url.Values{"csrf": {csrfFrom(t, body)}, "token": {target.Query().Get("token")}, "password": {"secure password"}, "name": {"Attacker"}, "email": {"attacker@council.example.invalid"}, "role": {"admin"}}
-			if status, _, _ := invitee.post("/invitation/accept", accept); status != 303 {
-				t.Fatal("accept failed", status)
-			}
+			invitee.expectPost("/invitation/accept", accept, 303)
 			var name, email, storedRole string
 			if err := db.QueryRow(`SELECT name,email,role FROM users WHERE id=?`, id).Scan(&name, &email, &storedRole); err != nil || name != "Neue Person" || email != "new@students.example.invalid" || storedRole != role {
 				t.Fatal("invitation details changed", err)
 			}
 			_, body, _ = invitee.get("/login")
-			if status, _, h := invitee.post("/login", url.Values{"csrf": {csrfFrom(t, body)}, "email": {email}, "password": {"secure password"}}); status != 303 || h.Get("Location") != "/admin" {
-				t.Fatal("login failed")
-			}
+			invitee.expectPost("/login", url.Values{"csrf": {csrfFrom(t, body)}, "email": {email}, "password": {"secure password"}}, 303, headerIs("Location", "/admin"))
 			want := 403
 			if role == "admin" {
 				want = 200
 			}
-			if status, _, _ := invitee.get("/admin/users"); status != want {
-				t.Fatal("incorrect access", status)
-			}
+			invitee.expectGet("/admin/users", want)
 			if status, body, _ := b.get("/admin/users/" + publicRef(t, db, "users", fmt.Sprint(id))); status != 200 || (role == "editor" && !strings.Contains(body, "Vorsitz")) {
 				t.Fatal("account assignments missing")
 			}

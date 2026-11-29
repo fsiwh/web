@@ -33,9 +33,7 @@ func TestReviewerEditsPreserveOwnershipStatusAndDownloadID(t *testing.T) {
 				}
 			}
 			result, err := s.EditSubmission(ctx, 2, input, current.EditToken)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustSucceed(t, err)
 			if len(result.IDs) != 1 || result.IDs[0] != saved.IDs[0] {
 				t.Fatal("edit changed stable download ID")
 			}
@@ -65,38 +63,39 @@ func TestReviewerEditsPreserveOwnershipStatusAndDownloadID(t *testing.T) {
 }
 
 func TestReviewerEditFailureRetainsFileAndMetadata(t *testing.T) {
+	s, db := reviewService(t)
+	ctx := t.Context()
+	input := submission(t, db)
+	saved := pendingDraft(t, ctx, s, 1, input)
+	current := reviewedSubmission(t, ctx, s, saved.SubmissionID)
+	original := string(input.Documents[0])
+	input.SubmissionID, input.Comment = saved.SubmissionID, "Must roll back"
+	input.Documents = [][]byte{[]byte("%PDF-1.7\nreplacement\n%%EOF")}
+	base := s.storage.(writableStorage)
 	for _, mode := range []string{"storage", "database", "invalid"} {
 		t.Run(mode, func(t *testing.T) {
-			s, db := reviewService(t)
-			ctx := t.Context()
-			input := submission(t, db)
-			saved := pendingDraft(t, ctx, s, 1, input)
-			current := reviewedSubmission(t, ctx, s, saved.SubmissionID)
-			storage := &failingStorage{writableStorage: s.storage.(writableStorage)}
+			storage := &failingStorage{writableStorage: base}
 			s.storage = storage
+			edit := input
 			switch mode {
 			case "storage":
 				storage.failAt = 1
 			case "database":
 				execFixture(t, db, `CREATE TRIGGER fail_edit BEFORE UPDATE OF comment ON archive BEGIN SELECT RAISE(FAIL,'forced edit failure'); END`)
+				defer execFixture(t, db, `DROP TRIGGER fail_edit`)
+			case "invalid":
+				edit.Assignments = []Assignment{{ModuleID: "999", Version: "2023"}}
 			}
-			input.SubmissionID = saved.SubmissionID
-			input.Comment = "Must roll back"
-			input.Documents = [][]byte{[]byte("%PDF-1.7\nreplacement\n%%EOF")}
-			if mode == "invalid" {
-				input.Assignments = []Assignment{{ModuleID: "999", Version: "2023"}}
-			}
-			if _, err := s.EditSubmission(ctx, 2, input, current.EditToken); err == nil {
+			if _, err := s.EditSubmission(ctx, 2, edit, current.EditToken); err == nil {
 				t.Fatal("invalid or failed edit reported success")
 			}
 			if mode == "invalid" && storage.calls != 0 {
 				t.Fatal("invalid edit contacted storage")
 			}
-			updated, err := s.Submission(ctx, 2, saved.SubmissionID, true)
-			if err != nil || updated.EditToken != current.EditToken {
-				t.Fatal("failed edit changed persisted state")
+			if updated := reviewedSubmission(t, ctx, s, saved.SubmissionID); updated.EditToken != current.EditToken || updated.Comment != current.Comment {
+				t.Fatal("failed edit changed metadata")
 			}
-			if got := downloadedExam(t, s, 2, saved.IDs[0]); got != string(submission(t, db).Documents[0]) {
+			if got := downloadedExam(t, s, 2, saved.IDs[0]); got != original {
 				t.Fatal("failed edit replaced original bytes")
 			}
 		})

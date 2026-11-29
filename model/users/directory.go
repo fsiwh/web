@@ -113,12 +113,11 @@ func (s *Service) PublicProfile(ctx context.Context, value string) (PublicProfil
 	if err != nil {
 		return profile, err
 	}
-	profile.PublicID = value
-	err = s.db.QueryRowContext(ctx, `SELECT id,name FROM users WHERE id=? AND private=0 AND deleted_at IS NULL`, id).Scan(&profile.ID, &profile.Name)
+	row, err := s.queries.GetAccountPublicProfile(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return profile, ErrProfileNotFound
+		err = ErrProfileNotFound
 	}
-	return profile, err
+	return PublicProfile{ID: row.ID, PublicID: value, Name: row.Name}, err
 }
 
 func (s *Service) PublicID(ctx context.Context, internal int64) (string, error) {

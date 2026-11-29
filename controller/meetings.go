@@ -23,22 +23,12 @@ func (c *Handler) EditPublication(w http.ResponseWriter, r *http.Request, a *vie
 	p := meetings.Publication{ID: id, Owner: owner, Date: r.URL.Query().Get("date")}
 	p.Number, _ = strconv.Atoi(r.URL.Query().Get("number"))
 	if id != "create" {
-		internal, err := c.meetings.ResolvePublicID(r.Context(), id)
-		if errors.Is(err, sql.ErrNoRows) {
-			c.notFound(w, r)
-			return
-		}
-		if err != nil {
-			c.serverError(w, err)
-			return
-		}
 		var ok bool
-		p, ok, err = c.meetings.GetContext(r.Context(), internal)
-		if err != nil {
-			c.serverError(w, err)
+		p, ok = c.ownedPublication(w, r, owner)
+		if !ok {
 			return
 		}
-		if !ok || p.Owner != owner || p.Published {
+		if p.Published {
 			c.notFound(w, r)
 			return
 		}
@@ -68,21 +58,15 @@ func (c *Handler) EditPublication(w http.ResponseWriter, r *http.Request, a *vie
 		if err == nil {
 			defer file.Close()
 			data, readErr := io.ReadAll(io.LimitReader(file, meetings.MaxPDFBytes+1))
-			candidate := p
-			candidate.Data = data
 			if readErr != nil {
 				errors["file"] = "Die Datei konnte nicht gelesen werden. Wähle sie erneut aus."
+			} else if msg := meetings.PDFError(data); msg != "" {
+				errors["file"] = msg
 			} else {
-				if msg := meetings.ValidatePublication(candidate)["file"]; msg != "" {
-					errors["file"] = msg
-				} else {
-					p.Data, p.Filename = data, filepath.Base(header.Filename)
-				}
+				p.Data, p.Filename = data, filepath.Base(header.Filename)
 			}
-		} else {
-			if err != http.ErrMissingFile {
-				errors["file"] = "Die Datei konnte nicht gelesen werden. Wähle sie erneut aus."
-			}
+		} else if err != http.ErrMissingFile {
+			errors["file"] = "Die Datei konnte nicht gelesen werden. Wähle sie erneut aus."
 		}
 		for key, message := range meetings.ValidatePublication(p) {
 			if errors[key] == "" {
@@ -130,22 +114,8 @@ func (c *Handler) EditPublication(w http.ResponseWriter, r *http.Request, a *vie
 
 func (c *Handler) ReviewPublication(w http.ResponseWriter, r *http.Request) {
 	owner := c.publicationOwner(w)
-	internal, err := c.meetings.ResolvePublicID(r.Context(), r.PathValue("id"))
-	if errors.Is(err, sql.ErrNoRows) {
-		c.notFound(w, r)
-		return
-	}
-	if err != nil {
-		c.serverError(w, err)
-		return
-	}
-	p, ok, err := c.meetings.GetContext(r.Context(), internal)
-	if err != nil {
-		c.serverError(w, err)
-		return
-	}
-	if !ok || p.Owner != owner {
-		c.notFound(w, r)
+	p, ok := c.ownedPublication(w, r, owner)
+	if !ok {
 		return
 	}
 	a := &view.AdminPage{Section: "meetings", SectionTitle: "Sitzungen und Protokolle", View: "review", Publication: ptr(publicationView(p)), Action: r.URL.Path}
@@ -166,6 +136,25 @@ func (c *Handler) ReviewPublication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.adminRender(w, "Veröffentlichung prüfen", a, status)
+}
+
+func (c *Handler) ownedPublication(w http.ResponseWriter, r *http.Request, owner string) (meetings.Publication, bool) {
+	ctx := r.Context()
+	id, err := c.meetings.ResolvePublicID(ctx, r.PathValue("id"))
+	var p meetings.Publication
+	var ok bool
+	if err == nil {
+		p, ok, err = c.meetings.GetContext(ctx, id)
+	}
+	switch {
+	case err != nil && !errors.Is(err, sql.ErrNoRows):
+		c.serverError(w, err)
+	case !ok || p.Owner != owner:
+		c.notFound(w, r)
+	default:
+		return p, true
+	}
+	return p, false
 }
 
 func (c *Handler) publicationOwner(w http.ResponseWriter) string {

@@ -15,14 +15,12 @@ import (
 )
 
 func postView(p posts.Post) view.Post {
-	return view.Post{ID: p.ID, AuthorPublicID: p.AuthorPublicID, AuthorID: p.AuthorID,
-		AuthorPublic: p.AuthorPublic, Title: p.Title, Body: p.Body, Author: p.Author,
+	return view.Post{ID: p.ID, Title: p.Title, Body: p.Body, Author: p.Author,
 		Created: p.Created, Type: p.Type, BodyFormat: p.BodyFormat, Comments: p.Comments,
 		Votes: p.Votes, UserVote: p.UserVote, Tags: slices.Clone(p.Tags)}
 }
 func commentView(c posts.Comment) view.Comment {
-	return view.Comment{ID: c.ID, AuthorPublicID: c.AuthorPublicID, AuthorPublic: c.AuthorPublic,
-		Votes: c.Votes, UserVote: c.UserVote, AuthorID: c.AuthorID, CanEdit: c.CanEdit,
+	return view.Comment{ID: c.ID, Votes: c.Votes, UserVote: c.UserVote, CanEdit: c.CanEdit,
 		Author: c.Author, Text: c.Text, Created: c.Created, Updated: c.Updated}
 }
 func threadView(t posts.Thread) view.Thread {
@@ -43,10 +41,6 @@ func assignmentView(a exams.Assignment) view.Assignment {
 }
 func examsFilterView(f exams.Filter) view.ExamsFilter {
 	return view.ExamsFilter{Query: f.Query, Programs: slices.Clone(f.Programs),
-		Versions: slices.Clone(f.Versions), Degrees: slices.Clone(f.Degrees)}
-}
-func examsFilterModel(f view.ExamsFilter) exams.Filter {
-	return exams.Filter{Query: f.Query, Programs: slices.Clone(f.Programs),
 		Versions: slices.Clone(f.Versions), Degrees: slices.Clone(f.Degrees)}
 }
 func examView(e exams.Exam) view.Exam {
@@ -70,12 +64,11 @@ func submissionView(s exams.Submission) view.Submission {
 		EditToken: s.EditToken}
 }
 func imageView(i media.Image) view.Image {
-	return view.Image{ID: i.ID, Title: i.Title, Description: i.Description,
-		Width: i.Width, Height: i.Height, AlbumCover: i.AlbumCover}
+	return view.Image{ID: i.ID, Title: i.Title, Description: i.Description, AlbumCover: i.AlbumCover}
 }
 func albumView(a media.Album) view.Album {
 	return view.Album{ID: a.ID, Title: a.Title, OriginalCount: a.OriginalCount,
-		Images: mapRecords(a.Images, imageView), Cover: imageView(a.Cover), PageSize: media.PageSize}
+		Cover: imageView(a.Cover), PageSize: media.PageSize}
 }
 func documentView(d meetings.Document) view.Document {
 	return view.Document{Kind: d.Kind, File: d.File, Note: d.Note, SHA256: d.SHA256,
@@ -107,8 +100,8 @@ func userView(u users.User) view.User {
 	return view.User{ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, PublicID: u.PublicID,
 		Program: u.Program, Degree: u.Degree, Active: u.Active, Verified: u.Verified}
 }
-func programView(p users.Program) view.Program { return view.Program{ID: p.ID, Name: p.Name} }
-func linkView(l organization.Link) view.Link   { return view.Link{Title: l.Title, URL: l.URL} }
+func programView(p users.Program) view.Program { return view.Program(p) }
+func linkView(l organization.Link) view.Link   { return view.Link(l) }
 func organizationView(d organization.Details) view.Organization {
 	return view.Organization{Name: d.Name, FormalName: d.FormalName, ShortName: d.ShortName,
 		Institution: d.Institution, City: d.City, Street: d.Street, PostalCode: d.PostalCode,

@@ -168,7 +168,10 @@ func registerAccounts(c *Handler, register routeRegister) {
 	forms(register, urls.RegisterPath, account, c.Register)
 	forms(register, urls.ForgotPasswordPath, account, c.ForgotPassword)
 	forms(register, urls.ResetPasswordPath, account, c.Token)
-	forms(register, urls.ConfirmEmailPath, account, func(w http.ResponseWriter, r *http.Request) { r.SetPathValue("tokenKind", "verify"); c.Token(w, r) })
+	forms(register, urls.ConfirmEmailPath, account, func(w http.ResponseWriter, r *http.Request) {
+		r.SetPathValue("tokenKind", "verify")
+		c.Token(w, r)
+	})
 	forms(register, urls.AcceptInvitationPath, account, c.Invitation)
 }
 
@@ -206,11 +209,7 @@ func registerAdmin(c *Handler, register routeRegister) {
 			r.SetPathValue("id", "create")
 			section(item.name, c.Admin)(w, r)
 		}
-		createPolicy := reviewer
-		if item.name == "members" {
-			createPolicy = admin
-		}
-		form(item.create, createPolicy, handler)
+		form(item.create, reviewer, handler)
 		form(item.edit, reviewer, section(item.name, c.Admin))
 	}
 	register("GET "+urls.AdminMeetingPattern, reviewer, section("meetings", c.Admin))

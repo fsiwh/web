@@ -12,9 +12,7 @@ func TestContentEditor(t *testing.T) {
 	c, _ := testApplication(t, users.User{ID: 42, Name: "Member", Email: "member@students.example.invalid", Verified: true})
 	staff, member := contentSession(t, c, 900), contentSession(t, c, 42)
 	const editor = "/posts/create"
-	if w := contentRequest(c, "GET", editor+"?type=news", member, nil); w.Code != 403 {
-		t.Fatalf("member news editor: %d", w.Code)
-	}
+	expectHTTP(t, contentRequest(c, "GET", editor+"?type=news", member, nil), 403)
 	for _, path := range []string{editor, editor + "?type=news"} {
 		w := contentRequest(c, "GET", path, staff, nil)
 		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), `name="type"`) {
@@ -22,9 +20,7 @@ func TestContentEditor(t *testing.T) {
 		}
 	}
 	form := url.Values{"csrf": {staff.CSRF}, "title": {"Mein Beitrag"}, "rich_body": {"<p>&nbsp;</p>"}, "type": {"event"}}
-	if w := contentForm(c, editor, staff, form); w.Code != 422 || !strings.Contains(w.Body.String(), "Mein Beitrag") {
-		t.Fatalf("visually empty rich text: %d", w.Code)
-	}
+	expectHTTP(t, contentForm(c, editor, staff, form), 422, hasText("Mein Beitrag"))
 	form.Set("rich_body", "<p><strong>Hallo Studierende</strong></p>")
 	w := contentForm(c, editor, staff, form)
 	if w.Code != 303 {
@@ -35,21 +31,11 @@ func TestContentEditor(t *testing.T) {
 	if err != nil || thread.Type != "discussion" {
 		t.Fatalf("posted type overrode route: %q, %v", thread.Type, err)
 	}
-	if w := contentRequest(c, "GET", path, nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), "<strong>Hallo Studierende</strong>") {
-		t.Fatalf("rich post detail: %d", w.Code)
-	}
-	if w := contentRequest(c, "GET", "/posts/unknown/edit", staff, nil); w.Code != 404 {
-		t.Fatalf("unknown post edit: %d", w.Code)
-	}
+	expectHTTP(t, contentRequest(c, "GET", path, nil, nil), 200, hasText("<strong>Hallo Studierende</strong>"))
+	expectHTTP(t, contentRequest(c, "GET", "/posts/unknown/edit", staff, nil), 404)
 	alias := "/posts/" + thread.InternalID
-	if w := contentRequest(c, "GET", alias, nil, nil); w.Code != 404 || w.Header().Get("Location") != "" {
-		t.Fatalf("numeric read alias: %d %v", w.Code, w.Header())
-	}
-	if w := contentForm(c, alias+"/edit", staff, form); w.Code != 404 {
-		t.Fatalf("numeric edit alias: %d", w.Code)
-	}
+	expectHTTP(t, contentRequest(c, "GET", alias, nil, nil), 404, headerIs("Location", ""))
+	expectHTTP(t, contentForm(c, alias+"/edit", staff, form), 404)
 	form.Set("body", strings.Repeat("x", 9<<20))
-	if w := contentForm(c, editor, staff, form); w.Code != 400 {
-		t.Fatalf("oversized post: %d", w.Code)
-	}
+	expectHTTP(t, contentForm(c, editor, staff, form), 400)
 }

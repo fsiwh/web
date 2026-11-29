@@ -7,8 +7,7 @@ type CommonData struct {
 	Title, Active, DocumentTitle, Description, Message              string
 	CanonicalURL, BuildLabel, BuildShortRevision, FeedbackPath      string
 	SignedIn, CanAdmin, About, Community                            bool
-	UserID                                                          int64
-	Role, CSRF                                                      string
+	CSRF                                                            string
 	SessionDeadline, SessionAbsolute, SessionNow                    int64
 	Breadcrumbs                                                     []Breadcrumb
 }
@@ -21,7 +20,7 @@ func (p Page) commonData() CommonData {
 		Title: p.Title, Active: p.Active, DocumentTitle: p.DocumentTitle, Description: p.Description, Message: p.Message,
 		CanonicalURL: p.CanonicalURL, BuildLabel: p.BuildLabel(), BuildShortRevision: p.BuildShortRevision(),
 		FeedbackPath: p.Feedback.Path, SignedIn: p.SignedIn, CanAdmin: p.CanAdmin, About: p.About, Community: p.Community,
-		UserID: p.UserID, Role: p.Role, CSRF: p.CSRF,
+		CSRF:            p.CSRF,
 		SessionDeadline: p.SessionDeadline, SessionAbsolute: p.SessionAbsolute, SessionNow: p.SessionNow,
 		Breadcrumbs: p.Breadcrumbs(),
 	}
@@ -88,150 +87,110 @@ func (p Page) document(content any) LayoutData {
 	return d
 }
 
-type TeamContent struct {
-	CommonData
-	Team []TeamGroup
-}
-
-type LegalContent struct {
-	CommonData
-	Legal             LegalPage
-	LegalUpdatedLabel string
-}
-
-type MeetingsContent struct {
-	CommonData
-	Meetings MeetingsPage
-}
-
-type ExamsContent struct {
-	CommonData
-	Exams ExamsPage
-}
-
-type UploadContent struct {
-	CommonData
-	Upload UploadPage
-	Admin  *AdminPage
-}
-
-type SubmissionContent struct {
-	CommonData
-	Submission *SubmissionPage
-	Admin      *AdminPage
-}
-
-type SubmissionsContent struct {
-	CommonData
-	SubmissionList SubmissionListPage
-}
-
-type MediaContent struct {
-	CommonData
-	Media MediaPage
-}
-
-type PostsContent struct {
-	CommonData
-	Posts PostsPage
-}
-
-type EventsContent struct {
-	CommonData
-	Events EventsPage
-}
-
-type EditorContent struct {
-	CommonData
-	Editor *ContentEditor
-}
-
-type LoginContent struct {
-	CommonData
-	Login LoginPage
-}
-
-type PreferencesContent struct {
-	CommonData
-	Preferences PreferencesPage
-}
-
-type RegisterContent struct {
-	CommonData
-	Register RegisterPage
-}
-
-type ForgotContent struct {
-	CommonData
-	Forgot ForgotPage
-}
-
-type TokenContent struct {
-	CommonData
-	Token TokenPage
-}
-
-type InvitationContent struct {
-	CommonData
-	Invite InvitationPage
-}
-
-type FeedbackContent struct {
-	CommonData
-	Feedback FeedbackPage
-}
-
-type AdminContent struct {
-	CommonData
-	Admin *AdminPage
-}
-
 func pageContent(name string, p Page) any {
 	c := p.commonData()
 	switch name {
 	case "landing":
 		return p.LandingContent()
 	case "team":
-		return TeamContent{CommonData: c, Team: p.Team}
+		return struct {
+			CommonData
+			Team []TeamGroup
+		}{c, p.Team}
 	case "legal":
-		return LegalContent{CommonData: c, Legal: p.Legal, LegalUpdatedLabel: p.LegalUpdatedLabel()}
+		return struct {
+			CommonData
+			Legal             LegalPage
+			LegalUpdatedLabel string
+		}{c, p.Legal, p.LegalUpdatedLabel()}
 	case "content":
-		return MeetingsContent{CommonData: c, Meetings: p.Meetings}
+		return struct {
+			CommonData
+			Meetings MeetingsPage
+		}{c, p.Meetings}
 	case "exams", "module":
-		return ExamsContent{CommonData: c, Exams: p.Exams}
+		return struct {
+			CommonData
+			Exams ExamsPage
+		}{c, p.Exams}
 	case "upload", "examsettings":
-		return UploadContent{CommonData: c, Upload: p.Upload, Admin: p.Admin}
+		return struct {
+			CommonData
+			Upload UploadPage
+			Admin  *AdminPage
+		}{c, p.Upload, p.Admin}
 	case "submission":
-		return SubmissionContent{CommonData: c, Submission: p.Submission, Admin: p.Admin}
+		return struct {
+			CommonData
+			Submission *SubmissionPage
+			Admin      *AdminPage
+		}{c, p.Submission, p.Admin}
 	case "submissions":
-		return SubmissionsContent{CommonData: c, SubmissionList: p.SubmissionList}
+		return struct {
+			CommonData
+			SubmissionList SubmissionListPage
+		}{c, p.SubmissionList}
 	case "media", "sitemap":
-		return MediaContent{CommonData: c, Media: p.Media}
+		return struct {
+			CommonData
+			Media MediaPage
+		}{c, p.Media}
 	case "posts", "news", "thread", "profile":
-		return PostsContent{CommonData: c, Posts: p.Posts}
+		return struct {
+			CommonData
+			Posts PostsPage
+		}{c, p.Posts}
 	case "events":
-		return EventsContent{CommonData: c, Events: p.Events}
+		return struct {
+			CommonData
+			Events EventsPage
+		}{c, p.Events}
 	case "editor":
-		return EditorContent{CommonData: c, Editor: p.Editor}
+		return struct {
+			CommonData
+			Editor *ContentEditor
+		}{c, p.Editor}
 	case "login":
-		return LoginContent{CommonData: c, Login: p.Login}
+		return struct {
+			CommonData
+			Login LoginPage
+		}{c, p.Login}
 	case "preferences":
-		return PreferencesContent{CommonData: c, Preferences: p.Preferences}
+		return struct {
+			CommonData
+			Preferences PreferencesPage
+		}{c, p.Preferences}
 	case "register":
-		return RegisterContent{CommonData: c, Register: p.Register}
+		return struct {
+			CommonData
+			Register RegisterPage
+		}{c, p.Register}
 	case "forgot":
-		return ForgotContent{CommonData: c, Forgot: p.Forgot}
+		return struct {
+			CommonData
+			Forgot ForgotPage
+		}{c, p.Forgot}
 	case "token":
-		return TokenContent{CommonData: c, Token: p.Token}
+		return struct {
+			CommonData
+			Token TokenPage
+		}{c, p.Token}
 	case "invite":
-		return InvitationContent{CommonData: c, Invite: p.Invite}
+		return struct {
+			CommonData
+			Invite InvitationPage
+		}{c, p.Invite}
 	case "feedback":
-		return FeedbackContent{CommonData: c, Feedback: p.Feedback}
+		return struct {
+			CommonData
+			Feedback FeedbackPage
+		}{c, p.Feedback}
 	case "admin":
-		return AdminContent{CommonData: c, Admin: p.Admin}
-	case "contact", "community", "about", "cookies", "error", "elections", "regulations", "sessionexpired":
-		return c
+		return struct {
+			CommonData
+			Admin *AdminPage
+		}{c, p.Admin}
 	default:
-		return nil
+		return c
 	}
 }

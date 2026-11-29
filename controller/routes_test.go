@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,23 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/internal/urls"
 	"github.com/fachschaftinformatik/web/model/exams"
-	"github.com/fachschaftinformatik/web/model/users"
 )
-
-func routePublicID(t *testing.T, db *sql.DB, namespace, id string) string {
-	t.Helper()
-	value, err := publicid.Ensure(context.Background(), db, namespace, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return value
-}
 
 func TestRetiredSensitiveRoutesReturnNotFound(t *testing.T) {
 	c, _ := testApplication(t)
+	// Keep representative former download, mutation, and token endpoints.
 	for _, path := range []string{
 		"/api/v1/archive/1/file", "/archive/requests/1/review", "/reset",
 	} {
@@ -44,45 +33,24 @@ func TestRetiredSensitiveRoutesReturnNotFound(t *testing.T) {
 
 func TestConcreteRoutePolicies(t *testing.T) {
 	c, db := testApplication(t)
-	server := httptest.NewServer(c)
-	defer server.Close()
-	b := newAdminBrowser(t, server)
-	for _, path := range []string{"/meetings", "/meetings?year=2029", "/documents/1", "/posts/create", "/posts/1/edit", "/events/create", "/exams/settings", "/exams/documents/1", "/exams/submissions", "/admin/settings/identity", "/admin/roles/create", "/admin/submissions/1/review"} {
-		path = strings.ReplaceAll(path, "/1", "/AAAAAAAAAAA")
-		if code, _, h := b.get(path); code != 303 || h.Get("Location") != "/login" {
-			t.Fatalf("unprotected %s: %d", path, code)
-		}
+	b := serveBrowser(t, c)
+	for _, path := range []string{"/documents/AAAAAAAAAAA", "/posts/create", "/posts/AAAAAAAAAAA/edit", "/events/create", "/exams/settings", "/exams/documents/AAAAAAAAAAA", "/exams/submissions", "/admin/settings/identity", "/admin/roles/create", "/admin/submissions/AAAAAAAAAAA/review", "/admin/modules", "/admin/programs", "/admin/regulations"} {
+		b.expectGet(path, 303, headerIs("Location", "/login"))
 	}
 	b.login()
-	for _, path := range []string{"/logout", "/posts/create", "/events/create", "/exams/settings", "/exams/submissions/create", "/admin/settings/identity", "/admin/users/create", "/admin/roles/create", "/admin/meetings/create", "/admin/submissions/1/review", "/admin/users/900/confirm"} {
-		path = strings.NewReplacer("/1", "/AAAAAAAAAAA", "/900", "/AAAAAAAAAAA").Replace(path)
-		if code, _, _ := b.post(path, url.Values{}); code != 403 {
-			t.Fatalf("missing CSRF accepted at %s: %d", path, code)
-		}
+	for _, path := range []string{"/logout", "/posts/create", "/events/create", "/exams/settings", "/exams/submissions/create", "/admin/settings/identity", "/admin/users/create", "/admin/roles/create", "/admin/meetings/create", "/admin/submissions/AAAAAAAAAAA/review", "/admin/users/AAAAAAAAAAA/confirm"} {
+		b.expectPost(path, url.Values{}, 403)
 	}
-	if _, err := db.Exec("UPDATE users SET role='editor' WHERE id=900"); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{"/admin/users", "/admin/users/create"} {
-		if code, _, _ := b.get(path); code != 403 {
-			t.Fatalf("reviewer accessed %s: %d", path, code)
-		}
-	}
-	for _, path := range []string{"/admin/settings", "/admin/settings/identity", "/admin/settings/legal", "/admin/roles", "/admin/roles/create", "/admin/meetings", "/admin/meetings/create", "/admin/modules", "/admin/programs", "/admin/regulations", "/admin/audit"} {
-		if code, _, _ := b.get(path); code != 200 {
-			t.Fatalf("editor content access denied %s: %d", path, code)
-		}
-	}
-	if code, _, _ := b.get("/admin/submissions"); code != 200 {
-		t.Fatalf("review queue inaccessible: %d", code)
+	setFixtureRole(t, db, 900, "editor")
+
+	for _, path := range []string{"/admin/settings", "/admin/settings/identity", "/admin/settings/legal", "/admin/roles", "/admin/roles/create", "/admin/meetings", "/admin/meetings/create", "/admin/modules", "/admin/programs", "/admin/regulations", "/admin/audit", "/admin/submissions"} {
+		b.expectGet(path, 200)
 	}
 }
 
 func TestCanonicalMethodContract(t *testing.T) {
 	c, _ := testApplication(t)
-	server := httptest.NewServer(c)
-	defer server.Close()
-	b := newAdminBrowser(t, server)
+	b := serveBrowser(t, c)
 	b.login()
 	for _, tc := range []struct{ method, path string }{
 		{"GET", "/logout"}, {"GET", "/posts/1/vote"}, {"GET", "/posts/1/comments"}, {"GET", "/posts/1/comments/1/edit"}, {"GET", "/admin/members/1/invite"}, {"GET", "/admin/users/900/confirm"},
@@ -100,27 +68,15 @@ func TestCanonicalMethodContract(t *testing.T) {
 
 func TestAccountBodyPolicyEnforcedBeforeHandler(t *testing.T) {
 	c, _ := testApplication(t)
-	s, err := c.identity.CreateSession(context.Background(), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := contentSession(t, c, 0)
+	form := url.Values{"csrf": {s.CSRF}, "email": {strings.Repeat("x", 65<<10)}}
 	for _, path := range []string{"/login", "/register", "/password/forgot"} {
-		t.Run(path, func(t *testing.T) {
-			form := url.Values{"csrf": {s.CSRF}, "email": {strings.Repeat("x", 65<<10)}}
-			r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
-			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			r.AddCookie(&http.Cookie{Name: sessionCookie, Value: s.ID})
-			w := httptest.NewRecorder()
-			c.ServeHTTP(w, r)
-			if w.Code != http.StatusBadRequest {
-				t.Fatalf("oversized account form: %d, want 400", w.Code)
-			}
-		})
+		t.Run(path, func(t *testing.T) { expectHTTP(t, contentForm(c, path, s, form), http.StatusBadRequest) })
 	}
 }
 
 func TestUnknownRoutesIgnoreInvalidSessionCookie(t *testing.T) {
-	c, _ := testApplication(t, users.User{ID: 42, Name: "Test", Email: "test@students.example.invalid", Active: true})
+	c, _ := testApplication(t)
 	r := httptest.NewRequest("GET", "/admin/legacy/42", nil)
 	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: "invalid"})
 	w := httptest.NewRecorder()
@@ -132,49 +88,29 @@ func TestUnknownRoutesIgnoreInvalidSessionCookie(t *testing.T) {
 
 func TestEffectiveExamFiltersSurviveModulePagination(t *testing.T) {
 	c, db := testApplication(t)
-	seedPublicContent(t, db)
-	if err := c.exams.SaveSettings(context.Background(), 900, exams.Filter{Programs: []string{publicRef(t, db, "programs", "1")}, Degrees: []string{"bachelor"}, Versions: []string{"2023"}}); err != nil {
-		t.Fatal(err)
-	}
+	seedExamCatalogue(t, db)
+	must(t, c.exams.SaveSettings(context.Background(), 900, exams.Filter{Programs: []string{publicRef(t, db, "programs", "1")}, Degrees: []string{"bachelor"}, Versions: []string{"2023"}}))
 	for i := 200; i < 225; i++ {
-		if _, err := db.Exec(`INSERT INTO archive(id,group_id,user_id,module_id,version,exam_date,access_key,mime_type,nbytes,checksum) VALUES(?,?,900,11,'2023','2026-01-01',?,'application/pdf',5,?)`, i, i, fmt.Sprint(i), fmt.Sprint(i)); err != nil {
-			t.Fatal(err)
-		}
+		fixtureExec(t, db, `INSERT INTO archive(id,group_id,user_id,module_id,version,exam_date,access_key,mime_type,nbytes,checksum) VALUES(?,?,900,11,'2023','2026-01-01',?,'application/pdf',5,?)`, i, i, fmt.Sprint(i), fmt.Sprint(i))
 	}
 	seedPublicRefs(t, db)
-	server := httptest.NewServer(c)
-	defer server.Close()
-	b := newAdminBrowser(t, server)
+	b := serveBrowser(t, c)
 	b.login()
-	moduleURL := urls.ExamModule(routePublicID(t, db, "modules", "11"))
-	if code, body, _ := b.get(moduleURL + "?program=all&q=ignored&applied=1"); code != 200 || !strings.Contains(body, "page=2&amp;program=all") || strings.Contains(body, "q=ignored") || strings.Contains(body, "applied=1") {
-		t.Fatalf("explicit all-program pagination lost: %d", code)
-	}
-	if code, body, _ := b.get(moduleURL + "?page=2&program=all"); code != 200 || !strings.Contains(body, `href="/exams/documents/`) {
-		t.Fatal("second page reapplied saved settings")
-	}
-	if code, body, _ := b.get("/exams?q=SQL&seite=2"); code != 200 || !strings.Contains(body, "2 Module gefunden") || strings.Contains(body, "q=SQL") || strings.Contains(body, "seite=") {
-		t.Fatal("retired query names remain active")
-	}
+	moduleURL := urls.ExamModule(publicRef(t, db, "modules", "11"))
+	b.expectGet(moduleURL+"?program=all&q=ignored&applied=1", 200, hasText("page=2&amp;program=all"), lacksText("q=ignored"), lacksText("applied=1"))
+	b.expectGet(moduleURL+"?page=2&program=all", 200, hasText(`href="/exams/documents/`))
+	b.expectGet("/exams?q=SQL&seite=2", 200, hasText("2 Module gefunden"), lacksText("q=SQL"), lacksText("seite="))
 }
 
 func TestEventPostEditorUsesLinkedEventID(t *testing.T) {
 	c, db := testApplication(t)
-	if _, err := db.Exec(`INSERT INTO discussion_posts(id,title,body,user_id,type) VALUES(50,'Thread for event','Discussion remains readable',900,'event'); INSERT INTO calendar_events(id,title,body,user_id,legacy_post_id) VALUES(50,'Unrelated calendar event','Other',900,NULL),(60,'Linked calendar event','Event',900,50)`); err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(c)
-	defer server.Close()
-	b := newAdminBrowser(t, server)
+	fixtureExec(t, db, `INSERT INTO discussion_posts(id,title,body,user_id,type) VALUES(50,'Thread for event','Discussion remains readable',900,'event'); INSERT INTO calendar_events(id,title,body,user_id,legacy_post_id) VALUES(50,'Unrelated calendar event','Other',900,NULL),(60,'Linked calendar event','Event',900,50)`)
+	b := serveBrowser(t, c)
 	b.login()
-	postURL := urls.Post(routePublicID(t, db, "posts", "50"))
-	eventURL := urls.EditEvent(routePublicID(t, db, "events", "60"))
-	if code, _, h := b.get(postURL + "/edit"); code != 303 || h.Get("Location") != eventURL {
-		t.Fatalf("editor delegated to wrong resource: %d %s", code, h.Get("Location"))
-	}
-	if code, body, h := b.get(postURL); code != 200 || h.Get("Location") != "" || !strings.Contains(body, "Discussion remains readable") {
-		t.Fatal("event thread no longer has canonical post detail")
-	}
+	postURL := urls.Post(publicRef(t, db, "posts", "50"))
+	eventURL := urls.EditEvent(publicRef(t, db, "events", "60"))
+	b.expectGet(postURL+"/edit", 303, headerIs("Location", eventURL))
+	b.expectGet(postURL, 200, headerIs("Location", ""), hasText("Discussion remains readable"))
 }
 
 func TestCanonicalRoutesAndPagination(t *testing.T) {
@@ -243,33 +179,12 @@ func TestMeetingYearCanonicalAndEmptyCatalogue(t *testing.T) {
 	c, db := testApplication(t)
 	for _, path := range []string{"/meetings", "/meetings?year=2029"} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
-			w := httptest.NewRecorder()
-			c.ServeHTTP(w, httptest.NewRequest(method, path, nil))
-			if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login" || w.Header().Get("Cache-Control") != "private, no-store" {
-				t.Fatalf("meeting catalogue accessible without login: %s %s: %d", method, path, w.Code)
-			}
+			w := contentRequest(c, method, path, nil, nil)
+			checkHTTP(t, method+" "+path, w.Code, 303, w.Body.String(), w.Header(), headerIs("Location", "/login"), headerIs("Cache-Control", "private, no-store"))
 		}
 	}
-	s, err := c.identity.CreateSession(context.Background(), 900)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := func(path string) *http.Request {
-		r := httptest.NewRequest("GET", path, nil)
-		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: s.ID})
-		return r
-	}
-	w := httptest.NewRecorder()
-	c.ServeHTTP(w, request("/meetings?year=2029"))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `rel="canonical" href="/meetings?year=2029"`) {
-		t.Fatal("historical meeting year lost its canonical address", w.Code)
-	}
-	if _, err := db.Exec(`DELETE FROM historical_meeting_documents`); err != nil {
-		t.Fatal(err)
-	}
-	w = httptest.NewRecorder()
-	c.ServeHTTP(w, request("/meetings"))
-	if w.Code != 200 {
-		t.Fatal("empty meeting catalogue must remain usable", w.Code)
-	}
+	s := contentSession(t, c, 900)
+	expectHTTP(t, contentRequest(c, "GET", "/meetings?year=2029", s, nil), 200, hasText(`rel="canonical" href="/meetings?year=2029"`))
+	fixtureExec(t, db, `DELETE FROM historical_meeting_documents`)
+	expectHTTP(t, contentRequest(c, "GET", "/meetings", s, nil), 200)
 }

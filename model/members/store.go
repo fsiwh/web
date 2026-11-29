@@ -6,9 +6,11 @@ import (
 	"log"
 	"net/mail"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/publicid"
 	"github.com/fachschaftinformatik/web/model/users"
 )
@@ -131,14 +133,13 @@ func (s *Store) SaveMember(p Member) map[string]string {
 	for i := range s.members {
 		if s.members[i].ID == p.ID {
 			old := s.members[i]
-			p.PublicID = old.PublicID
-			p.UserID, p.UserPublicID, p.AccountEmail, p.Confirmed = old.UserID, old.UserPublicID, old.AccountEmail, old.Confirmed
+			old.Name, old.Email = p.Name, p.Email
 			if old.UserID != 0 {
-				if err := s.saveLinked(context.Background(), p); err != nil {
+				if err := s.saveLinked(context.Background(), old); err != nil {
 					log.Printf("Save member: %v", err)
 					return map[string]string{"name": "Das Mitglied konnte nicht gespeichert werden."}
 				}
-				s.members[i] = p
+				s.members[i] = old
 				return nil
 			}
 			return map[string]string{"name": "Das Benutzerkonto wurde nicht gefunden."}
@@ -164,8 +165,8 @@ func (s *Store) SaveRole(r MemberRole) map[string]string {
 	if r.OrganizationID == 0 {
 		r.OrganizationID = 1
 	}
-	var organizationExists bool
-	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM organizations WHERE id=?)`, r.OrganizationID).Scan(&organizationExists); err != nil || !organizationExists {
+	ctx := context.Background()
+	if exists, err := database.New(s.db).MemberOrganizationExists(ctx, r.OrganizationID); err != nil || !exists {
 		errors["organization"] = "Wähle eine vorhandene Organisation aus."
 	}
 	for _, id := range r.MemberIDs {
@@ -183,30 +184,24 @@ func (s *Store) SaveRole(r MemberRole) map[string]string {
 		}
 	}
 	r.MemberIDs = members
+	index := slices.IndexFunc(s.roles, func(role MemberRole) bool { return role.ID == r.ID })
 	if r.ID == "create" {
 		r.ID = publicid.New()
-		r.PublicID = r.ID
+	} else if index < 0 {
+		return map[string]string{"title": "Dieser Eintrag wurde nicht gefunden."}
+	}
+	ref, err := s.persistRole(ctx, r)
+	if err != nil {
+		log.Printf("Save role: %v", err)
+		return map[string]string{"title": "Die Funktion konnte nicht gespeichert werden."}
+	}
+	r.PublicID = ref
+	if index < 0 {
 		s.roles = append(s.roles, r)
-		if err := s.persist(); err != nil {
-			s.roles = s.roles[:len(s.roles)-1]
-			log.Printf("Save role: %v", err)
-			return map[string]string{"title": "Die Funktion konnte nicht gespeichert werden."}
-		}
-		return nil
+	} else {
+		s.roles[index] = r
 	}
-	for i, old := range s.roles {
-		if old.ID == r.ID {
-			r.PublicID = old.PublicID
-			s.roles[i] = r
-			if err := s.persist(); err != nil {
-				s.roles[i] = old
-				log.Printf("Save role: %v", err)
-				return map[string]string{"title": "Die Funktion konnte nicht gespeichert werden."}
-			}
-			return nil
-		}
-	}
-	return map[string]string{"title": "Dieser Eintrag wurde nicht gefunden."}
+	return nil
 }
 
 func (s *Store) Groups() []Group {
@@ -240,51 +235,39 @@ func (s *Store) Groups() []Group {
 	return groups
 }
 
-func (s *Store) persist() error {
-	ctx := context.Background()
+func (s *Store) persistRole(ctx context.Context, r MemberRole) (string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer tx.Rollback()
-	for position, r := range s.roles {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO functions(id,group_name,title,email,position,organization_id) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET group_name=excluded.group_name,title=excluded.title,email=excluded.email,position=excluded.position,organization_id=excluded.organization_id`, r.ID, r.Group, r.Title, r.Email, position, r.OrganizationID); err != nil {
-			return err
-		}
-		value, err := publicid.Ensure(ctx, tx, "roles", r.ID)
-		if err != nil {
-			return err
-		}
-		s.roles[position].PublicID = value
-		rows, err := tx.QueryContext(ctx, `SELECT CAST(user_id AS TEXT) FROM user_functions WHERE function_id=? ORDER BY position,user_id`, r.ID)
-		if err != nil {
-			return err
-		}
-		var current []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			current = append(current, id)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		rows.Close()
-		if slices.Equal(current, r.MemberIDs) {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM user_functions WHERE function_id=?`, r.ID); err != nil {
-			return err
+	q := database.New(tx)
+	if err := q.UpsertMemberRole(ctx, database.UpsertMemberRoleParams{
+		ID: r.ID, GroupName: r.Group, Title: r.Title, Email: r.Email, OrganizationID: r.OrganizationID,
+	}); err != nil {
+		return "", err
+	}
+	ref, err := publicid.Ensure(ctx, tx, "roles", r.ID)
+	if err != nil {
+		return "", err
+	}
+	current, err := q.ListFunctionMemberIDs(ctx, r.ID)
+	if err != nil {
+		return "", err
+	}
+	if !slices.Equal(current, r.MemberIDs) {
+		if err := q.ClearFunctionMembers(ctx, r.ID); err != nil {
+			return "", err
 		}
 		for position, id := range r.MemberIDs {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO user_functions(user_id,function_id,position) VALUES(?,?,?)`, id, r.ID, position); err != nil {
-				return err
+			user, err := strconv.ParseInt(id, 10, 64)
+			if err != nil {
+				return "", err
+			}
+			if err := q.AssignMember(ctx, database.AssignMemberParams{UserID: user, FunctionID: r.ID, Position: int64(position)}); err != nil {
+				return "", err
 			}
 		}
 	}
-	return tx.Commit()
+	return ref, tx.Commit()
 }

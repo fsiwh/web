@@ -12,27 +12,19 @@ import (
 func preferenceUser(t *testing.T, db *sql.DB) {
 	t.Helper()
 	hash, err := bcrypt.GenerateFromPassword([]byte("current password"), bcrypt.MinCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO users(id,name,email,password,role,active,verified) VALUES(42,'Original Name','old@students.example.invalid',?,'user',1,1)`, string(hash)); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
+	execFixture(t, db, `INSERT INTO users(id,name,email,password,role,active,verified) VALUES(42,'Original Name','old@students.example.invalid',?,'user',1,1)`, string(hash))
 }
 
 func TestPreferencesEmailConfirmationLifecycle(t *testing.T) {
 	s, db := testService(t)
 	preferenceUser(t, db)
 	ctx := context.Background()
-	if err := s.ChangeName(ctx, 42, "  Neuer Name  "); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.ChangeName(ctx, 42, "  Neuer Name  "))
 	if err := s.RequestEmailChange(ctx, 42, "new@students.example.invalid", "wrong password"); !errors.Is(err, ErrCurrentPassword) {
 		t.Fatalf("wrong password: %v", err)
 	}
-	if err := s.RequestEmailChange(ctx, 42, " NEW@students.example.invalid ", "current password"); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.RequestEmailChange(ctx, 42, " NEW@students.example.invalid ", "current password"))
 	first := queuedToken(t, db, "verify")
 	p, err := s.Preferences(ctx, 42)
 	if err != nil || p.Name != "Neuer Name" || p.Email != "old@students.example.invalid" || p.PendingEmail != "new@students.example.invalid" {
@@ -41,20 +33,14 @@ func TestPreferencesEmailConfirmationLifecycle(t *testing.T) {
 	if _, err := s.Login(ctx, p.Email, "current password"); err != nil {
 		t.Fatal("request changed login prematurely", err)
 	}
-	if err := s.RequestEmailChange(ctx, 42, "replacement@students.example.invalid", "current password"); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.RequestEmailChange(ctx, 42, "replacement@students.example.invalid", "current password"))
 	latest := queuedToken(t, db, "verify")
 	if err := s.ConsumeToken(ctx, first, "verify", ""); !errors.Is(err, ErrToken) {
 		t.Fatal("superseded link accepted", err)
 	}
-	if err := s.RequestReset(ctx, "old@students.example.invalid"); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.RequestReset(ctx, "old@students.example.invalid"))
 	reset := queuedToken(t, db, "reset")
-	if err := s.ConsumeToken(ctx, latest, "verify", ""); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.ConsumeToken(ctx, latest, "verify", ""))
 	if err := s.ConsumeToken(ctx, latest, "verify", ""); !errors.Is(err, ErrToken) {
 		t.Fatal("confirmation was not single-use", err)
 	}
@@ -83,9 +69,7 @@ func TestEmailChangeRejectsExpiredAndConflictingLinks(t *testing.T) {
 			s, db := testService(t)
 			preferenceUser(t, db)
 			ctx := context.Background()
-			if err := s.RequestEmailChange(ctx, 42, "new@students.example.invalid", "current password"); err != nil {
-				t.Fatal(err)
-			}
+			mustSucceed(t, s.RequestEmailChange(ctx, 42, "new@students.example.invalid", "current password"))
 			value := queuedToken(t, db, "verify")
 			statement := map[string]string{
 				"expired":          `UPDATE user_tokens SET expires_at='2000-01-01T00:00:00Z'`,
@@ -115,13 +99,9 @@ func TestEmailChangeFailedResendIsAtomic(t *testing.T) {
 	s, db := testService(t)
 	preferenceUser(t, db)
 	ctx := context.Background()
-	if err := s.RequestEmailChange(ctx, 42, "first@students.example.invalid", "current password"); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.RequestEmailChange(ctx, 42, "first@students.example.invalid", "current password"))
 	value := queuedToken(t, db, "verify")
-	if _, err := db.Exec(`CREATE TRIGGER fail_mail BEFORE INSERT ON mail_outbox BEGIN SELECT RAISE(ABORT,'forced failure'); END`); err != nil {
-		t.Fatal(err)
-	}
+	execFixture(t, db, `CREATE TRIGGER fail_mail BEFORE INSERT ON mail_outbox BEGIN SELECT RAISE(ABORT,'forced failure'); END`)
 	if err := s.RequestEmailChange(ctx, 42, "second@students.example.invalid", "current password"); err == nil {
 		t.Fatal("failed outbox write reported success")
 	}
@@ -139,27 +119,17 @@ func TestPasswordChangeRevokesOtherSessionsAndLinks(t *testing.T) {
 	preferenceUser(t, db)
 	ctx := context.Background()
 	current, err := s.CreateSession(ctx, 42)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	other, err := s.CreateLoginSession(ctx, 42, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RequestEmailChange(ctx, 42, "new@students.example.invalid", "current password"); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
+	mustSucceed(t, s.RequestEmailChange(ctx, 42, "new@students.example.invalid", "current password"))
 	emailLink := queuedToken(t, db, "verify")
-	if err := s.RequestReset(ctx, "old@students.example.invalid"); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.RequestReset(ctx, "old@students.example.invalid"))
 	resetLink := queuedToken(t, db, "reset")
 	if err := s.ChangePassword(ctx, 42, current.ID, "wrong", "new password"); !errors.Is(err, ErrCurrentPassword) {
 		t.Fatal("wrong current password accepted", err)
 	}
-	if err := s.ChangePassword(ctx, 42, current.ID, "current password", "new password"); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.ChangePassword(ctx, 42, current.ID, "current password", "new password"))
 	if loaded, err := s.Session(ctx, current.ID); err != nil || loaded == nil {
 		t.Fatal("current session lost", err)
 	}

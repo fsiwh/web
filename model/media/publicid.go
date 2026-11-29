@@ -2,28 +2,16 @@ package media
 
 import (
 	"context"
-	"database/sql"
-	"errors"
-	"github.com/fachschaftinformatik/web/internal/publicid"
-	"github.com/fachschaftinformatik/web/storage"
 	"strconv"
 	"strings"
+
+	"github.com/fachschaftinformatik/web/internal/publicid"
+	"github.com/fachschaftinformatik/web/storage"
 )
 
-type registryDB interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}
-
-func resolve(ctx context.Context, db registryDB, namespace, ref string) (string, error) {
-	if !publicid.Valid(ref) {
-		return "", ErrNotFound
-	}
+func resolve(ctx context.Context, db publicid.Querier, namespace, ref string) (string, error) {
 	internal, err := publicid.Resolve(ctx, db, namespace, ref)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
-	}
-	return internal, err
+	return internal, notFound(err)
 }
 
 func sourceToken(key, prefix, suffix string) (string, bool) {
@@ -39,29 +27,20 @@ func sourceToken(key, prefix, suffix string) (string, bool) {
 }
 
 func (s *Service) imageReference(ctx context.Context, image *Image) error {
-	image.InternalID = image.ID
-	ref, err := publicid.Lookup(ctx, s.db, "media", image.InternalID)
+	ref, err := publicid.Lookup(ctx, s.db, "media", image.ID)
 	image.ID = ref
 	return err
 }
 
 func (s *Service) albumReferences(ctx context.Context, album *Album) error {
 	var err error
-	album.ID, err = publicid.Lookup(ctx, s.db, "albums", album.InternalID)
+	album.ID, err = publicid.Lookup(ctx, s.db, "albums", album.ID)
 	if err != nil {
 		return err
 	}
 	if album.Cover.AlbumCover {
-		album.Cover.InternalID, album.Cover.ID = album.InternalID, album.ID
-	} else if album.Cover.ID != "" {
-		if err := s.imageReference(ctx, &album.Cover); err != nil {
-			return err
-		}
+		album.Cover.ID = album.ID
+		return nil
 	}
-	for i := range album.Images {
-		if err := s.imageReference(ctx, &album.Images[i]); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.imageReference(ctx, &album.Cover)
 }

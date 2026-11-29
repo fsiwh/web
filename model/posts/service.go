@@ -3,16 +3,17 @@ package posts
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
-	"fmt"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/content"
-	"github.com/fachschaftinformatik/web/internal/urls"
-
+	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/publicid"
+	"github.com/fachschaftinformatik/web/internal/urls"
 )
 
 var ErrForbidden = content.ErrForbidden
@@ -21,17 +22,15 @@ var ErrNotFound = errors.New("post record not found")
 
 type ValidationError = content.ValidationError
 
-type Service struct{ db *sql.DB }
-
-func NewService(db *sql.DB) *Service { return &Service{db: db} }
-
-type querier interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
+type Service struct {
+	db *sql.DB
+	q  *database.Queries
 }
 
-func permission(ctx context.Context, db querier, user, owner int64, comments bool) error {
-	var role string
-	err := db.QueryRowContext(ctx, `SELECT role FROM users WHERE id=? AND active=1 AND verified=1 AND deleted_at IS NULL`, user).Scan(&role)
+func NewService(db *sql.DB) *Service { return &Service{db: db, q: database.New(db)} }
+
+func permission(ctx context.Context, q *database.Queries, user, owner int64) error {
+	role, err := q.GetPostWriterRole(ctx, user)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrForbidden
 	}
@@ -44,47 +43,37 @@ func permission(ctx context.Context, db querier, user, owner int64, comments boo
 	return nil
 }
 
-func (s *Service) CanWrite(ctx context.Context, user, owner int64, comments bool) error {
-	return permission(ctx, s.db, user, owner, comments)
+func (s *Service) CanWrite(ctx context.Context, user, owner int64, _ bool) error {
+	return permission(ctx, s.q, user, owner)
 }
 
-const postSelect = `SELECT CAST(p.id AS TEXT),p.title,p.body,p.body_format,p.user_id,CASE WHEN u.private=1 OR u.deleted_at IS NOT NULL THEN 'Anonym' ELSE u.name END,p.created_at,p.updated_at,p.type,COALESCE(p.event_date,''),COALESCE(p.location,''),(SELECT COUNT(*) FROM discussion_comments c WHERE c.post_id=p.id AND c.deleted_at IS NULL),COALESCE((SELECT SUM(vote) FROM discussion_votes WHERE post_id=p.id),0),COALESCE((SELECT vote FROM discussion_votes WHERE post_id=p.id AND user_id=?),0),u.private=0 AND u.deleted_at IS NULL FROM discussion_posts p JOIN users u ON u.id=p.user_id WHERE p.deleted_at IS NULL`
-
-func scanThread(row interface{ Scan(...any) error }) (Thread, error) {
-	var t Thread
-	err := row.Scan(&t.InternalID, &t.Title, &t.Body, &t.BodyFormat, &t.AuthorID, &t.Author, &t.Created, &t.Updated, &t.Type, &t.EventDate, &t.Location, &t.Comments, &t.Votes, &t.UserVote, &t.AuthorPublic)
-	if errors.Is(err, sql.ErrNoRows) {
-		return t, ErrNotFound
+func threadFromRow(row database.GetDiscussionThreadRow) Thread {
+	t := Thread{
+		Post: Post{
+			InternalID: strconv.FormatInt(row.ID, 10), Title: row.Title, Body: row.Body, BodyFormat: row.BodyFormat,
+			AuthorID: row.UserID, Author: row.Author, AuthorPublic: row.AuthorPublic != 0, Created: row.CreatedAt,
+			Type: row.Type, Comments: int(row.Comments), Votes: int(row.Votes), UserVote: int(row.UserVote),
+		},
+		Updated: row.UpdatedAt, EventDate: row.EventDate, Location: row.Location,
 	}
 	if t.BodyFormat == "html" {
 		t.Body = content.SanitizeRichText(t.Body)
 	}
-	return t, err
+	return t
 }
 
-func (s *Service) tags(ctx context.Context, t *Thread) error {
+func (s *Service) postReferences(ctx context.Context, id int64, t *Post) error {
 	var err error
 	t.ID, err = publicid.Lookup(ctx, s.db, "posts", t.InternalID)
 	if err != nil {
 		return err
 	}
-	t.AuthorPublicID, err = publicid.Lookup(ctx, s.db, "users", fmt.Sprint(t.AuthorID))
+	t.AuthorPublicID, err = publicid.Lookup(ctx, s.db, "users", strconv.FormatInt(t.AuthorID, 10))
 	if err != nil {
 		return err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT tag FROM discussion_post_tags WHERE post_id=? ORDER BY tag`, t.InternalID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var tag string
-		if err := rows.Scan(&tag); err != nil {
-			return err
-		}
-		t.Tags = append(t.Tags, tag)
-	}
-	return rows.Err()
+	t.Tags, err = s.q.ListDiscussionPostTags(ctx, id)
+	return err
 }
 
 func (s *Service) Lookup(ctx context.Context, post string, viewer ...int64) (Thread, error) {
@@ -93,49 +82,43 @@ func (s *Service) Lookup(ctx context.Context, post string, viewer ...int64) (Thr
 }
 
 func (s *Service) LookupPage(ctx context.Context, post string, page int, viewer ...int64) (Thread, int, error) {
-	post, err := resolve(ctx, s.db, "posts", post)
+	postID, err := resolve(ctx, s.db, "posts", post)
 	if err != nil {
 		return Thread{}, 0, err
 	}
-	t, err := scanThread(s.db.QueryRowContext(ctx, postSelect+` AND p.id=?`, viewerID(viewer), post))
+	row, err := s.q.GetDiscussionThread(ctx, database.GetDiscussionThreadParams{ViewerID: viewerID(viewer), PostID: postID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return Thread{}, 0, ErrNotFound
+	}
 	if err != nil {
+		return Thread{}, 0, err
+	}
+	t := threadFromRow(row)
+	if err = s.postReferences(ctx, postID, &t.Post); err != nil {
 		return t, 0, err
 	}
-	if err = s.tags(ctx, &t); err != nil {
-		return t, 0, err
-	}
-	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM discussion_comments WHERE post_id=? AND deleted_at IS NULL`, post).Scan(&total); err != nil {
-		return t, 0, err
-	}
+	total := t.Comments
 	page = max(1, min(page, max(1, (total+19)/20)))
-	rows, err := s.db.QueryContext(ctx, `SELECT CAST(c.id AS TEXT),c.user_id,CASE WHEN u.private=1 OR u.deleted_at IS NOT NULL THEN 'Anonym' ELSE u.name END,c.text,c.created_at,c.updated_at,COALESCE((SELECT SUM(vote) FROM discussion_comment_votes WHERE comment_id=c.id),0),COALESCE((SELECT vote FROM discussion_comment_votes WHERE comment_id=c.id AND user_id=?),0),u.private=0 AND u.deleted_at IS NULL FROM discussion_comments c JOIN users u ON u.id=c.user_id WHERE c.post_id=? AND c.deleted_at IS NULL ORDER BY c.created_at DESC,c.id DESC LIMIT 20 OFFSET ?`, viewerID(viewer), post, (page-1)*20)
+	rows, err := s.q.ListDiscussionComments(ctx, database.ListDiscussionCommentsParams{
+		ViewerID: viewerID(viewer), PostID: postID, PageOffset: int64((page - 1) * 20),
+	})
 	if err != nil {
 		return t, 0, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var c Comment
-		if err = rows.Scan(&c.InternalID, &c.AuthorID, &c.Author, &c.Text, &c.Created, &c.Updated, &c.Votes, &c.UserVote, &c.AuthorPublic); err != nil {
-			return t, 0, err
+	for _, row := range rows {
+		c := Comment{
+			InternalID: strconv.FormatInt(row.ID, 10), AuthorID: row.UserID, Author: row.Author, Text: row.Text,
+			Created: row.CreatedAt, Updated: row.UpdatedAt, Votes: int(row.Votes), UserVote: int(row.UserVote), AuthorPublic: row.AuthorPublic != 0,
 		}
-		t.Replies = append(t.Replies, c)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return t, 0, err
-	}
-	for i := range t.Replies {
-		c := &t.Replies[i]
 		c.ID, err = publicid.Lookup(ctx, s.db, "comments", c.InternalID)
 		if err != nil {
 			return t, 0, err
 		}
-		c.AuthorPublicID, err = publicid.Lookup(ctx, s.db, "users", fmt.Sprint(c.AuthorID))
+		c.AuthorPublicID, err = publicid.Lookup(ctx, s.db, "users", strconv.FormatInt(c.AuthorID, 10))
 		if err != nil {
 			return t, 0, err
 		}
+		t.Replies = append(t.Replies, c)
 	}
 	return t, total, nil
 }
@@ -146,27 +129,28 @@ func (s *Service) Save(ctx context.Context, user int64, post string, d Draft, ri
 		return "", err
 	}
 	defer tx.Rollback()
-	var owner int64
-	var oldType string
+	q := s.q.WithTx(tx)
+	var postID int64
+	var existing database.GetDiscussionPostRow
 	if post != "" {
-		post, err = resolve(ctx, tx, "posts", post)
+		postID, err = resolve(ctx, tx, "posts", post)
 		if err != nil {
 			return "", err
 		}
-		if err = tx.QueryRowContext(ctx, `SELECT user_id,type FROM discussion_posts WHERE id=? AND deleted_at IS NULL`, post).Scan(&owner, &oldType); errors.Is(err, sql.ErrNoRows) {
+		if existing, err = q.GetDiscussionPost(ctx, postID); errors.Is(err, sql.ErrNoRows) {
 			return "", ErrNotFound
 		} else if err != nil {
 			return "", err
 		}
 	}
-	if err = permission(ctx, tx, user, owner, false); err != nil {
+	if err = permission(ctx, q, user, existing.UserID); err != nil {
 		return "", err
 	}
-	if d.Type == "event" || oldType == "event" {
+	if d.Type == "event" || existing.Type == "event" {
 		return "", &ValidationError{Fields: []FieldError{{Field: "body", Message: "Veranstaltungen werden im Veranstaltungsbereich verwaltet."}}}
 	}
-	if d.Type == "news" || oldType == "news" {
-		if err := editorialPermission(ctx, tx, user); err != nil {
+	if d.Type == "news" || existing.Type == "news" {
+		if err := editorialPermission(ctx, q, user); err != nil {
 			return "", err
 		}
 	}
@@ -180,34 +164,40 @@ func (s *Service) Save(ctx context.Context, user int64, post string, d Draft, ri
 	if fields := d.Validate(); len(fields) > 0 {
 		return "", &ValidationError{Fields: fields}
 	}
-	event := ""
+	location := strings.TrimSpace(d.Location)
 	if post == "" {
-		internal, allocateErr := publicid.NextInteger(ctx, tx, "posts")
-		if allocateErr != nil {
-			return "", allocateErr
+		postID, err = publicid.NextInteger(ctx, tx, "posts")
+		if err != nil {
+			return "", err
 		}
-		err = tx.QueryRowContext(ctx, `INSERT INTO discussion_posts(id,title,body,body_format,user_id,type,event_date,location) VALUES(?,?,?,?,?,?,?,?) RETURNING id`, internal, d.Title, body, format, user, d.Type, event, strings.TrimSpace(d.Location)).Scan(&post)
+		err = q.CreateDiscussionPost(ctx, database.CreateDiscussionPostParams{
+			ID: postID, Title: d.Title, Body: body, BodyFormat: format, UserID: user, Type: d.Type, Location: &location,
+		})
 		if err == nil {
-			_, err = tx.ExecContext(ctx, `INSERT INTO activities(user_id,type,target_id,target_name) VALUES(?,'POST_CREATED',?,?)`, user, post, d.Title)
+			err = q.AddDiscussionActivity(ctx, database.AddDiscussionActivityParams{
+				UserID: user, Type: "POST_CREATED", TargetID: strconv.FormatInt(postID, 10), TargetName: &d.Title,
+			})
 		}
 	} else {
-		_, err = tx.ExecContext(ctx, `UPDATE discussion_posts SET title=?,body=?,body_format=?,type=?,event_date=?,location=? WHERE id=?`, d.Title, body, format, d.Type, event, strings.TrimSpace(d.Location), post)
+		err = q.UpdateDiscussionPost(ctx, database.UpdateDiscussionPostParams{
+			ID: postID, Title: d.Title, Body: body, BodyFormat: format, Type: d.Type, Location: &location,
+		})
 	}
 	if err != nil {
 		return "", err
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM discussion_post_tags WHERE post_id=?`, post); err != nil {
+	if err = q.ClearDiscussionPostTags(ctx, postID); err != nil {
 		return "", err
 	}
 	for _, tag := range strings.Split(d.Tags, ",") {
 		tag = strings.TrimSpace(tag)
 		if tag != "" {
-			if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO discussion_post_tags(post_id,tag) VALUES(?,?)`, post, tag); err != nil {
+			if err = q.AddDiscussionPostTag(ctx, database.AddDiscussionPostTagParams{PostID: postID, Tag: tag}); err != nil {
 				return "", err
 			}
 		}
 	}
-	ref, err := publicid.Ensure(ctx, tx, "posts", post)
+	ref, err := publicid.Ensure(ctx, tx, "posts", strconv.FormatInt(postID, 10))
 	if err != nil {
 		return "", err
 	}
@@ -229,53 +219,58 @@ func (s *Service) SaveComment(ctx context.Context, user int64, post, comment, te
 		return "", err
 	}
 	defer tx.Rollback()
-	post, err = resolve(ctx, tx, "posts", post)
+	q := s.q.WithTx(tx)
+	postID, err := resolve(ctx, tx, "posts", post)
 	if err != nil {
 		return "", err
 	}
-	if comment != "" {
-		comment, err = resolve(ctx, tx, "comments", comment)
+	var commentID int64
+	if edited {
+		commentID, err = resolve(ctx, tx, "comments", comment)
 		if err != nil {
 			return "", err
 		}
 	}
-	var title string
-	if err = tx.QueryRowContext(ctx, `SELECT title FROM discussion_posts WHERE id=? AND deleted_at IS NULL`, post).Scan(&title); errors.Is(err, sql.ErrNoRows) {
+	existing, err := q.GetDiscussionPost(ctx, postID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	} else if err != nil {
 		return "", err
 	}
 	var owner int64
-	if comment != "" {
-		if err = tx.QueryRowContext(ctx, `SELECT user_id FROM discussion_comments WHERE id=? AND post_id=? AND deleted_at IS NULL`, comment, post).Scan(&owner); errors.Is(err, sql.ErrNoRows) {
+	if edited {
+		owner, err = q.GetDiscussionCommentOwner(ctx, database.GetDiscussionCommentOwnerParams{CommentID: commentID, PostID: postID})
+		if errors.Is(err, sql.ErrNoRows) {
 			return "", ErrNotFound
 		} else if err != nil {
 			return "", err
 		}
 	}
-	if err = permission(ctx, tx, user, owner, true); err != nil {
+	if err = permission(ctx, q, user, owner); err != nil {
 		return "", err
 	}
 	text = strings.TrimSpace(text)
 	if n := utf8.RuneCountInString(text); n < 1 || n > 10000 {
 		return "", &ValidationError{Fields: []FieldError{{Field: "text", Message: "Der Kommentar muss zwischen 1 und 10.000 Zeichen lang sein."}}}
 	}
-	if comment == "" {
-		internal, allocateErr := publicid.NextInteger(ctx, tx, "comments")
-		if allocateErr != nil {
-			return "", allocateErr
+	if !edited {
+		commentID, err = publicid.NextInteger(ctx, tx, "comments")
+		if err != nil {
+			return "", err
 		}
-		err = tx.QueryRowContext(ctx, `INSERT INTO discussion_comments(id,post_id,user_id,text) VALUES(?,?,?,?) RETURNING id`, internal, post, user, text).Scan(&comment)
+		err = q.CreateDiscussionComment(ctx, database.CreateDiscussionCommentParams{ID: commentID, PostID: postID, UserID: user, Text: text})
 		if err == nil {
-			_, err = tx.ExecContext(ctx, `INSERT INTO activities(user_id,type,target_id,target_name) VALUES(?,'COMMENT_ADDED',?,?)`, user, post, title)
+			err = q.AddDiscussionActivity(ctx, database.AddDiscussionActivityParams{
+				UserID: user, Type: "COMMENT_ADDED", TargetID: strconv.FormatInt(postID, 10), TargetName: &existing.Title,
+			})
 		}
 	} else {
-		_, err = tx.ExecContext(ctx, `UPDATE discussion_comments SET text=? WHERE id=? AND post_id=?`, text, comment, post)
+		err = q.UpdateDiscussionComment(ctx, database.UpdateDiscussionCommentParams{Text: text, ID: commentID, PostID: postID})
 	}
 	if err != nil {
 		return "", err
 	}
-	ref, err := publicid.Ensure(ctx, tx, "comments", comment)
+	ref, err := publicid.Ensure(ctx, tx, "comments", strconv.FormatInt(commentID, 10))
 	if err != nil {
 		return "", err
 	}
@@ -283,79 +278,86 @@ func (s *Service) SaveComment(ctx context.Context, user int64, post, comment, te
 		return "", err
 	}
 	if edited {
-		postRef, err := publicid.Lookup(ctx, s.db, "posts", post)
+		postRef, err := publicid.Lookup(ctx, s.db, "posts", strconv.FormatInt(postID, 10))
 		if err == nil {
-			audit.Content(ctx, "content.comment_edited", title, urls.Post(postRef))
+			audit.Content(ctx, "content.comment_edited", existing.Title, urls.Post(postRef))
 		}
 	}
 	return ref, nil
 }
 
 func (s *Service) CommentPage(ctx context.Context, post, comment string) (int, error) {
-	var resolveErr error
-	post, resolveErr = resolve(ctx, s.db, "posts", post)
-	if resolveErr != nil {
-		return 0, resolveErr
+	postID, err := resolve(ctx, s.db, "posts", post)
+	if err != nil {
+		return 0, err
 	}
-	comment, resolveErr = resolve(ctx, s.db, "comments", comment)
-	if resolveErr != nil {
-		return 0, resolveErr
+	commentID, err := resolve(ctx, s.db, "comments", comment)
+	if err != nil {
+		return 0, err
 	}
-	var before int
-	err := s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM discussion_comments preceding WHERE preceding.post_id=c.post_id AND preceding.deleted_at IS NULL AND (preceding.created_at>c.created_at OR (preceding.created_at=c.created_at AND preceding.id>c.id))) FROM discussion_comments c JOIN discussion_posts p ON p.id=c.post_id AND p.deleted_at IS NULL WHERE c.id=? AND c.post_id=? AND c.deleted_at IS NULL`, comment, post).Scan(&before)
+	before, err := s.q.CountPrecedingDiscussionComments(ctx, database.CountPrecedingDiscussionCommentsParams{CommentID: commentID, PostID: postID})
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	}
-	return before/20 + 1, err
+	return int(before)/20 + 1, err
 }
 
 func (s *Service) FindPage(ctx context.Context, f Filter, page, size int, viewer ...int64) ([]Post, int, error) {
 	size = min(100, max(1, size))
-	where := ""
-	args := []any{}
-	if f.Type != "" {
-		where += " AND p.type=?"
-		args = append(args, f.Type)
+	terms, _ := json.Marshal(strings.Fields(strings.ToLower(f.Query)))
+	var count int64
+	var err error
+	switch {
+	case f.AuthorID != 0:
+		count, err = s.q.CountDiscussionPostsByAuthor(ctx, database.CountDiscussionPostsByAuthorParams{PostType: f.Type, AuthorID: f.AuthorID, Terms: string(terms)})
+	case f.Type != "":
+		count, err = s.q.CountDiscussionPostsByType(ctx, database.CountDiscussionPostsByTypeParams{PostType: f.Type, Terms: string(terms)})
+	default:
+		count, err = s.q.CountDiscussionPosts(ctx, string(terms))
 	}
-	if f.AuthorID != 0 {
-		where += " AND p.user_id=? AND u.private=0 AND u.deleted_at IS NULL"
-		args = append(args, f.AuthorID)
-	}
-	for _, term := range strings.Fields(strings.ToLower(f.Query)) {
-		where += ` AND (instr(lower(p.title||' '||p.body),?)>0 OR EXISTS(SELECT 1 FROM discussion_post_tags t WHERE t.post_id=p.id AND instr(lower(t.tag),?)>0))`
-		args = append(args, term, term)
-	}
-	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM discussion_posts p JOIN users u ON u.id=p.user_id WHERE p.deleted_at IS NULL`+where, args...).Scan(&total); err != nil {
+	if err != nil {
 		return nil, 0, err
 	}
+	total := int(count)
 	page = max(1, min(page, max(1, (total+size-1)/size)))
-	params := append([]any{viewerID(viewer)}, args...)
-	params = append(params, size, (page-1)*size)
-	rows, err := s.db.QueryContext(ctx, postSelect+where+` ORDER BY p.pinned DESC,p.created_at DESC,p.id DESC LIMIT ? OFFSET ?`, params...)
+	rows, err := s.listPosts(ctx, f, database.ListDiscussionPostsParams{
+		ViewerID: viewerID(viewer), Terms: string(terms),
+		PageSize: int64(size), PageOffset: int64((page - 1) * size),
+	})
 	if err != nil {
 		return nil, 0, err
 	}
-	var threads []Thread
-	for rows.Next() {
-		t, err := scanThread(rows)
-		if err != nil {
-			rows.Close()
-			return nil, 0, err
-		}
-		threads = append(threads, t)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, 0, err
-	}
-	result := make([]Post, 0, len(threads))
-	for _, t := range threads {
-		if err := s.tags(ctx, &t); err != nil {
+	result := make([]Post, 0, len(rows))
+	for _, row := range rows {
+		t := threadFromRow(database.GetDiscussionThreadRow(row))
+		if err := s.postReferences(ctx, row.ID, &t.Post); err != nil {
 			return nil, 0, err
 		}
 		result = append(result, t.Post)
 	}
 	return result, total, nil
+}
+
+func (s *Service) listPosts(ctx context.Context, f Filter, p database.ListDiscussionPostsParams) ([]database.ListDiscussionPostsRow, error) {
+	var result []database.ListDiscussionPostsRow
+	switch {
+	case f.AuthorID != 0:
+		rows, err := s.q.ListDiscussionPostsByAuthor(ctx, database.ListDiscussionPostsByAuthorParams{
+			ViewerID: p.ViewerID, PostType: f.Type, AuthorID: f.AuthorID, Terms: p.Terms, PageSize: p.PageSize, PageOffset: p.PageOffset,
+		})
+		for _, row := range rows {
+			result = append(result, database.ListDiscussionPostsRow(row))
+		}
+		return result, err
+	case f.Type != "":
+		rows, err := s.q.ListDiscussionPostsByType(ctx, database.ListDiscussionPostsByTypeParams{
+			ViewerID: p.ViewerID, PostType: f.Type, Terms: p.Terms, PageSize: p.PageSize, PageOffset: p.PageOffset,
+		})
+		for _, row := range rows {
+			result = append(result, database.ListDiscussionPostsRow(row))
+		}
+		return result, err
+	default:
+		return s.q.ListDiscussionPosts(ctx, p)
+	}
 }

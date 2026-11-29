@@ -305,6 +305,11 @@ type Organization struct {
 	Data string `json:"data"`
 }
 
+type Organizations struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
 type PeopleState struct {
 	ID int64 `json:"id"`
 }
@@ -335,6 +340,41 @@ type ProgramQualification struct {
 type ProgramVersion struct {
 	ProgramID int64  `json:"program_id"`
 	Name      string `json:"name"`
+}
+
+type PublicAlbum struct {
+	ID         int64  `json:"id"`
+	Title      string `json:"title"`
+	CoverPath  string `json:"cover_path"`
+	CreatedAt  string `json:"created_at"`
+	PhotoCount int64  `json:"photo_count"`
+	PhotoID    int64  `json:"photo_id"`
+}
+
+type PublicID struct {
+	Namespace string `json:"namespace"`
+	RecordID  string `json:"record_id"`
+	PublicID  string `json:"public_id"`
+	Retired   int64  `json:"retired"`
+}
+
+type PublicIDSequence struct {
+	Namespace string `json:"namespace"`
+	LastID    int64  `json:"last_id"`
+}
+
+type PublicPhoto struct {
+	ID              int64  `json:"id"`
+	EventID         int64  `json:"event_id"`
+	Title           string `json:"title"`
+	Description     string `json:"description"`
+	AccessKey       string `json:"access_key"`
+	MimeType        string `json:"mime_type"`
+	Nbytes          int64  `json:"nbytes"`
+	CreatedAt       string `json:"created_at"`
+	HomepageVisible int64  `json:"homepage_visible"`
+	AlbumTitle      string `json:"album_title"`
+	AlbumCreatedAt  string `json:"album_created_at"`
 }
 
 type PublishedMeeting struct {

@@ -116,10 +116,6 @@ func (c *Handler) ManageMedia(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Handler) MediaVisibility(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		c.pageError(w, "Das Formular konnte nicht gelesen werden.", http.StatusBadRequest)
-		return
-	}
 	page, err := strconv.Atoi(r.PostForm.Get("page"))
 	value := r.PostForm.Get("homepage_visible")
 	if err != nil || page < 1 || (value != "" && value != "1") {

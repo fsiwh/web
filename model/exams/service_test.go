@@ -66,35 +66,6 @@ func testInternalID(t *testing.T, db *sql.DB, namespace, id string) string {
 	return value
 }
 
-func TestPersistentCatalogLatestRevisionsAndFilters(t *testing.T) {
-	s, db := examsService(t)
-	catalog := loadCatalog(t, s)
-	modules := catalog.FindModules(Filter{})
-	if len(modules) != 2 || modules[0].ID != testPublicID(t, db, "modules", "10") || len(modules[0].Exams) != 2 || modules[0].Exams[0].ID != testPublicID(t, db, "documents", "102") || modules[0].Exams[1].ID != testPublicID(t, db, "documents", "101") {
-		t.Fatalf("latest grouped uploads: %+v", modules)
-	}
-	for _, tc := range []struct {
-		filter Filter
-		count  int
-	}{
-		{Filter{Query: " SQL "}, 2},
-		{Filter{Programs: []string{testPublicID(t, db, "programs", "2")}, Degrees: []string{"master"}}, 1},
-		{Filter{Degrees: []string{"bachelor", "master"}, Versions: []string{"2017", "2023"}}, 3},
-		{Filter{Degrees: []string{"master"}, Versions: []string{"2017"}}, 0},
-	} {
-		if got := len(catalog.FindExams(tc.filter)); got != tc.count {
-			t.Fatalf("filter %+v: got %d want %d", tc.filter, got, tc.count)
-		}
-	}
-	if module, ok := catalog.FindModule(testPublicID(t, db, "modules", "12"), Filter{}); !ok || len(module.Exams) != 0 {
-		t.Fatal("empty existing module lost its URL")
-	}
-	execFixture(t, db, `UPDATE programs SET deleted_at='2026-01-01T00:00:00Z' WHERE id=1`)
-	if catalog := loadCatalog(t, s); len(catalog.FindExams(Filter{})) != 1 {
-		t.Fatal("deleted programme exposed exam documents")
-	}
-}
-
 func TestPersistentDownloadsRetainHistoricalKeysAndCheckMetadata(t *testing.T) {
 	s, db := examsService(t)
 	if got := downloadedExam(t, s, 1, testPublicID(t, db, "documents", "100")); got != "%PDF-" {
@@ -105,6 +76,14 @@ func TestPersistentDownloadsRetainHistoricalKeysAndCheckMetadata(t *testing.T) {
 	execFixture(t, db, `UPDATE archive SET deleted_at='2026-01-01T00:00:00Z' WHERE id=100`)
 	for _, value := range []string{testPublicID(t, db, "documents", "100"), "999", "../100", "0"} {
 		expectOpenError(t, s, ErrNotFound, 1, value)
+	}
+}
+
+func mustValue[T any](value T, err error) func(*testing.T) T {
+	return func(t *testing.T) T {
+		t.Helper()
+		mustSucceed(t, err)
+		return value
 	}
 }
 
@@ -152,7 +131,7 @@ func reviewedSubmission(t *testing.T, ctx context.Context, s *Service, id string
 
 func loadCatalog(t *testing.T, s *Service) Catalog {
 	t.Helper()
-	catalog, err := s.Catalog(t.Context())
+	catalog, _, err := s.CatalogPage(t.Context(), Filter{}, 1, 100)
 	mustSucceed(t, err)
 	return catalog
 }

@@ -3,6 +3,7 @@ package controller
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -84,12 +85,6 @@ func (c *Handler) EditDiscussion(w http.ResponseWriter, r *http.Request) {
 		editor.RichBody = content.PlainRichText(editor.Draft.Body)
 	}
 	if r.Method == http.MethodPost {
-		r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
-		parseErr := r.ParseForm()
-		if parseErr != nil {
-			c.pageError(w, "Das Formular konnte nicht gelesen werden. Versuche es mit einem kürzeren Beitrag erneut.", http.StatusBadRequest)
-			return
-		}
 		tags := r.PostForm.Get("tags")
 		if editor.Announcement {
 			tags = editor.Draft.Tags
@@ -202,35 +197,37 @@ func (c *Handler) discussion(w http.ResponseWriter, r *http.Request, draft view.
 }
 
 func (c *Handler) Posts(w http.ResponseWriter, r *http.Request) {
-	query := r.URL.Query()
-	filter := posts.Filter{Query: strings.TrimSpace(query.Get("search")), Type: "discussion"}
-	data := view.Page{
-		Title: "Forum", Active: "posts", Community: true,
-		Posts: view.PostsPage{Filter: view.PostsFilter{Query: filter.Query}},
-	}
+	c.postList(w, r, "discussion", "posts", "Forum")
+}
 
-	records, total, err := c.posts.FindPage(r.Context(), filter, requestedPage(r), 20, postsUser(w))
-	data.Posts.Posts = mapRecords(records, postView)
-	data.Posts.Pagination = listPagination(r, total, 20, "search")
+func (c *Handler) News(w http.ResponseWriter, r *http.Request) {
+	c.postList(w, r, "news", "news", "Ankündigungen")
+}
+
+func (c *Handler) postList(w http.ResponseWriter, r *http.Request, kind, template, title string) {
+	filter := posts.Filter{Type: kind, Query: strings.TrimSpace(r.URL.Query().Get("search"))}
+	user := postsUser(w)
+	records, total, err := c.posts.FindPage(r.Context(), filter, requestedPage(r), 20, user)
 	if err != nil {
 		c.serverError(w, err)
 		return
 	}
-
 	if !c.validPageRange(w, r, total, 20) {
 		return
 	}
+	page := view.PostsPage{Filter: view.PostsFilter{Query: filter.Query}, Posts: mapRecords(records, postView), Pagination: listPagination(r, total, 20, "search")}
+	if kind == "news" {
+		page.CanWrite = c.posts.CanPublish(r.Context(), user) == nil
+	}
+	data := view.Page{Title: title, Active: template, Community: true, Posts: page}
 	if filter.Query != "" {
-		data.DocumentTitle = "Forum – Suchergebnisse"
+		title += " – Suchergebnisse"
+		data.DocumentTitle = title
 	}
-	if data.Posts.Pagination.Pages > 1 {
-		title := data.DocumentTitle
-		if title == "" {
-			title = data.Title
-		}
-		data.DocumentTitle = title + " – Seite " + strconv.Itoa(data.Posts.Pagination.Page) + " von " + strconv.Itoa(data.Posts.Pagination.Pages)
+	if p := page.Pagination; p.Pages > 1 {
+		data.DocumentTitle = fmt.Sprintf("%s – Seite %d von %d", title, p.Page, p.Pages)
 	}
-	c.render(w, "posts", false, data)
+	c.render(w, template, false, data)
 }
 
 func postsUser(w http.ResponseWriter) int64 {
@@ -258,11 +255,6 @@ func (c *Handler) Comment(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, urls.LoginPath, http.StatusSeeOther)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
-	if err := r.ParseForm(); err != nil {
-		c.pageError(w, "Das Formular konnte nicht gelesen werden.", http.StatusBadRequest)
-		return
-	}
 	comment, err := c.posts.SaveComment(r.Context(), user, r.PathValue("post"), r.PathValue("comment"), r.PostForm.Get("text"))
 	if err != nil {
 		var validation *posts.ValidationError
@@ -278,41 +270,15 @@ func (c *Handler) Comment(w http.ResponseWriter, r *http.Request) {
 		c.postsError(w, r, err)
 		return
 	}
-	back := urls.Post(r.PathValue("post"))
+	http.Redirect(w, r, commentLocation(r.PathValue("post"), comment, page), http.StatusSeeOther)
+}
+
+func commentLocation(post, comment string, page int) string {
+	back := urls.Post(post)
 	if page > 1 {
 		back += "?page=" + strconv.Itoa(page)
 	}
-	http.Redirect(w, r, back+"#comment-"+comment, http.StatusSeeOther)
-}
-
-func (c *Handler) News(w http.ResponseWriter, r *http.Request) {
-	filter := posts.Filter{Type: "news", Query: strings.TrimSpace(r.URL.Query().Get("search"))}
-	page := view.PostsPage{Filter: view.PostsFilter{Query: filter.Query}}
-
-	records, total, err := c.posts.FindPage(r.Context(), filter, requestedPage(r), 20, postsUser(w))
-	page.Posts = mapRecords(records, postView)
-	page.Pagination = listPagination(r, total, 20, "search")
-	if err != nil {
-		c.serverError(w, err)
-		return
-	}
-	page.CanWrite = c.posts.CanPublish(r.Context(), postsUser(w)) == nil
-	if !c.validPageRange(w, r, total, 20) {
-		return
-	}
-
-	data := view.Page{Title: "Ankündigungen", Active: "news", Community: true, Posts: page}
-	if filter.Query != "" {
-		data.DocumentTitle = "Ankündigungen – Suchergebnisse"
-	}
-	if page.Pagination.Pages > 1 {
-		title := data.DocumentTitle
-		if title == "" {
-			title = data.Title
-		}
-		data.DocumentTitle = title + " – Seite " + strconv.Itoa(page.Pagination.Page) + " von " + strconv.Itoa(page.Pagination.Pages)
-	}
-	c.render(w, "news", false, data)
+	return back + "#comment-" + comment
 }
 
 func (c *Handler) Vote(w http.ResponseWriter, r *http.Request) {
@@ -320,11 +286,6 @@ func (c *Handler) Vote(w http.ResponseWriter, r *http.Request) {
 	user := postsUser(w)
 	if user == 0 {
 		http.Redirect(w, r, urls.LoginPath, http.StatusSeeOther)
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-	if err := r.ParseForm(); err != nil {
-		c.pageError(w, "Das Formular konnte nicht gelesen werden.", http.StatusBadRequest)
 		return
 	}
 	value, err := strconv.Atoi(r.PostForm.Get("vote"))
@@ -342,16 +303,15 @@ func (c *Handler) Vote(w http.ResponseWriter, r *http.Request) {
 		c.postsError(w, r, err)
 		return
 	}
-	if r.Header.Get("Accept") == "application/json" {
-		page := 1
-		if comment != "" {
-			var err error
-			page, err = c.posts.CommentPage(r.Context(), post, comment)
-			if err != nil {
-				c.postsError(w, r, err)
-				return
-			}
+	page := 1
+	if comment != "" {
+		page, err = c.posts.CommentPage(r.Context(), post, comment)
+		if err != nil {
+			c.postsError(w, r, err)
+			return
 		}
+	}
+	if r.Header.Get("Accept") == "application/json" {
 		thread, _, err := c.posts.LookupPage(r.Context(), post, page, user)
 		if err != nil {
 			c.postsError(w, r, err)
@@ -376,15 +336,7 @@ func (c *Handler) Vote(w http.ResponseWriter, r *http.Request) {
 	}
 	back := urls.Post(post)
 	if comment != "" {
-		page, err := c.posts.CommentPage(r.Context(), post, comment)
-		if err != nil {
-			c.postsError(w, r, err)
-			return
-		}
-		if page > 1 {
-			back += "?page=" + strconv.Itoa(page)
-		}
-		back += "#comment-" + comment
+		back = commentLocation(post, comment, page)
 	}
 	if u, err := url.Parse(r.PostForm.Get("return")); err == nil && u.Scheme == "" && u.Host == "" && (u.Path == urls.HomePath || u.Path == urls.PostsPath || u.Path == urls.Post(post)) {
 		back = u.String()

@@ -4,6 +4,7 @@
 /internal/database/db.go linguist-generated
 /internal/database/models.go linguist-generated
 /internal/database/querier.go linguist-generated
+/internal/publicid/registry/*.go linguist-generated
 /internal/testdb/fixture/*.go linguist-generated
 
 /view/assets/*.css linguist-generated

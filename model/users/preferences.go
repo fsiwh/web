@@ -20,13 +20,8 @@ var ErrCurrentPassword = errors.New("Dein aktuelles Passwort ist falsch.")
 var ErrEmailUnchanged = errors.New("Gib eine andere E-Mail-Adresse als deine aktuelle ein.")
 
 func (s *Service) Preferences(ctx context.Context, userID int64) (Preferences, error) {
-	var p Preferences
-	err := s.db.QueryRowContext(ctx, `SELECT u.name,lower(u.email),COALESCE(c.email,'')
-		FROM users u LEFT JOIN account_email_changes c ON c.user_id=u.id
-		AND lower(c.previous_email)=lower(u.email)
-		AND EXISTS(SELECT 1 FROM user_tokens t WHERE t.id=c.token_id AND t.expires_at>?)
-		WHERE u.id=? AND u.active=1 AND u.verified=1 AND u.deleted_at IS NULL`, datetime.FormatUTC(time.Now()), userID).Scan(&p.Name, &p.Email, &p.PendingEmail)
-	return p, err
+	p, err := s.queries.GetAccountPreferences(ctx, database.GetAccountPreferencesParams{UserID: userID, Now: datetime.FormatUTC(time.Now())})
+	return Preferences{Name: p.Name, Email: p.Email, PendingEmail: p.PendingEmail}, err
 }
 
 func (s *Service) ChangeName(ctx context.Context, userID int64, name string) error {
@@ -34,23 +29,20 @@ func (s *Service) ChangeName(ctx context.Context, userID int64, name string) err
 	if message := NameError(name); message != "" {
 		return errors.New(message)
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE users SET name=?,updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=? AND active=1 AND verified=1 AND deleted_at IS NULL`, name, userID)
+	n, err := s.queries.UpdateAccountName(ctx, database.UpdateAccountNameParams{UserID: userID, Name: name})
 	if err != nil {
 		return err
 	}
-	if n, err := result.RowsAffected(); err != nil {
-		return err
-	} else if n != 1 {
+	if n != 1 {
 		return sql.ErrNoRows
 	}
 	audit.Audit(ctx, "account.name_changed", "success", userID)
 	return nil
 }
 
-// Recheck under the write transaction so a racing reset invalidates the old password.
 func (s *Service) preferenceCredential(ctx context.Context, userID int64, password string) (string, error) {
-	var hash string
-	if err := s.db.QueryRowContext(ctx, `SELECT password FROM users WHERE id=? AND active=1 AND verified=1 AND deleted_at IS NULL`, userID).Scan(&hash); err != nil {
+	hash, err := s.queries.GetAccountPreferenceCredential(ctx, userID)
+	if err != nil {
 		return "", err
 	}
 	if !VerifyPassword(hash, password) {
@@ -74,29 +66,30 @@ func (s *Service) RequestEmailChange(ctx context.Context, userID int64, email, p
 		return err
 	}
 	defer tx.Rollback()
-	var previous, name string
-	if err := tx.QueryRowContext(ctx, `SELECT email,name FROM users WHERE id=? AND password=? AND active=1 AND verified=1 AND deleted_at IS NULL`, userID, hash).Scan(&previous, &name); errors.Is(err, sql.ErrNoRows) {
+	q := s.queries.WithTx(tx)
+	identity, err := q.GetAccountIdentityWithCredential(ctx, database.GetAccountIdentityWithCredentialParams{UserID: userID, Password: hash})
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrCurrentPassword
 	} else if err != nil {
 		return err
 	}
-	if strings.EqualFold(previous, email) {
+	if strings.EqualFold(identity.Email, email) {
 		return ErrEmailUnchanged
 	}
-	var taken bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE lower(email)=?)`, email).Scan(&taken); err != nil {
+	taken, err := q.AccountEmailInUse(ctx, email)
+	if err != nil {
 		return err
 	}
 	if taken {
 		return ErrEmailExists
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM account_email_changes WHERE user_id=?`, userID); err != nil {
+	if err := q.DeletePendingAccountEmailChange(ctx, userID); err != nil {
 		return err
 	}
-	if err := s.queueToken(ctx, tx, userID, email, name, "verify"); err != nil {
+	if err := s.queueToken(ctx, tx, userID, email, identity.Name, "verify"); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO account_email_changes(user_id,token_id,email,previous_email) SELECT user_id,id,?,? FROM user_tokens WHERE user_id=? AND kind='verify'`, email, previous, userID); err != nil {
+	if err := q.InsertPendingAccountEmailChange(ctx, database.InsertPendingAccountEmailChangeParams{Email: email, PreviousEmail: identity.Email, UserID: userID}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -123,25 +116,24 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, sessionID, c
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE users SET password=?,password_reset_token=NULL,password_reset_expires=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=? AND password=? AND active=1 AND verified=1 AND deleted_at IS NULL`, hash, userID, previous)
+	q := s.queries.WithTx(tx)
+	n, err := q.UpdateAccountPasswordWithCredential(ctx, database.UpdateAccountPasswordWithCredentialParams{Password: hash, UserID: userID, PreviousPassword: previous})
 	if err != nil {
 		return err
 	}
-	if n, err := result.RowsAffected(); err != nil {
-		return err
-	} else if n != 1 {
+	if n != 1 {
 		return ErrCurrentPassword
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE user_id=? AND id<>?`, userID, digest(sessionID)); err != nil {
+	if err := q.DeleteOtherUserWebSessions(ctx, database.DeleteOtherUserWebSessionsParams{UserID: &userID, SessionID: digest(sessionID)}); err != nil {
 		return err
 	}
-	if err := database.New(tx).DeleteUserSessions(ctx, userID); err != nil {
+	if err := q.DeleteUserSessions(ctx, userID); err != nil {
 		return err
 	}
-	if err := revokeAccountLinks(ctx, tx, userID); err != nil {
+	if err := revokeAccountLinks(ctx, q, userID); err != nil {
 		return err
 	}
-	if err := queueAccountChange(ctx, tx, userID, "password_changed", ""); err != nil {
+	if err := queueAccountChange(ctx, q, userID, "password_changed", ""); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -152,16 +144,13 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, sessionID, c
 	return nil
 }
 
-func revokeAccountLinks(ctx context.Context, tx *sql.Tx, userID int64) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM user_tokens WHERE user_id=?`, userID); err != nil {
+func revokeAccountLinks(ctx context.Context, q *database.Queries, userID int64) error {
+	if err := q.DeleteAccountTokens(ctx, userID); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM mail_outbox WHERE user_id=?`, userID)
-	return err
+	return q.DeleteUserAccountLinkMail(ctx, userID)
 }
 
-func queueAccountChange(ctx context.Context, tx *sql.Tx, userID int64, kind, previousEmail string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO account_change_mail(user_id,kind,recipient,name)
-		SELECT id,?,CASE WHEN ?<>'' THEN ? ELSE email END,name FROM users WHERE id=?`, kind, previousEmail, previousEmail, userID)
-	return err
+func queueAccountChange(ctx context.Context, q *database.Queries, userID int64, kind, previousEmail string) error {
+	return q.InsertAccountChangeMail(ctx, database.InsertAccountChangeMailParams{Kind: kind, UserID: userID, PreviousEmail: previousEmail})
 }

@@ -153,7 +153,7 @@
         der Freigabe veröffentlicht.
       </p>
       <form action="{{ .Entry.CheckURL }}" method="post">
-        <input type="hidden" name="csrf" value="{{ $.CSRF }}" />
+        {{ template "csrf-input" $.CSRF }}
         <div class="govuk-button-group">
           <button class="govuk-button" type="submit" data-module="govuk-button">Einreichen</button
           ><a class="govuk-link" href="/exams/submissions">Später fortsetzen</a>
@@ -161,7 +161,7 @@
       </form>
     {{ else if and .Reviewing (ne .Entry.Status "draft") }}
       <form action="{{ .Entry.ReviewURL }}" method="post">
-        <input type="hidden" name="csrf" value="{{ $.CSRF }}" />
+        {{ template "csrf-input" $.CSRF }}
         <input type="hidden" name="edit_token" value="{{ .Entry.EditToken }}" />
         <div class="govuk-button-group">
           {{ if ne .Entry.Status "approved" }}

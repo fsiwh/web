@@ -29,7 +29,7 @@ func TestCanonicalJourneyFormsAndNavigation(t *testing.T) {
 	}{
 		{"exams", Page{Active: "exams"}, []string{`action="/exams"`, `name="search"`, `href="/exams/submissions/create"`, `href="/exams?program=all"`, `name="program" value="all"`, `data-active="false"`}},
 		{"exams", Page{Active: "exams", Exams: ExamsPage{Degrees: []FilterOption{{Name: "bachelor", Selected: true}}}}, []string{`data-active="true"`}},
-		{"module", Page{Active: "exams", UserID: 1, Exams: ExamsPage{Module: &Module{ID: "42", Exams: []Exam{{ID: "23", CanRevise: true}}}}}, []string{`href="/exams/submissions/create?revision=23"`}},
+		{"module", Page{Active: "exams", Exams: ExamsPage{Module: &Module{ID: "42", Exams: []Exam{{ID: "23", CanRevise: true}}}}}, []string{`href="/exams/submissions/create?revision=23"`}},
 		{"posts", Page{Active: "posts", Community: true}, []string{`action="/posts"`, `href="/posts/create"`, `href="/news"`, `href="/events"`, `href="/media"`}},
 		{"submission", Page{Active: "admin", Admin: &AdminPage{Section: "submissions"}, Submission: &SubmissionPage{Entry: submission, Reviewing: true, EditURL: "/admin/submissions/42/edit"}}, []string{`action="/admin/submissions/42/review"`, `value="approve"`, `value="reject"`, `Freigeben`}},
 		{"submissions", Page{Active: "exams", SubmissionList: SubmissionListPage{Submissions: []Submission{submission}}}, []string{`href="/exams/submissions/42"`}},

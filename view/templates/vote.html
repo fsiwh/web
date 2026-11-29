@@ -8,7 +8,7 @@
         aria-label="Bewertung: {{ .Label }}"
         data-vote-label="{{ .Label }}"
       >
-        <input type="hidden" name="csrf" value="{{ .Page.CSRF }}" />
+        {{ template "csrf-input" .Page.CSRF }}
         <input type="hidden" name="return" value="{{ .Return }}" />
         <button
           class="app-vote__button app-vote__button--up"

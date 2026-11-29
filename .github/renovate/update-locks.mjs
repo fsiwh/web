@@ -76,7 +76,7 @@ if (options.has("--go")) {
   console.log(`Verified SQLite/libc compatibility: ${sqlite.Version} / ${actualLibc}`);
   if (!options.has("--check")) {
     execFileSync("go", ["mod", "tidy", "-C", "tools"], { stdio: "inherit" });
-    execFileSync("go", ["generate", "./internal/database"], { stdio: "inherit" });
+    execFileSync("go", ["generate", "./internal/database", "./internal/testdb", "./internal/publicid"], { stdio: "inherit" });
   }
   const directory = await mkdtemp(join(tmpdir(), "web-vendor-"));
   try {

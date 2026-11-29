@@ -1,4 +1,3 @@
-{{ define "sidebar" }}{{ end }}
 {{ define "content" }}
   <div data-feedback-result>
     {{ if eq .Feedback.Value "no" }}
@@ -8,7 +7,7 @@
         Bitte <a class="govuk-link" href="/feedback?value=problem&amp;path={{ .Feedback.Path }}" target="_blank" rel="noopener">fülle unser Feedbackformular aus (öffnet sich in einem neuen Tab)</a>.
       </p>
       <form action="/feedback" method="post">
-        <input type="hidden" name="csrf" value="{{ .CSRF }}" />
+        {{ template "csrf-input" .CSRF }}
         <input type="hidden" name="path" value="{{ .Feedback.Path }}" />
         <input type="hidden" name="value" value="no" />
         <button class="govuk-button govuk-button--secondary app-feedback-cancel" type="submit" name="cancel" value="1" formnovalidate data-feedback-cancel>Abbrechen</button>
@@ -18,7 +17,7 @@
       <p class="govuk-body"><a class="govuk-link" href="{{ .Feedback.Path }}">Zurück zur Seite</a></p>
     {{ else }}
       <form action="/feedback" method="post" data-feedback-form>
-        <input type="hidden" name="csrf" value="{{ .CSRF }}" />
+        {{ template "csrf-input" .CSRF }}
         <input type="hidden" name="path" value="{{ .Feedback.Path }}" />
         <input type="hidden" name="value" value="{{ .Feedback.Value }}" />
         {{ if .Feedback.Error }}

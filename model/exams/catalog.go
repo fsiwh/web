@@ -28,7 +28,6 @@ type Exam struct {
 	OwnerID                                    int64
 	Number                                     int
 	Assignments                                []Assignment
-	alias                                      string
 	programs, degrees, versions                []string
 }
 
@@ -116,39 +115,7 @@ func mergeExam(target *Exam, value Exam) {
 	target.versions = appendUnique(target.versions, value.Version)
 	target.Program = strings.Join(target.programs, ", ")
 	target.Degree = strings.Join(target.degrees, ", ")
-	labels := make([]string, len(target.versions))
-	for i, value := range target.versions {
-		labels[i] = value
-	}
-	target.Version = strings.Join(labels, ", ")
-}
-
-func (c Catalog) matchingExams(filter Filter) []Exam {
-	filter = c.NormalizeFilter(filter)
-	result := make([]Exam, 0)
-	query := strings.ToLower(strings.TrimSpace(filter.Query))
-	for _, exam := range c.exams {
-		if !c.matchesLegacyProgram(filter, exam.ProgramID, exam.Degree) {
-			continue
-		}
-		if len(filter.Degrees) > 0 && !slices.Contains(filter.Degrees, DegreeValue(exam.Degree)) {
-			continue
-		}
-		if len(filter.Programs) > 0 && !slices.Contains(filter.Programs, "all") && !slices.Contains(filter.Programs, exam.ProgramID) {
-			continue
-		}
-		if len(filter.Versions) > 0 && !slices.Contains(filter.Versions, exam.Version) {
-			continue
-		}
-		if !strings.Contains(strings.ToLower(exam.Title+" "+exam.Description+" "+exam.alias), query) {
-			continue
-		}
-		result = append(result, exam)
-	}
-	slices.SortStableFunc(result, func(a, b Exam) int {
-		return strings.Compare(b.Date, a.Date)
-	})
-	return result
+	target.Version = strings.Join(target.versions, ", ")
 }
 
 func (c Catalog) Programs() []string { return slices.Clone(c.programs) }
@@ -157,16 +124,16 @@ func (c Catalog) Versions() []string { return slices.Clone(c.versions) }
 
 func (c Catalog) Degrees() []string { return slices.Clone(c.degrees) }
 
-func (c Catalog) FindModule(id string, filter Filter) (Module, bool) {
+func (c Catalog) FindModule(id string) (Module, bool) {
 	known := c.modules
 	if known == nil {
-		known = c.FindModules(Filter{})
+		known = c.ExamModules()
 	}
 	for _, module := range known {
 		if module.ID != id {
 			continue
 		}
-		for _, matching := range c.FindModules(filter) {
+		for _, matching := range c.ExamModules() {
 			if matching.ID == id || c.modules != nil && matching.Title == module.Title {
 				return matching, true
 			}
@@ -177,10 +144,10 @@ func (c Catalog) FindModule(id string, filter Filter) (Module, bool) {
 	return Module{}, false
 }
 
-func (c Catalog) FindModules(filter Filter) []Module {
+func (c Catalog) ExamModules() []Module {
 	modules := make([]Module, 0)
 	indices := make(map[string]int)
-	for _, exam := range c.matchingExams(filter) {
+	for _, exam := range c.exams {
 		key := exam.ModuleID
 		if c.modules != nil {
 			key = exam.Title
@@ -216,10 +183,10 @@ func (c Catalog) FindModules(filter Filter) []Module {
 	return modules
 }
 
-func (c Catalog) FindExams(filter Filter) []Exam {
+func (c Catalog) Documents() []Exam {
 	var result []Exam
 	indices := map[string]int{}
-	for _, exam := range c.matchingExams(filter) {
+	for _, exam := range c.exams {
 		if i, ok := indices[exam.ID]; exam.ID != "" && ok {
 			mergeExam(&result[i], exam)
 			continue
@@ -245,11 +212,13 @@ type Service struct {
 
 func NewService(db *sql.DB, storage Storage) *Service { return &Service{db: db, storage: storage} }
 
+var degreeSuffixes = []struct{ value, degree string }{
+	{" (B. Sc.)", "Bachelor"}, {" (M. Sc.)", "Master"},
+	{" (B.Sc.)", "Bachelor"}, {" (M.Sc.)", "Master"},
+}
+
 func ProgramName(name string) (string, string) {
-	for _, suffix := range []struct{ value, degree string }{
-		{" (B. Sc.)", "Bachelor"}, {" (M. Sc.)", "Master"},
-		{" (B.Sc.)", "Bachelor"}, {" (M.Sc.)", "Master"},
-	} {
+	for _, suffix := range degreeSuffixes {
 		if base, ok := strings.CutSuffix(name, suffix.value); ok {
 			return base, suffix.degree
 		}
@@ -264,14 +233,14 @@ func appendUnique(values []string, value string) []string {
 	return values
 }
 
-func (s *Service) Catalog(ctx context.Context) (Catalog, error) {
+func (s *Service) CatalogOptions(ctx context.Context) (Catalog, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return Catalog{}, err
 	}
 	defer tx.Rollback()
 	q := database.New(tx)
-	result := Catalog{modules: []Module{}, programVersions: map[string][]string{}, programLabels: map[string]string{}}
+	result := Catalog{modules: []Module{}, programVersions: map[string][]string{}}
 	if err := result.loadPrograms(ctx, tx); err != nil {
 		return Catalog{}, err
 	}
@@ -289,53 +258,22 @@ func (s *Service) Catalog(ctx context.Context) (Catalog, error) {
 	if err := result.loadModules(ctx, tx, qualificationVersions); err != nil {
 		return Catalog{}, err
 	}
-	entries, err := q.ListArchiveCatalog(ctx)
+	publishedVersions, err := q.ListPublishedExamVersions(ctx)
 	if err != nil {
 		return Catalog{}, err
 	}
-	for _, entry := range entries {
-		program, degree := entry.ProgramName, entry.Degree
-		if degree == "" {
-			program, degree = ProgramName(program)
-		}
-		date, err := parseDate(entry.ExamDate)
-		if err != nil {
-			return Catalog{}, fmt.Errorf("exam document %d: %w", entry.ID, err)
-		}
-		id, err := lookupID(ctx, tx, "documents", entry.ID)
-		if err != nil {
-			return Catalog{}, err
-		}
-		moduleID, err := lookupID(ctx, tx, "modules", entry.ModuleID)
-		if err != nil {
-			return Catalog{}, err
-		}
-		var programID string
-		for _, m := range result.modules {
-			if m.ID == moduleID {
-				programID = m.ProgramID
-				break
-			}
-		}
-		exam := Exam{ID: id, ModuleID: moduleID, ProgramID: programID, Title: entry.ModuleName, Program: program, Degree: degree, Version: entry.Version, Date: date.Format("2006-01-02"), Bytes: entry.Nbytes, OwnerID: entry.OwnerID}
-		exam.Assignments = []Assignment{{ModuleID: exam.ModuleID, ProgramID: programID, Version: exam.Version, Title: exam.Title, Program: program, Degree: degree}}
-		if entry.Comment != nil {
-			exam.Description = *entry.Comment
-		}
-		if entry.Alias != nil {
-			exam.alias = *entry.Alias
-		}
-		result.exams = append(result.exams, exam)
-		result.versions = appendUnique(result.versions, exam.Version)
+	for _, version := range publishedVersions {
+		result.versions = appendUnique(result.versions, version)
 	}
-	result.sortPrograms()
-	slices.Sort(result.degrees)
-	slices.Sort(result.versions)
-	slices.Reverse(result.versions)
-	if err := tx.Commit(); err != nil {
-		return Catalog{}, err
-	}
-	return result, nil
+	result.sortFilters()
+	return result, tx.Commit()
+}
+
+func (c Catalog) sortFilters() {
+	c.sortPrograms()
+	slices.Sort(c.degrees)
+	slices.Sort(c.versions)
+	slices.Reverse(c.versions)
 }
 
 func (c Catalog) Modules() []Module { return slices.Clone(c.modules) }
@@ -364,24 +302,21 @@ func (s *Service) open(ctx context.Context, userID int64, value string, retry bo
 	if err != nil || id <= 0 {
 		return nil, ErrNotFound
 	}
-	var size int64
-	var ownerID int64
-	var status Status
-	var key, checksum string
-	err = s.db.QueryRowContext(ctx, `SELECT a.nbytes,a.user_id,COALESCE(r.status,'approved'),COALESCE(o.blob_key,''),a.checksum FROM archive a LEFT JOIN archive_objects o ON o.checksum=a.checksum AND o.nbytes=a.nbytes LEFT JOIN archive_requests r ON r.id=a.request_id WHERE a.id=? AND a.deleted_at IS NULL AND a.mime_type='application/pdf'
-    AND EXISTS(SELECT 1 FROM archive_placements b JOIN modules m ON m.id=b.module_id AND m.deleted_at IS NULL JOIN programs p ON p.id=m.program_id AND p.deleted_at IS NULL WHERE b.archive_id=COALESCE((SELECT canonical_id FROM archive_entry_aliases WHERE legacy_id=a.id),a.id))`, id).Scan(&size, &ownerID, &status, &key, &checksum)
+	queries := database.New(s.db)
+	download, err := queries.ExamDownload(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	if status != Approved && ownerID != userID && !(status != Draft && canReview(role)) {
+	if !canDownload(Status(download.Status), download.UserID, userID, role) {
 		return nil, ErrNotFound
 	}
 	if s.storage == nil {
 		return nil, ErrStorage
 	}
+	key, size := download.BlobKey, download.Nbytes
 	verify := key != ""
 	if key == "" {
 		key = storage.ExamSourceKey(strconv.FormatInt(id, 10))
@@ -402,21 +337,21 @@ func (s *Service) open(ctx context.Context, userID int64, value string, retry bo
 	if readErr != nil {
 		return nil, fmt.Errorf("%w: %w", ErrStorage, readErr)
 	}
-	if int64(len(contents)) != size || verify && fmt.Sprintf("%x", sha256.Sum256(contents)) != checksum {
+	if int64(len(contents)) != size || verify && fmt.Sprintf("%x", sha256.Sum256(contents)) != download.Checksum {
 		return nil, fmt.Errorf("%w: stored checksum or size differs", ErrStorage)
 	}
 	role, err = accountRole(ctx, s.db, userID)
 	if err != nil {
 		return nil, err
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT a.user_id,COALESCE(r.status,'approved') FROM archive a LEFT JOIN archive_requests r ON r.id=a.request_id WHERE a.id=? AND a.deleted_at IS NULL`, id).Scan(&ownerID, &status)
+	access, err := queries.ExamDownloadAccess(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	if status != Approved && ownerID != userID && !(status != Draft && canReview(role)) {
+	if !canDownload(Status(access.Status), access.UserID, userID, role) {
 		return nil, ErrNotFound
 	}
 	return &storage.Object{ReadCloser: bufferedObject{Reader: bytes.NewReader(contents)}, Info: object.Info}, nil
@@ -425,3 +360,7 @@ func (s *Service) open(ctx context.Context, userID int64, value string, retry bo
 type bufferedObject struct{ *bytes.Reader }
 
 func (bufferedObject) Close() error { return nil }
+
+func canDownload(status Status, ownerID, userID int64, role string) bool {
+	return status == Approved || ownerID == userID || status != Draft && canReview(role)
+}

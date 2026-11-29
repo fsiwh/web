@@ -20,7 +20,7 @@ import (
 
 type meetingBlobs struct {
 	sync.Mutex
-	objects     map[string][]byte
+	*testobjects.Store
 	fail        bool
 	failDelete  bool
 	unavailable bool
@@ -30,88 +30,117 @@ type meetingBlobs struct {
 	readRelease chan struct{}
 }
 
-func (b *meetingBlobs) Upload(_ context.Context, key string, r io.Reader, _ int64, _ string) error {
+func (b *meetingBlobs) Upload(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
 	b.Lock()
-	defer b.Unlock()
-	value, err := io.ReadAll(r)
-	b.objects[key] = value
 	b.uploads++
-	if b.fail {
+	fail := b.fail
+	b.Unlock()
+	if err := b.Store.Upload(ctx, key, r, size, mime); err != nil {
+		return err
+	}
+	if fail {
 		return errors.New("upload failed after writing")
 	}
-	return err
+	return nil
 }
-func (b *meetingBlobs) Delete(_ context.Context, key string) error {
-	b.Lock()
-	defer b.Unlock()
+
+func (b *meetingBlobs) Delete(ctx context.Context, key string) error {
 	if b.failDelete {
 		return errors.New("delete unavailable")
 	}
-	delete(b.objects, key)
-	return nil
+	return b.Store.Delete(ctx, key)
 }
-func (b *meetingBlobs) GetObject(_ context.Context, key string) (*storage.Object, error) {
+
+func (b *meetingBlobs) GetObject(ctx context.Context, key string) (*storage.Object, error) {
 	b.Lock()
 	defer b.Unlock()
 	b.gets++
 	if b.unavailable {
 		return nil, errors.New("blob unavailable")
 	}
-	value, ok := b.objects[key]
-	if !ok {
-		return nil, errors.New("missing blob")
-	}
-	var reader io.ReadCloser = io.NopCloser(bytes.NewReader(value))
-	if b.readStarted != nil {
-		reader = &meetingReadBarrier{Reader: bytes.NewReader(value), started: b.readStarted, release: b.readRelease}
+	object, err := b.Store.GetObject(ctx, key)
+	if err == nil && b.readStarted != nil {
+		object.ReadCloser = &meetingReadBarrier{ReadCloser: object.ReadCloser, started: b.readStarted, release: b.readRelease}
 		b.readStarted = nil
 	}
-	return &storage.Object{ReadCloser: reader, Info: storage.ObjectInfo{Size: int64(len(value))}}, nil
+	return object, err
 }
 
 type meetingReadBarrier struct {
-	*bytes.Reader
-	started chan struct{}
-	release chan struct{}
-	once    sync.Once
+	io.ReadCloser
+	started, release chan struct{}
+	once             sync.Once
 }
 
 func (r *meetingReadBarrier) Read(p []byte) (int, error) {
 	r.once.Do(func() { close(r.started); <-r.release })
-	return r.Reader.Read(p)
+	return r.ReadCloser.Read(p)
 }
-func (r *meetingReadBarrier) Close() error { return nil }
+
+type meetingBlobBeforeOpen struct {
+	storage.Provider
+	beforeOpen func()
+}
+
+func (b *meetingBlobBeforeOpen) GetObject(ctx context.Context, key string) (*storage.Object, error) {
+	if before := b.beforeOpen; before != nil {
+		b.beforeOpen = nil
+		before()
+	}
+	return b.Provider.GetObject(ctx, key)
+}
 
 func persistentFixture(t *testing.T) (*Store, *meetingBlobs, func() *Store) {
 	t.Helper()
-	dsn := testdb.Path(t) + "?_pragma=busy_timeout(5000)"
-	seed, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		t.Fatal(err)
+	path := testdb.Path(t)
+	b := &meetingBlobs{Store: testobjects.New()}
+	open := func() *Store {
+		db, err := database.NewConnection(path)
+		mustSucceed(t, err)
+		t.Cleanup(func() { db.Close() })
+		s, err := NewStore(db, b)
+		mustSucceed(t, err)
+		return s
 	}
-	_, err = seed.Exec(`INSERT INTO users(id,email,name,password,role,active,verified) VALUES
+	s := open()
+	execFixture(t, s.db, `INSERT INTO users(id,email,name,password,role,active,verified) VALUES
 		(1,'first@example.org','First','hash','admin',1,1),
 		(42,'owner@example.org','Owner','hash','editor',1,1),
 		(43,'other@example.org','Other','hash','editor',1,1)`)
-	seed.Close()
+	return s, b, open
+}
+
+func mustSucceed(t *testing.T, err error) {
+	t.Helper()
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &meetingBlobs{objects: make(map[string][]byte)}
-	open := func() *Store {
-		db, err := sql.Open("sqlite", dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { db.Close() })
-		s, err := NewStore(db, b)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	return open(), b, open
 }
+
+func execFixture(t *testing.T, db *sql.DB, query string, args ...any) {
+	t.Helper()
+	_, err := db.ExecContext(t.Context(), query, args...)
+	mustSucceed(t, err)
+}
+
+func meetingSnapshot(t *testing.T, s *Store, p Publication, published bool) Publication {
+	t.Helper()
+	got, ok, err := s.GetContext(t.Context(), p.ID)
+	if err != nil || !ok || got.Published != published || got.Filename != p.Filename || !bytes.Equal(got.Data, p.Data) {
+		t.Fatalf("snapshot %q: found=%t published=%t filename=%q, %v", p.ID, ok, got.Published, got.Filename, err)
+	}
+	return got
+}
+
+func blobCount(t *testing.T, s *Store, b *meetingBlobs, objects, queued int) {
+	t.Helper()
+	var pending int
+	err := s.db.QueryRow("SELECT count(*) FROM meeting_blob_cleanup").Scan(&pending)
+	if err != nil || pending != queued || b.Len() != objects {
+		t.Fatalf("objects=%d queue=%d, want %d/%d: %v", b.Len(), pending, objects, queued, err)
+	}
+}
+
 func meetingDraft(id string) Publication {
 	return Publication{ID: id, Owner: "42", Date: "2028-10-28", Number: 45, Kind: "Einladung", Filename: "sitzung.pdf", Data: []byte("%PDF-1.4\nmeeting\n%%EOF")}
 }
@@ -122,96 +151,49 @@ func TestRestoreCanReadSupersededDocumentWithoutRestoringObjects(t *testing.T) {
 	s.blobs = storage.RetainObjects(objects)
 	draft := meetingDraft("rollback-draft")
 	original := draft.Data
-	if err := s.Save(draft); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.SaveContext(t.Context(), draft))
 	var seq int
 	var name, source string
-	if err := s.db.QueryRow("PRAGMA database_list").Scan(&seq, &name, &source); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.db.QueryRow("PRAGMA database_list").Scan(&seq, &name, &source))
 	backup := filepath.Join(t.TempDir(), "restored.db")
-	if err := database.Backup(t.Context(), source, backup); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, database.Backup(t.Context(), source, backup))
 	draft.Data = []byte("%PDF-1.4\nreplacement\n%%EOF")
-	if err := s.Save(draft); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.SaveContext(t.Context(), draft))
 	db, err := database.NewConnection(backup)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	defer db.Close()
 	restored, err := NewStore(db, storage.RetainObjects(objects))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, err)
 	for _, check := range []struct {
 		store *Store
 		want  []byte
 	}{{restored, original}, {s, draft.Data}} {
-		got, ok, err := check.store.GetWithError(draft.ID)
+		got, ok, err := check.store.GetContext(t.Context(), draft.ID)
 		if err != nil || !ok || !bytes.Equal(got.Data, check.want) {
 			t.Fatalf("database did not resolve its own document bytes: %v", err)
 		}
 	}
 }
 
-func TestPersistentMeetingIndexUsesOnlyMetadata(t *testing.T) {
-	s, b, _ := persistentFixture(t)
-	p := meetingDraft("published")
-	if err := s.Save(p); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Publish(p.ID, p.Owner); err != nil {
-		t.Fatal(err)
-	}
-	gets := b.gets
-	b.unavailable = true
-	all, err := s.AllWithError()
-	if err != nil {
-		t.Fatal("index depended on blob availability", err)
-	}
-	doc := all[0].Documents[0]
-	if doc.File != p.ID || doc.Bytes != len(p.Data) || b.gets != gets {
-		t.Fatalf("incorrect metadata index: %+v, blob reads %d", doc, b.gets-gets)
-	}
-	if _, _, err := s.GetWithError(p.ID); err == nil {
-		t.Fatal("download hid unavailable blob")
-	}
-	q := meetingDraft("draft")
-	if err := s.Save(q); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Publish(q.ID, q.Owner); err == nil {
-		t.Fatal("publish skipped blob verification")
-	}
-}
-
 func TestPersistentMeetingReusesContentAndRetriesCleanup(t *testing.T) {
 	s, b, reopen := persistentFixture(t)
 	p := meetingDraft("draft")
-	if err := s.Save(p); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.SaveContext(t.Context(), p))
 	p.Filename = "renamed.pdf"
-	if err := s.Save(p); err != nil {
-		t.Fatal(err)
-	}
-	if b.uploads != 1 || len(b.objects) != 1 {
+	mustSucceed(t, s.SaveContext(t.Context(), p))
+	if b.uploads != 1 || b.Len() != 1 {
 		t.Fatal("metadata edit uploaded duplicate content")
 	}
 	b.failDelete = true
 	p.Data = []byte("%PDF-1.4\nreplacement\n%%EOF")
-	if err := s.Save(p); err != nil {
+	if err := s.SaveContext(t.Context(), p); err != nil {
 		t.Fatal("cleanup failure invalidated committed draft", err)
 	}
 	var queued int
 	if err := s.db.QueryRow("SELECT count(*) FROM meeting_blob_cleanup").Scan(&queued); err != nil || queued != 1 {
 		t.Fatal("superseded blob not queued", queued, err)
 	}
-	got, ok, err := s.GetWithError(p.ID)
+	got, ok, err := s.GetContext(t.Context(), p.ID)
 	if err != nil || !ok || !bytes.Equal(got.Data, p.Data) {
 		t.Fatal("replacement not committed", err)
 	}
@@ -220,116 +202,99 @@ func TestPersistentMeetingReusesContentAndRetriesCleanup(t *testing.T) {
 		t.Fatal("cleanup failure hidden")
 	}
 	b.failDelete = false
-	if err := s.CleanupBlobs(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if len(b.objects) != 1 {
+	mustSucceed(t, s.CleanupBlobs(context.Background()))
+	if b.Len() != 1 {
 		t.Fatal("obsolete draft blob retained after retry")
 	}
-	if err := s.Publish(p.ID, p.Owner); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec("INSERT INTO meeting_blob_cleanup(blob_key) SELECT blob_key FROM meeting_publications WHERE id=?", p.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.CleanupBlobs(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.GetWithError(p.ID); err != nil {
+	mustSucceed(t, s.PublishContext(t.Context(), p.ID, p.Owner))
+	execFixture(t, s.db, "INSERT INTO meeting_blob_cleanup(blob_key) SELECT blob_key FROM meeting_publications WHERE id=?", p.ID)
+	mustSucceed(t, s.CleanupBlobs(context.Background()))
+	if _, _, err := s.GetContext(t.Context(), p.ID); err != nil {
 		t.Fatal("cleanup deleted active publication", err)
 	}
 }
 
-func TestPersistentMeetingReplacementDoesNotBlockDownloadSnapshot(t *testing.T) {
-	s, b, reopen := persistentFixture(t)
-	p := meetingDraft("draft")
-	if err := s.Save(p); err != nil {
-		t.Fatal(err)
-	}
-	other := reopen()
-	started, release := make(chan struct{}), make(chan struct{})
-	b.readStarted, b.readRelease = started, release
-	read := make(chan error, 1)
-	go func() {
-		got, _, err := s.GetWithError(p.ID)
-		if err == nil && !bytes.Equal(got.Data, p.Data) {
-			err = errors.New("snapshot changed")
-		}
-		read <- err
-	}()
-	<-started
-	replacement := p
-	replacement.Data = []byte("%PDF-1.4\nreplacement\n%%EOF")
-	saved := make(chan error, 1)
-	go func() { saved <- other.Save(replacement) }()
-	select {
-	case err := <-saved:
-		if err != nil {
-			close(release)
-			t.Fatal(err)
-		}
-	case <-time.After(2 * time.Second):
-		close(release)
-		t.Fatal("slow download blocked an independent save")
-	}
-	close(release)
-	if err := <-read; err != nil {
-		t.Fatal(err)
-	}
-	if len(b.objects) != 1 {
-		t.Fatal("superseded blob was not cleaned")
-	}
-}
-
-func TestPersistentMeetingPublishRejectsConcurrentReplacement(t *testing.T) {
-	s, b, reopen := persistentFixture(t)
-	p := meetingDraft("draft")
-	if err := s.Save(p); err != nil {
-		t.Fatal(err)
-	}
-	other := reopen()
-	started, release := make(chan struct{}), make(chan struct{})
-	b.readStarted, b.readRelease = started, release
-	finished := make(chan error, 1)
-	go func() { finished <- s.Publish(p.ID, p.Owner) }()
-	<-started
-	p.Data = []byte("%PDF-1.4\nreplacement\n%%EOF")
-	if err := other.Save(p); err != nil {
-		close(release)
-		t.Fatal(err)
-	}
-	close(release)
-	if err := <-finished; err == nil {
-		t.Fatal("published bytes that were not verified by this operation")
-	}
-	got, ok, err := s.GetWithError(p.ID)
-	if err != nil || !ok || got.Published || !bytes.Equal(got.Data, p.Data) {
-		t.Fatal("concurrent publication changed replacement", got, err)
+func TestMeetingReadAndPublishRecheckConcurrentChanges(t *testing.T) {
+	for _, mode := range []string{"download and replace", "publish and replace", "publish and revoke"} {
+		t.Run(mode, func(t *testing.T) {
+			s, blobs, reopen := persistentFixture(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			p := meetingDraft("draft")
+			mustSucceed(t, s.SaveContext(ctx, p))
+			other := reopen()
+			started, release := make(chan struct{}), make(chan struct{})
+			blobs.readStarted, blobs.readRelease = started, release
+			var unblock sync.Once
+			resume := func() { unblock.Do(func() { close(release) }) }
+			defer resume()
+			finished := make(chan error, 1)
+			go func() {
+				if mode != "download and replace" {
+					finished <- s.PublishContext(ctx, p.ID, p.Owner)
+					return
+				}
+				got, ok, err := s.GetContext(ctx, p.ID)
+				if err == nil && (!ok || !bytes.Equal(got.Data, p.Data)) {
+					err = errors.New("download snapshot changed")
+				}
+				finished <- err
+			}()
+			select {
+			case <-started:
+			case err := <-finished:
+				t.Fatalf("operation finished before reading: %v", err)
+			case <-ctx.Done():
+				t.Fatal("operation never reached storage")
+			}
+			want := p
+			if mode == "publish and revoke" {
+				_, err := other.db.ExecContext(ctx, "UPDATE users SET active=0 WHERE id=42")
+				mustSucceed(t, err)
+			} else {
+				want.Data = []byte("%PDF-1.4\nreplacement\n%%EOF")
+				mustSucceed(t, other.SaveContext(ctx, want))
+			}
+			resume()
+			select {
+			case err := <-finished:
+				switch mode {
+				case "download and replace":
+					mustSucceed(t, err)
+				case "publish and replace":
+					if err == nil || errors.Is(err, context.DeadlineExceeded) {
+						t.Fatalf("publishing concurrently replaced bytes: %v", err)
+					}
+				case "publish and revoke":
+					if !errors.Is(err, content.ErrForbidden) {
+						t.Fatalf("publication after account revocation: %v", err)
+					}
+				}
+			case <-ctx.Done():
+				t.Fatal("operation did not resume")
+			}
+			meetingSnapshot(t, s, want, false)
+			blobCount(t, s, blobs, 1, 0)
+		})
 	}
 }
 
-func TestPersistentMeetingPublishRechecksRevokedAccount(t *testing.T) {
+func TestPersistentMeetingRetriesWhenSelectedBlobIsRetiredBeforeOpen(t *testing.T) {
 	s, b, _ := persistentFixture(t)
-	p := meetingDraft("draft")
-	if err := s.Save(p); err != nil {
-		t.Fatal(err)
-	}
-	started, release := make(chan struct{}), make(chan struct{})
-	b.readStarted, b.readRelease = started, release
-	finished := make(chan error, 1)
-	go func() { finished <- s.Publish(p.ID, p.Owner) }()
-	<-started
-	if _, err := s.db.Exec("UPDATE users SET active=0 WHERE id=42"); err != nil {
-		close(release)
-		t.Fatal(err)
-	}
-	close(release)
-	if err := <-finished; !errors.Is(err, content.ErrForbidden) {
-		t.Fatal("revoked account published a draft", err)
-	}
-	got, ok, err := s.GetWithError(p.ID)
-	if err != nil || !ok || got.Published {
-		t.Fatal("revoked publication changed draft", got, err)
+	s.db.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	p := meetingDraft("retry")
+	mustSucceed(t, s.SaveContext(ctx, p))
+	replacement := p
+	replacement.Filename = "replacement.pdf"
+	replacement.Data = []byte("%PDF-1.4\nreplacement\n%%EOF")
+	s.blobs = &meetingBlobBeforeOpen{Provider: b, beforeOpen: func() {
+		mustSucceed(t, s.SaveContext(ctx, replacement))
+	}}
+	got, ok, err := s.GetContext(ctx, p.ID)
+	if err != nil || !ok || got.Filename != replacement.Filename || !bytes.Equal(got.Data, replacement.Data) || b.gets != 2 {
+		t.Fatalf("expected one retry with a fresh snapshot, got %q (%d reads), found=%v, err=%v", got.Filename, b.gets, ok, err)
 	}
 }
 
@@ -351,122 +316,99 @@ func TestPersistentMeetingSaveRechecksRevokedAccount(t *testing.T) {
 		_, err := s.db.Exec("UPDATE users SET role='user' WHERE id=42")
 		return err
 	}}
-	if err := s.Save(meetingDraft("draft")); !errors.Is(err, content.ErrForbidden) {
+	if err := s.SaveContext(t.Context(), meetingDraft("draft")); !errors.Is(err, content.ErrForbidden) {
 		t.Fatal("demoted account saved a draft", err)
 	}
 	var count int
-	if err := s.db.QueryRow("SELECT count(*) FROM meeting_publications").Scan(&count); err != nil || count != 0 || len(b.objects) != 0 {
+	if err := s.db.QueryRow("SELECT count(*) FROM meeting_publications").Scan(&count); err != nil || count != 0 || b.Len() != 0 {
 		t.Fatal("revoked upload left content behind", count, err)
 	}
 }
 
-func TestPersistentMeetingFailedUploadCleanupSurvivesRestart(t *testing.T) {
-	s, b, reopen := persistentFixture(t)
-	p := meetingDraft("draft")
-	if err := s.Save(p); err != nil {
-		t.Fatal(err)
-	}
-	original := append([]byte(nil), p.Data...)
-	b.fail, b.failDelete = true, true
-	p.Data = []byte("%PDF-1.4\nfailed replacement\n%%EOF")
-	if err := s.Save(p); err == nil {
-		t.Fatal("failed upload reported success")
-	}
-	var queued int
-	if err := s.db.QueryRow("SELECT count(*) FROM meeting_blob_cleanup").Scan(&queued); err != nil || queued != 1 {
-		t.Fatal("failed compensation was not queued", queued, err)
-	}
-	s = reopen()
-	b.fail, b.failDelete = false, false
-	if err := s.CleanupBlobs(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	got, ok, err := s.GetWithError(p.ID)
-	if err != nil || !ok || !bytes.Equal(got.Data, original) || len(b.objects) != 1 {
-		t.Fatal("cleanup damaged original draft", err)
-	}
-}
-
-func TestPersistentMeetingRestartAndOwnership(t *testing.T) {
-	s, _, reopen := persistentFixture(t)
+func TestPersistentMeetingRestartOwnershipAndMetadataIndex(t *testing.T) {
+	s, blobs, reopen := persistentFixture(t)
+	ctx := t.Context()
 	p := meetingDraft("first")
-	p.Published = true
-	if err := s.Save(p); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.db.Close(); err != nil {
-		t.Fatal(err)
-	}
+	p.Published = true // Save must not bypass Publish's checks.
+	mustSucceed(t, s.SaveContext(ctx, p))
+	mustSucceed(t, s.db.Close())
 	s = reopen()
-	got, ok, err := s.GetWithError(p.ID)
-	if err != nil || !ok || got.Published || !bytes.Equal(got.Data, p.Data) {
-		t.Fatalf("draft lost: %+v %v", got, err)
-	}
-	p.Owner = "43"
-	if err := s.Save(p); err == nil {
+	copy := meetingSnapshot(t, s, p, false)
+	copy.Data[0] = 'x'
+	meetingSnapshot(t, s, p, false)
+	foreign := p
+	foreign.Owner = "43"
+	if err := s.SaveContext(ctx, foreign); err == nil {
 		t.Fatal("foreign owner replaced draft")
 	}
-	if err := s.Publish(p.ID, p.Owner); err == nil {
+	if err := s.PublishContext(ctx, p.ID, foreign.Owner); err == nil {
 		t.Fatal("foreign owner published draft")
 	}
-	before, err := s.AllWithError()
-	if err != nil || len(before) != 0 {
+	if all, err := s.AllContext(ctx); err != nil || len(all) != 0 {
 		t.Fatal("draft became public", err)
 	}
-	if err := s.Publish(p.ID, "42"); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.PublishContext(ctx, p.ID, p.Owner))
 	s = reopen()
-	if err := s.Publish(p.ID, "42"); err != nil {
-		t.Fatal("publication is not idempotent", err)
-	}
-	after, err := s.AllWithError()
-	if err != nil || len(after) != 1 || after[0].Documents[0].File != "first" || !after[0].Documents[0].Stored {
-		t.Fatal("publication not durable", err)
-	}
-	p.Owner = "42"
-	if err := s.Save(p); err == nil {
+	mustSucceed(t, s.PublishContext(ctx, p.ID, p.Owner)) // idempotent after restart
+	if err := s.SaveContext(ctx, p); err == nil {
 		t.Fatal("published document changed")
+	}
+	gets := blobs.gets
+	blobs.unavailable = true
+	all, err := s.AllContext(ctx)
+	if err != nil || len(all) != 1 || all[0].Date != p.Date || len(all[0].Documents) != 1 || blobs.gets != gets {
+		t.Fatalf("published index lost metadata or opened storage: %+v, %v", all, err)
+	}
+	if d := all[0].Documents[0]; d.File != p.ID || d.Bytes != len(p.Data) || !d.Stored {
+		t.Fatalf("incorrect metadata index: %+v", d)
+	}
+	if _, _, err := s.GetContext(ctx, p.ID); err == nil {
+		t.Fatal("download hid unavailable blob")
+	}
+	p.ID = "unavailable"
+	mustSucceed(t, s.SaveContext(ctx, p))
+	if err := s.PublishContext(ctx, p.ID, p.Owner); err == nil {
+		t.Fatal("published while original bytes were unavailable")
 	}
 }
 
 func TestPersistentMeetingFailureCompensationAndIntegrity(t *testing.T) {
-	s, b, _ := persistentFixture(t)
+	s, b, reopen := persistentFixture(t)
+	ctx := t.Context()
 	p := meetingDraft("draft")
-	if err := s.Save(p); err != nil {
-		t.Fatal(err)
+	mustSucceed(t, s.SaveContext(ctx, p))
+	replacement := p
+	replacement.Data = []byte("%PDF-1.4\nreplacement\n%%EOF")
+	for _, mode := range []string{"upload", "sql", "failed compensation"} {
+		t.Run(mode, func(t *testing.T) {
+			b.fail = mode != "sql"
+			b.failDelete = mode == "failed compensation"
+			if mode == "sql" {
+				execFixture(t, s.db, `CREATE TRIGGER reject_meeting BEFORE UPDATE ON meeting_publications BEGIN SELECT RAISE(ABORT,'rejected'); END`)
+			}
+			if err := s.SaveContext(ctx, replacement); err == nil {
+				t.Fatal("failed replacement reported success")
+			}
+			if mode == "sql" {
+				execFixture(t, s.db, `DROP TRIGGER reject_meeting`)
+			}
+			if b.failDelete {
+				blobCount(t, s, b, 2, 1)
+				s = reopen()
+				b.failDelete = false
+				mustSucceed(t, s.CleanupBlobs(ctx))
+			}
+			blobCount(t, s, b, 1, 0)
+			meetingSnapshot(t, s, p, false)
+		})
 	}
-	original := len(b.objects)
-	b.fail = true
-	p.Data = []byte("%PDF-1.4\nreplacement\n%%EOF")
-	if err := s.Save(p); err == nil {
-		t.Fatal("upload failure hidden")
-	}
-	if len(b.objects) != original {
-		t.Fatal("failed upload not removed")
-	}
-	got, _, err := s.GetWithError(p.ID)
-	if err != nil || bytes.Equal(got.Data, p.Data) {
-		t.Fatal("failed upload replaced original", err)
-	}
-	b.fail = false
-	if _, err := s.db.Exec(`CREATE TRIGGER reject_meeting BEFORE UPDATE ON meeting_publications WHEN NEW.filename='reject.pdf' BEGIN SELECT RAISE(ABORT,'rejected'); END`); err != nil {
-		t.Fatal(err)
-	}
-	p.Filename = "reject.pdf"
-	if err := s.Save(p); err == nil {
-		t.Fatal("SQL failure hidden")
-	}
-	if len(b.objects) != original {
-		t.Fatal("SQL rollback leaked new blob")
-	}
-	for key := range b.objects {
-		b.objects[key] = []byte("corrupt")
-	}
-	if _, _, err := s.GetWithError(p.ID); err == nil {
+	var key string
+	mustSucceed(t, s.db.QueryRow(`SELECT blob_key FROM meeting_publications WHERE id=?`, p.ID).Scan(&key))
+	mustSucceed(t, b.Store.Upload(ctx, key, bytes.NewReader(make([]byte, len(p.Data))), int64(len(p.Data)), "application/pdf"))
+	if _, _, err := s.GetContext(ctx, p.ID); err == nil {
 		t.Fatal("corrupt blob accepted")
 	}
-	if err := s.Publish(p.ID, p.Owner); err == nil {
+	if err := s.PublishContext(ctx, p.ID, p.Owner); err == nil {
 		t.Fatal("corrupt blob published")
 	}
 }
@@ -476,16 +418,12 @@ func TestPersistentMeetingConcurrentIdentity(t *testing.T) {
 	other := reopen()
 	p, q := meetingDraft("a"), meetingDraft("b")
 	q.Date = "2028-10-29"
-	if err := s.Save(p); err != nil {
-		t.Fatal(err)
-	}
-	if err := other.Save(q); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.SaveContext(t.Context(), p))
+	mustSucceed(t, other.SaveContext(t.Context(), q))
 	start := make(chan struct{})
 	results := make(chan error, 2)
-	go func() { <-start; results <- s.Publish(p.ID, p.Owner) }()
-	go func() { <-start; results <- other.Publish(q.ID, q.Owner) }()
+	go func() { <-start; results <- s.PublishContext(t.Context(), p.ID, p.Owner) }()
+	go func() { <-start; results <- other.PublishContext(t.Context(), q.ID, q.Owner) }()
 	close(start)
 	a, b := <-results, <-results
 	if (a == nil) == (b == nil) {
@@ -501,43 +439,29 @@ func TestPersistentMeetingCatalogAndMatchingDocuments(t *testing.T) {
 	s, _, _ := persistentFixture(t)
 	p := meetingDraft("invitation")
 	p.Owner = "raw-session-credential"
-	if err := s.Save(p); err == nil {
+	if err := s.SaveContext(t.Context(), p); err == nil {
 		t.Fatal("session credential accepted as persistent owner")
 	}
 	p.Owner = "42"
-	if err := s.Save(p); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Publish(p.ID, p.Owner); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, s.SaveContext(t.Context(), p))
+	mustSucceed(t, s.PublishContext(t.Context(), p.ID, p.Owner))
 	p.ID, p.Kind = "minutes", "Protokoll"
-	if err := s.Save(p); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Publish(p.ID, p.Owner); err != nil {
-		t.Fatal(err)
-	}
-	all, err := s.AllWithError()
-	if err != nil || len(all[0].Documents) != 2 {
+	mustSucceed(t, s.SaveContext(t.Context(), p))
+	mustSucceed(t, s.PublishContext(t.Context(), p.ID, p.Owner))
+	all, err := s.AllContext(t.Context())
+	if err != nil || len(all) != 1 || len(all[0].Documents) != 2 {
 		t.Fatal("matching documents not grouped", err)
 	}
 	p.ID, p.Number = "dateconflict", 46
-	if err := s.Save(p); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Publish(p.ID, p.Owner); err == nil {
+	mustSucceed(t, s.SaveContext(t.Context(), p))
+	if err := s.PublishContext(t.Context(), p.ID, p.Owner); err == nil {
 		t.Fatal("same date accepted for another number")
 	}
-	if _, err := s.db.Exec(`INSERT INTO historical_meeting_documents(file,year,number,date,kind,note,bytes,sha256,sources,blob_key) VALUES('old.pdf',2020,1,'2020-01-02','Einladung','',1,'hash','[]','historical')`); err != nil {
-		t.Fatal(err)
-	}
+	execFixture(t, s.db, `INSERT INTO historical_meeting_documents(file,year,number,date,kind,note,bytes,sha256,sources,blob_key) VALUES('old.pdf',2020,1,'2020-01-02','Einladung','',1,'hash','[]','historical')`)
 	historical := Meeting{Date: "2020-01-02", Number: 1}
 	p.ID, p.Date, p.Number = "historical", historical.Date, historical.Number+1
-	if err := s.Save(p); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Publish(p.ID, p.Owner); err == nil {
+	mustSucceed(t, s.SaveContext(t.Context(), p))
+	if err := s.PublishContext(t.Context(), p.ID, p.Owner); err == nil {
 		t.Fatal("curated meeting identity overwritten")
 	}
 }

@@ -13,9 +13,7 @@ func TestCommentEditRecoversOnCommentPage(t *testing.T) {
 	c, _ := testApplication(t, users.User{ID: 42, Name: "Other member", Email: "other@students.example.invalid", Verified: true})
 	owner, other := contentSession(t, c, 900), contentSession(t, c, 42)
 	post, err := c.posts.Save(t.Context(), 900, "", posts.Draft{Type: "discussion", Title: "Kommentarprüfung", Body: "Eine Diskussion zur Fehlerbehandlung."}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	thread := "/posts/" + post
 	comment := "Ein zusätzlicher Kommentar"
 	w := contentForm(c, thread+"/comments", owner, url.Values{"csrf": {owner.CSRF}, "text": {comment}})
@@ -32,9 +30,7 @@ func TestCommentEditRecoversOnCommentPage(t *testing.T) {
 	}
 	edit := thread + "/comments/" + id + "/edit"
 	text := "Beibehalten & anzeigen " + strings.Repeat("ü", 10001)
-	if w := contentForm(c, edit, other, url.Values{"csrf": {other.CSRF}, "text": {text}}); w.Code != 403 || strings.Contains(w.Body.String(), "Beibehalten") {
-		t.Fatalf("other author edit: %d", w.Code)
-	}
+	expectHTTP(t, contentForm(c, edit, other, url.Values{"csrf": {other.CSRF}, "text": {text}}), 403, lacksText("Beibehalten"))
 	for path, anchor := range map[string]string{edit: "edit-comment-" + id, thread + "/comments": "comment-text"} {
 		w := contentForm(c, path, owner, url.Values{"csrf": {owner.CSRF}, "text": {text}})
 		if w.Code != 422 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") || !strings.Contains(w.Body.String(), "Beibehalten &amp; anzeigen") || !strings.Contains(w.Body.String(), `href="#`+anchor+`"`) {
@@ -44,25 +40,17 @@ func TestCommentEditRecoversOnCommentPage(t *testing.T) {
 			t.Fatal("edit recovery did not load the comment's page")
 		}
 	}
-	if w := contentRequest(c, "GET", thread+"?page=2", nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), comment) || strings.Contains(w.Body.String(), "Beibehalten") {
-		t.Fatalf("invalid edit changed the public comment: %d", w.Code)
-	}
-	if w := contentForm(c, edit, owner, url.Values{"csrf": {owner.CSRF}, "text": {comment}}); w.Code != 303 || w.Header().Get("Location") != thread+"?page=2#comment-"+id {
-		t.Fatalf("edit redirect lost comment page: %d %v", w.Code, w.Header())
-	}
+	expectHTTP(t, contentRequest(c, "GET", thread+"?page=2", nil, nil), 200, hasText(comment), lacksText("Beibehalten"))
+	expectHTTP(t, contentForm(c, edit, owner, url.Values{"csrf": {owner.CSRF}, "text": {comment}}), 303, headerIs("Location", thread+"?page=2#comment-"+id))
 }
 
 func TestVoteHTTPContract(t *testing.T) {
 	c, _ := testApplication(t)
 	s := contentSession(t, c, 900)
 	post, err := c.posts.Save(t.Context(), 900, "", posts.Draft{Type: "discussion", Title: "Bewertung prüfen", Body: "Ein Beitrag zur Bewertung."}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	comment, err := c.posts.SaveComment(t.Context(), 900, post, "", "Ein bewertbarer Kommentar")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	path := "/posts/" + post
 	for _, tc := range []struct {
 		who                          *session

@@ -1,14 +1,12 @@
 package controller
 
 import (
-	"errors"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/fachschaftinformatik/web/internal/urls"
-	"github.com/fachschaftinformatik/web/model/posts"
 	"github.com/fachschaftinformatik/web/model/users"
 	"github.com/fachschaftinformatik/web/view"
 )
@@ -172,26 +170,4 @@ func (c *Handler) ResetUserPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.adminRender(w, "Passwort zurücksetzen", &view.AdminPage{Section: "users", SectionTitle: "Benutzerkonten", View: "reset", User: ptr(userView(user))}, http.StatusOK)
-}
-
-func (c *Handler) PublicProfile(w http.ResponseWriter, r *http.Request) {
-	profile, err := c.identity.PublicProfile(r.Context(), r.PathValue("id"))
-	if errors.Is(err, users.ErrProfileNotFound) {
-		c.notFound(w, r)
-		return
-	}
-	if err != nil {
-		c.serverError(w, err)
-		return
-	}
-	records, total, err := c.posts.FindPage(r.Context(), posts.Filter{AuthorID: profile.ID}, requestedPage(r), 20, postsUser(w))
-	if err != nil {
-		c.serverError(w, err)
-		return
-	}
-	if !c.validPageRange(w, r, total, 20) {
-		return
-	}
-	pagination := listPagination(r, total, 20)
-	c.render(w, "profile", false, view.Page{Title: profile.Name, CanonicalURL: pagination.PageURL(pagination.Page), Active: "posts", Community: true, Posts: view.PostsPage{Posts: mapRecords(records, postView), Pagination: pagination}})
 }
