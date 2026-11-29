@@ -1,30 +1,43 @@
 package testdb
 
 import (
+	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/database"
 )
 
-func TestDatabasesAreIsolated(t *testing.T) {
-	first, err := database.NewConnection(Path(t))
-	if err != nil {
-		t.Fatal(err)
+func TestPathCreatesIsolatedSchemaCopies(t *testing.T) {
+	open := func() *database.Queries {
+		t.Helper()
+		db, err := database.NewConnection(Path(t))
+		if err != nil {
+			t.Fatalf("open schema copy: %v", err)
+		}
+		t.Cleanup(func() { db.Close() })
+		return database.New(db)
 	}
-	t.Cleanup(func() { first.Close() })
-	if _, err := first.Exec(`INSERT INTO programs(id,name) VALUES(1001,'Isolated test program')`); err != nil {
-		t.Fatal(err)
+	ctx := t.Context()
+	const id = 72001
+	first := open()
+	if _, err := first.CreateProgram(ctx, database.CreateProgramParams{ID: id, Name: "First study program"}); err != nil {
+		t.Fatalf("write to first migrated copy: %v", err)
 	}
-	second, err := database.NewConnection(Path(t))
-	if err != nil {
-		t.Fatal(err)
+
+	second := open()
+	if got, err := second.GetProgram(ctx, id); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("second copy GetProgram(%d) = %+v, %v; want sql.ErrNoRows", id, got, err)
 	}
-	t.Cleanup(func() { second.Close() })
-	var count int
-	if err := second.QueryRow(`SELECT count(*) FROM programs WHERE id=1001`).Scan(&count); err != nil {
-		t.Fatal(err)
+	if _, err := second.CreateProgram(ctx, database.CreateProgramParams{ID: id, Name: "Second study program"}); err != nil {
+		t.Fatalf("write to second migrated copy: %v", err)
 	}
-	if count != 0 {
-		t.Fatal("database fixtures share mutable state")
+	for _, copy := range []struct {
+		db   *database.Queries
+		name string
+	}{{first, "First study program"}, {second, "Second study program"}} {
+		if got, err := copy.db.GetProgram(ctx, id); err != nil || got.Name != copy.name {
+			t.Errorf("GetProgram(%d) = %q, %v; want %q", id, got.Name, err, copy.name)
+		}
 	}
 }
