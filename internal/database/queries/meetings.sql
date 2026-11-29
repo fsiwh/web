@@ -33,20 +33,3 @@ SELECT number FROM published_meetings WHERE date = sqlc.arg(date);
 
 -- name: InsertPublishedMeeting :exec
 INSERT INTO published_meetings (year, number, date) VALUES (?, ?, ?) ON CONFLICT DO NOTHING;
-
--- name: QueueMeetingBlobCleanup :exec
-INSERT INTO meeting_blob_cleanup (blob_key) VALUES (?);
-
--- name: QueueFailedMeetingUploadCleanup :exec
-INSERT OR IGNORE INTO meeting_blob_cleanup (blob_key) VALUES (?);
-
--- name: ListMeetingBlobCleanup :many
-SELECT blob_key FROM meeting_blob_cleanup
-WHERE NOT EXISTS (SELECT 1 FROM meeting_publications p WHERE p.blob_key = meeting_blob_cleanup.blob_key)
-ORDER BY attempts, blob_key LIMIT 16;
-
--- name: RecordMeetingBlobCleanupFailure :exec
-UPDATE meeting_blob_cleanup SET attempts = attempts + 1 WHERE blob_key = sqlc.arg(blob_key);
-
--- name: DeleteMeetingBlobCleanup :exec
-DELETE FROM meeting_blob_cleanup WHERE blob_key = sqlc.arg(blob_key);

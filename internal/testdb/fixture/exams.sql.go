@@ -9,17 +9,6 @@ import (
 	"context"
 )
 
-const redundantExamObjectPending = `-- name: RedundantExamObjectPending :one
-SELECT EXISTS(SELECT 1 FROM archive_legacy_copies WHERE blob_key = 'archive/101/source.pdf')
-`
-
-func (q *Queries) RedundantExamObjectPending(ctx context.Context) (bool, error) {
-	row := q.db.QueryRowContext(ctx, redundantExamObjectPending)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const seedMasterQualification = `-- name: SeedMasterQualification :exec
 INSERT INTO program_qualifications (legacy_program_id, study_program_id, degree) VALUES (4, 1, 'Master')
 `
@@ -35,15 +24,6 @@ INSERT INTO program_versions (program_id, name) VALUES (4, '2024')
 
 func (q *Queries) SeedMasterVersion(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, seedMasterVersion)
-	return err
-}
-
-const seedRedundantExamObject = `-- name: SeedRedundantExamObject :exec
-INSERT INTO archive_legacy_copies (blob_key, checksum) VALUES ('archive/101/source.pdf', ?1)
-`
-
-func (q *Queries) SeedRedundantExamObject(ctx context.Context, checksum string) error {
-	_, err := q.db.ExecContext(ctx, seedRedundantExamObject, checksum)
 	return err
 }
 
