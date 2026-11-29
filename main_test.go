@@ -26,6 +26,7 @@ func TestCommandModes(t *testing.T) {
 	// Operator commands can be used before application settings are installed.
 	t.Setenv("ACCOUNT_DOMAINS", "")
 	t.Setenv("DOMAIN", "not an origin")
+	t.Setenv("S3_ENDPOINT", "")
 
 	t.Run("command validation", func(t *testing.T) {
 		dir := t.TempDir()
@@ -104,7 +105,11 @@ func TestCommandModes(t *testing.T) {
 
 	t.Run("migration without site settings", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "site.db")
-		checkCommandError(t, []string{"-database", path, "-migrate-only"}, "")
+		// A fresh database runs the entire migration history under the race
+		// detector. Use the overall test deadline, not the HTTP test timeout.
+		if err := run(t.Context(), []string{"-database", path, "-migrate-only"}); err != nil {
+			t.Fatal(err)
+		}
 		db := openDB(t, path)
 		var name string
 		if err := db.QueryRowContext(t.Context(), "SELECT name FROM sqlite_schema WHERE type='table' AND name='organization'").Scan(&name); err != nil {
@@ -133,12 +138,11 @@ func TestCommandModes(t *testing.T) {
 
 	t.Run("import reports missing input", func(t *testing.T) {
 		setConfig(t)
-		input, blobs := t.TempDir(), t.TempDir()
-		args := []string{"-database", siteDB(t), "-blobs", blobs, "-import-regulations", input, "-addr", "missing-port"}
-		ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
-		defer cancel()
+		setS3(t, http.StatusOK)
+		input := t.TempDir()
+		args := []string{"-database", siteDB(t), "-import-regulations", input, "-addr", "missing-port"}
 		var pathErr *os.PathError
-		if err := run(ctx, args); !errors.Is(err, os.ErrNotExist) || !errors.As(err, &pathErr) || filepath.Dir(pathErr.Path) != input {
+		if err := run(t.Context(), args); !errors.Is(err, os.ErrNotExist) || !errors.As(err, &pathErr) || filepath.Dir(pathErr.Path) != filepath.Clean(input) {
 			t.Fatalf("import error = %v, want missing input under %s", err, input)
 		}
 	})
@@ -147,38 +151,38 @@ func TestCommandModes(t *testing.T) {
 func TestApplicationReadinessAndClose(t *testing.T) {
 	setConfig(t)
 
-	t.Run("S3 preflight before migration", func(t *testing.T) {
-		store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodHead || r.URL.Path != "/test-bucket" || r.Header.Get("Authorization") == "" {
-				t.Errorf("preflight = %s %s, signed: %t; want signed HEAD /test-bucket", r.Method, r.URL.Path, r.Header.Get("Authorization") != "")
+	for _, tc := range []struct {
+		name   string
+		status int
+		err    string
+	}{
+		{"S3 is required", 0, "configure S3"},
+		{"S3 preflight before migration", http.StatusForbidden, "check S3 bucket access"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.status != 0 {
+				setS3(t, tc.status)
 			}
-			w.WriteHeader(http.StatusForbidden)
-		}))
-		defer store.Close()
-		t.Setenv("S3_ENDPOINT", strings.TrimPrefix(store.URL, "http://"))
-		t.Setenv("S3_BUCKET", "test-bucket")
-		t.Setenv("S3_ACCESS_KEY", "test-key")
-		t.Setenv("S3_SECRET_KEY", "test-secret")
-		t.Setenv("S3_REGION", "us-east-1")
-		t.Setenv("S3_USE_SSL", "false")
-
-		path := filepath.Join(t.TempDir(), "site.db")
-		ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
-		defer cancel()
-		app, err := newApplication(ctx, path, "")
-		if app != nil {
-			defer app.Close()
-		}
-		if err == nil || !strings.Contains(err.Error(), "check S3 bucket access") {
-			t.Errorf("startup error = %v, want S3 bucket preflight failure", err)
-		}
-		checkAbsent(t, path)
-	})
+			path := filepath.Join(t.TempDir(), "site.db")
+			err := run(t.Context(), []string{"-database", path, "-addr", "missing-port"})
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Fatalf("startup error = %v, want %q", err, tc.err)
+			}
+			if tc.status != 0 {
+				var response interface{ HTTPStatusCode() int }
+				if !errors.As(err, &response) || response.HTTPStatusCode() != tc.status {
+					t.Fatalf("startup error = %v, want S3 HTTP %d", err, tc.status)
+				}
+			}
+			checkAbsent(t, path)
+		})
+	}
 
 	t.Run("readiness versus liveness after close", func(t *testing.T) {
+		setS3(t, http.StatusOK)
 		ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
 		defer cancel()
-		app, err := newApplication(ctx, siteDB(t), t.TempDir())
+		app, err := newApplication(ctx, siteDB(t))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -214,9 +218,10 @@ func TestApplicationReadinessAndClose(t *testing.T) {
 func TestRunAndServeLifecycle(t *testing.T) {
 	t.Run("run reports listen failure", func(t *testing.T) {
 		setConfig(t)
+		setS3(t, http.StatusOK)
 		ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
 		defer cancel()
-		args := []string{"-database", siteDB(t), "-blobs", t.TempDir(), "-addr", "missing-port"}
+		args := []string{"-database", siteDB(t), "-addr", "missing-port"}
 		var listenErr *net.OpError
 		if err := run(ctx, args); !errors.As(err, &listenErr) || listenErr.Op != "listen" {
 			t.Fatalf("run error = %v, want listen failure", err)
@@ -331,6 +336,25 @@ func setConfig(t *testing.T) {
 	t.Setenv("DOMAIN", "https://example.invalid")
 	t.Setenv("SMTP_HOST", "")
 	t.Setenv("S3_ENDPOINT", "")
+}
+
+func setS3(t *testing.T, status int) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead || r.URL.Path != "/test-bucket" || r.Header.Get("Authorization") == "" {
+			t.Errorf("preflight = %s %s, signed: %t; want signed HEAD /test-bucket", r.Method, r.URL.Path, r.Header.Get("Authorization") != "")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("S3_ENDPOINT", strings.TrimPrefix(server.URL, "http://"))
+	t.Setenv("S3_BUCKET", "test-bucket")
+	t.Setenv("S3_ACCESS_KEY", "test-key")
+	t.Setenv("S3_SECRET_KEY", "test-secret")
+	t.Setenv("S3_REGION", "us-east-1")
+	t.Setenv("S3_USE_SSL", "false")
 }
 
 func siteDB(t *testing.T) string {

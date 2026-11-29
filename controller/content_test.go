@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/fachschaftinformatik/web/storage/disk"
+	"github.com/fachschaftinformatik/web/internal/testobjects"
 	"github.com/fachschaftinformatik/web/view"
 
 	"github.com/fachschaftinformatik/web/internal/testdb"
@@ -104,11 +104,7 @@ func TestMeetingDocuments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	objects, err := disk.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer objects.Close()
+	objects := testobjects.New()
 	handler.meetings, err = meetings.NewStore(db, objects)
 	if err != nil {
 		t.Fatal(err)

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -38,7 +36,7 @@ func (s *pausedEventUpload) Upload(ctx context.Context, key string, input io.Rea
 func TestEventUploadsReleaseDatabaseAndRecheckAuthorization(t *testing.T) {
 	for _, operation := range []string{"save", "import", "duplicate import"} {
 		t.Run(operation, func(t *testing.T) {
-			s, db, root := eventService(t)
+			s, db, objects := eventService(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			base := s.storage
@@ -105,16 +103,8 @@ func TestEventUploadsReleaseDatabaseAndRecheckAuthorization(t *testing.T) {
 			if err := db.QueryRow("SELECT count(*) FROM calendar_events").Scan(&count); err != nil || count != want {
 				t.Fatal("event state changed incorrectly", count, err)
 			}
-			if want == 0 {
-				err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-					if err == nil && !entry.IsDir() {
-						t.Errorf("uncommitted upload retained: %s", path)
-					}
-					return err
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
+			if n := objects.Len(); want == 0 && n != 0 {
+				t.Errorf("rollback left %d objects", n)
 			}
 		})
 	}

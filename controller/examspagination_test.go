@@ -9,16 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fachschaftinformatik/web/internal/testobjects"
 	"github.com/fachschaftinformatik/web/model/users"
-	"github.com/fachschaftinformatik/web/storage/disk"
 )
 
 func TestExamsPaginationKeepsFiltersAndGroupsModules(t *testing.T) {
-	storage, err := disk.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer storage.Close()
+	storage := testobjects.New()
 	b, db := identityBrowserWithStorage(t, storage)
 	if _, err := db.Exec(`INSERT INTO programs(id,name) VALUES(1,'Informatik (B. Sc.)'); INSERT INTO program_versions(program_id,name) VALUES(1,2023); INSERT INTO users(id,email,name,password) VALUES(1,'pagination@council.example.invalid','Person','unused')`); err != nil {
 		t.Fatal(err)

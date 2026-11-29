@@ -14,6 +14,7 @@ import (
 	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/testdb"
+	"github.com/fachschaftinformatik/web/internal/testobjects"
 	"github.com/fachschaftinformatik/web/model/events"
 	"github.com/fachschaftinformatik/web/model/exams"
 	"github.com/fachschaftinformatik/web/model/media"
@@ -23,7 +24,6 @@ import (
 	"github.com/fachschaftinformatik/web/model/posts"
 	"github.com/fachschaftinformatik/web/model/users"
 	objectstore "github.com/fachschaftinformatik/web/storage"
-	"github.com/fachschaftinformatik/web/storage/disk"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -95,13 +95,8 @@ func persistentServices(t *testing.T, db *sql.DB, storage exams.Storage) Service
 	}
 	provider, ok := storage.(objectstore.Provider)
 	if !ok {
-		local, err := disk.New(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { local.Close() })
-		provider = local
-		storage = local
+		provider = testobjects.New()
+		storage = provider
 	}
 	meetingStore, err := meetings.NewStore(db, provider)
 	if err != nil {

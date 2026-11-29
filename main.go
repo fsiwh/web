@@ -31,8 +31,6 @@ import (
 	"github.com/fachschaftinformatik/web/model/posts"
 	"github.com/fachschaftinformatik/web/model/users"
 	"github.com/fachschaftinformatik/web/storage"
-	"github.com/fachschaftinformatik/web/storage/disk"
-	"github.com/fachschaftinformatik/web/storage/s3"
 )
 
 // Version is injected by the image build.
@@ -54,7 +52,6 @@ func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("web", flag.ContinueOnError)
 	addr := flags.String("addr", "127.0.0.1:8090", "HTTP listen address")
 	databasePath := flags.String("database", "data/sqlite.db", "Writable SQLite database path")
-	blobs := flags.String("blobs", "", "Local object directory; otherwise use configured S3 or blobs beside the database")
 	migrate := flags.Bool("migrate-only", false, "Apply database schema migrations and exit without loading site settings")
 	backup := flags.String("backup-to", "", "Save a verified SQLite snapshot to a new file and exit")
 	backupTimeout := flags.Duration("backup-timeout", 5*time.Minute, "Maximum time for SQLite snapshot and verification")
@@ -100,7 +97,7 @@ func run(ctx context.Context, args []string) error {
 	if *migrate {
 		return database.MigrateContext(ctx, *databasePath, log.Default())
 	}
-	app, err := newApplication(ctx, *databasePath, *blobs)
+	app, err := newApplication(ctx, *databasePath)
 	if err != nil {
 		return err
 	}
@@ -144,12 +141,11 @@ type application struct {
 	handler http.Handler
 	db      *sql.DB
 	exams   *exams.Service
-	local   *disk.Store
 	cancel  context.CancelFunc
 	done    chan struct{}
 }
 
-func newApplication(ctx context.Context, databasePath, blobPath string) (_ *application, err error) {
+func newApplication(ctx context.Context, databasePath string) (_ *application, err error) {
 	cfg := config.New()
 	if err := cfg.ValidateDomains(); err != nil {
 		return nil, err
@@ -158,6 +154,17 @@ func newApplication(ctx context.Context, databasePath, blobPath string) (_ *appl
 	if err != nil || origin.Host == "" || (origin.Scheme != "http" && origin.Scheme != "https") || origin.User != nil || origin.RawQuery != "" || origin.Fragment != "" {
 		return nil, errors.New("DOMAIN must be an absolute HTTP or HTTPS URL")
 	}
+	client, err := storage.NewS3(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("configure S3: %w", err)
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	err = client.CheckBucket(checkCtx)
+	cancel()
+	if err != nil {
+		return nil, fmt.Errorf("check S3 bucket access: %w", err)
+	}
+	objects := storage.RetainObjects(client)
 	if err := os.MkdirAll(filepath.Dir(databasePath), 0700); err != nil {
 		return nil, err
 	}
@@ -167,33 +174,6 @@ func newApplication(ctx context.Context, databasePath, blobPath string) (_ *appl
 			err = errors.Join(err, app.Close())
 		}
 	}()
-	var objects storage.Provider
-	if blobPath != "" || cfg.S3Endpoint == "" {
-		if blobPath == "" {
-			blobPath = filepath.Join(filepath.Dir(databasePath), "blobs")
-		}
-		app.local, err = disk.New(blobPath)
-		if err != nil {
-			return nil, fmt.Errorf("open local object store: %w", err)
-		}
-		if err := app.local.CheckWritable(); err != nil {
-			return nil, fmt.Errorf("check local object store: %w", err)
-		}
-		objects = app.local
-	} else {
-		client, err := s3.NewClient(cfg)
-		if err != nil {
-			return nil, fmt.Errorf("configure S3: %w", err)
-		}
-		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err = client.CheckBucket(checkCtx)
-		cancel()
-		if err != nil {
-			return nil, fmt.Errorf("check S3 bucket access: %w", err)
-		}
-		objects = client
-	}
-	objects = storage.RetainObjects(objects)
 	if err := database.MigrateContext(ctx, databasePath, log.Default()); err != nil {
 		return nil, fmt.Errorf("migrate SQLite: %w", err)
 	}
@@ -289,12 +269,8 @@ func (a *application) Close() error {
 		a.cancel()
 		<-a.done
 	}
-	var err error
-	if a.local != nil {
-		err = a.local.Close()
-	}
 	if a.db != nil {
-		err = errors.Join(err, a.db.Close())
+		return a.db.Close()
 	}
-	return err
+	return nil
 }

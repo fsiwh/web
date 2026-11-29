@@ -6,8 +6,6 @@ import (
 	"errors"
 	"image"
 	"io"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -16,7 +14,7 @@ import (
 )
 
 func TestImportPreservesCaptionsFullImagesAndEditorialEdits(t *testing.T) {
-	s, db, root := eventService(t)
+	s, db, objects := eventService(t)
 	ctx := context.Background()
 	photoData := eventPhoto(t, 16, 24)
 	input := ImportedEvent{SourceURL: "https://www.instagram.com/p/Example_123/", PublishedAt: time.Date(2025, 11, 7, 12, 0, 0, 0, time.UTC), Status: "recap", Draft: Draft{Title: "Lerncafé", Body: "Original caption ☕\n\n<script>Literal text</script>"}, Images: []CoverUpload{{Data: coverPhoto(t), Alt: "Gemeinsam lernen"}, {Data: photoData, Alt: "Kaffee im Lerncafé"}, {Data: photoData, Alt: "Im Lerncafé"}}}
@@ -87,13 +85,7 @@ func TestImportPreservesCaptionsFullImagesAndEditorialEdits(t *testing.T) {
 	if e.Title != "Editorial title" || len(albums) != 1 || len(albums[0].Images) != 3 {
 		t.Fatal("repeat import overwrote edits or duplicated photos")
 	}
-	before := 0
-	filepath.WalkDir(root, func(_ string, e os.DirEntry, err error) error {
-		if err == nil && !e.IsDir() {
-			before++
-		}
-		return err
-	})
+	before := objects.Len()
 	if _, err := db.Exec(`CREATE TRIGGER fail_import_photo BEFORE INSERT ON media BEGIN SELECT RAISE(ABORT,'test rollback'); END;`); err != nil {
 		t.Fatal(err)
 	}
@@ -102,13 +94,7 @@ func TestImportPreservesCaptionsFullImagesAndEditorialEdits(t *testing.T) {
 	if _, _, err := s.Import(ctx, 1, input); err == nil {
 		t.Fatal("failed transaction imported event")
 	}
-	after := 0
-	filepath.WalkDir(root, func(_ string, e os.DirEntry, err error) error {
-		if err == nil && !e.IsDir() {
-			after++
-		}
-		return err
-	})
+	after := objects.Len()
 	var count int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM calendar_events`).Scan(&count); err != nil || count != 1 || before != after {
 		t.Fatalf("failed import changed data or storage: events=%d objects=%d->%d %v", count, before, after, err)

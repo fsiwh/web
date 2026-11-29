@@ -1,4 +1,4 @@
-package s3
+package storage
 
 import (
 	"context"
@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/fachschaftinformatik/web/internal/config"
-	"github.com/fachschaftinformatik/web/storage"
 )
 
 func testConfig(endpoint string) config.Config {
@@ -30,7 +29,7 @@ func testClient(t *testing.T, server *httptest.Server) *Client {
 	t.Helper()
 	t.Cleanup(server.Close)
 	cfg := testConfig(server.URL)
-	c, err := NewClient(&cfg)
+	c, err := NewS3(&cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +50,7 @@ func TestS3ObjectProtocol(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				cfg := testConfig("127.0.0.1:9000")
 				change(&cfg)
-				if _, err := NewClient(&cfg); err == nil || strings.Contains(err.Error(), "fixture") {
+				if _, err := NewS3(&cfg); err == nil || strings.Contains(err.Error(), "fixture") {
 					t.Fatalf("expected a safe configuration error, got %v", err)
 				}
 			})
@@ -125,7 +124,7 @@ func TestS3ObjectProtocol(t *testing.T) {
 		if err := errors.Join(err, obj.Close()); err != nil {
 			t.Fatal(err)
 		}
-		want := storage.ObjectInfo{ContentType: "text/plain", Size: 5, ETag: `"fixture"`, Modified: modified}
+		want := ObjectInfo{ContentType: "text/plain", Size: 5, ETag: `"fixture"`, Modified: modified}
 		got := obj.Info
 		if string(body) != "hello" || got.ContentType != want.ContentType || got.Size != want.Size || got.ETag != want.ETag || !got.Modified.Equal(want.Modified) {
 			t.Fatalf("unexpected object: %q, %+v", body, got)
@@ -152,7 +151,7 @@ func TestS3ObjectProtocol(t *testing.T) {
 			}
 		})))
 		for _, key := range []string{"missing", "missing-without-body", "denied"} {
-			if obj, err := c.GetObject(t.Context(), key); err == nil || errors.Is(err, storage.ErrNotFound) != (key != "denied") {
+			if obj, err := c.GetObject(t.Context(), key); err == nil || errors.Is(err, ErrNotFound) != (key != "denied") {
 				if obj != nil {
 					obj.Close()
 				}

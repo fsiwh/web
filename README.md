@@ -19,9 +19,20 @@ A portal for news, events and past exams.
 Requires [Nix](https://nixos.org/download/) with flakes and the `nix-command`
 experimental feature enabled.
 
+The server requires an existing S3-compatible bucket (for example, in Garage).
+Set `S3_ENDPOINT` to the host with an optional port, and set `S3_BUCKET`,
+`S3_ACCESS_KEY`, and `S3_SECRET_KEY`. `S3_REGION` defaults to `us-east-1`;
+set `S3_USE_SSL=true` for HTTPS endpoints.
+
 ```sh
 nix develop -c go run . -database sqlite.db
 ```
+
+If upgrading from local object storage, stop the old application and its
+background jobs before the final copy. Preserve existing object keys, including
+objects referenced only by retained SQLite snapshots. Verify a download from the
+new instance before reopening traffic. The `-blobs` flag has been removed.
+SQLite migration and backup commands do not require S3.
 
 To contribute, see the [contributing guide](.github/CONTRIBUTING.md) for setup,
 development and checks.
