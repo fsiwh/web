@@ -26,11 +26,11 @@ func publicRef(t *testing.T, db *sql.DB, namespace, recordID string) string {
 func seedPublicRefs(t *testing.T, db *sql.DB) {
 	t.Helper()
 	for namespace, table := range map[string]string{
-		"users": "users", "members": "users", "roles": "functions",
-		"posts": "discussion_posts", "comments": "discussion_comments",
-		"events": "events", "albums": "events", "media": "media",
-		"programs": "programs", "modules": "modules", "documents": "archive",
-		"submissions":    "archive_requests",
+		"users": "users", "members": "users", "roles": "roles",
+		"posts": "posts", "comments": "comments",
+		"events": "events", "albums": "albums", "media": "photos",
+		"programs": "programs", "modules": "modules", "documents": "exams",
+		"submissions":    "submissions",
 		"study_programs": "study_programs",
 	} {
 		rows, err := db.Query("SELECT id FROM " + table)
@@ -85,7 +85,7 @@ func seedExamCatalogue(t *testing.T, db *sql.DB) {
 	fixtureExec(t, db, `INSERT INTO programs(id,name) VALUES(1,'Informatik'),(2,'Wirtschaftsinformatik'),(3,'Medieninformatik');
 INSERT INTO study_programs(id,name) VALUES(1,'Informatik'),(2,'Wirtschaftsinformatik'),(3,'Medieninformatik');
 INSERT INTO program_qualifications(legacy_program_id,study_program_id,degree) VALUES(1,1,'Bachelor'),(2,2,'Bachelor'),(3,3,'Bachelor');
-INSERT INTO program_versions(program_id,name) VALUES(1,'2017'),(1,'2023'),(2,'2017'),(2,'2023'),(3,'2023');
+INSERT INTO versions(program_id,name) VALUES(1,'2017'),(1,'2023'),(2,'2017'),(2,'2023'),(3,'2023');
 INSERT INTO modules(id,program_id,name) VALUES(10,1,'Algorithmen und Datenstrukturen'),(11,2,'Datenbanken'),(12,1,'Mathematik I'),(13,3,'Web Engineering'),(14,1,'Betriebssysteme'),(15,2,'Software Engineering');
 UPDATE modules SET alias='SQL' WHERE id=11;`)
 	for i := 0; i < 6; i++ {
@@ -93,7 +93,7 @@ UPDATE modules SET alias='SQL' WHERE id=11;`)
 		if i >= 4 {
 			version = "2017"
 		}
-		fixtureExec(t, db, `INSERT INTO archive(id,group_id,user_id,module_id,version,exam_date,access_key,mime_type,nbytes,checksum) VALUES(?,?,900,?,?, '2026-01-01',?, 'application/pdf',5,'test')`, 100+i, 100+i, 10+i, version, fmt.Sprint(i))
+		fixtureExec(t, db, `INSERT INTO exams(id,group_id,user_id,module_id,version,exam_date,access_key,mime_type,nbytes,checksum) VALUES(?,?,900,?,?, '2026-01-01',?, 'application/pdf',5,'test')`, 100+i, 100+i, 10+i, version, fmt.Sprint(i))
 	}
 	seedPublicRefs(t, db)
 }

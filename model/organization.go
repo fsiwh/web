@@ -34,7 +34,7 @@ type OrganizationDetails struct {
 
 func LoadOrganization(ctx context.Context, db *sql.DB) (OrganizationDetails, error) {
 	var d OrganizationDetails
-	raw, err := database.New(db).LoadOrganizationSettings(ctx)
+	raw, err := database.New(db).GetSettings(ctx)
 	if err != nil {
 		return d, fmt.Errorf("load organization settings: %w", err)
 	}
@@ -130,7 +130,7 @@ func (s *OrganizationStore) Save(ctx context.Context, user int64, d Organization
 	} else if err != nil {
 		return nil, err
 	}
-	rawBefore, err := q.LoadOrganizationSettings(ctx)
+	rawBefore, err := q.GetSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +164,7 @@ func (s *OrganizationStore) Save(ctx context.Context, user int64, d Organization
 		if value == "" {
 			continue
 		}
-		exists, err := q.HasOrganizationFunction(ctx, database.HasOrganizationFunctionParams{ID: value, GroupName: group})
+		exists, err := q.HasRole(ctx, database.HasRoleParams{ID: value, GroupName: group})
 		if err != nil {
 			return nil, err
 		}
@@ -179,7 +179,7 @@ func (s *OrganizationStore) Save(ctx context.Context, user int64, d Organization
 	if err != nil {
 		return nil, err
 	}
-	count, err := q.SaveOrganizationSettings(ctx, string(raw))
+	count, err := q.SaveSettings(ctx, string(raw))
 	if err != nil {
 		return nil, err
 	}

@@ -646,7 +646,7 @@ func (s *Exams) review(ctx context.Context, userID int64, value string, approve 
 	}
 	if approve {
 		for _, id := range ids {
-			entry, err := queries.GetArchiveEntry(ctx, id)
+			entry, err := queries.GetExam(ctx, id)
 			if err != nil {
 				return err
 			}
@@ -678,7 +678,7 @@ func (s *Exams) review(ctx context.Context, userID int64, value string, approve 
 				}
 			}
 			if base != nil {
-				latest, err := queries.GetLatestByGroupId(ctx, entry.GroupID)
+				latest, err := queries.GetLatestExamByGroup(ctx, entry.GroupID)
 				if errors.Is(err, sql.ErrNoRows) || err == nil && latest.ID != *base {
 					return ErrConflict
 				}
@@ -713,7 +713,7 @@ func (s *Exams) review(ctx context.Context, userID int64, value string, approve 
 					return err
 				}
 			}
-			if err := queries.ClearLatestFlagByGroupId(ctx, entry.GroupID); err != nil {
+			if err := queries.ClearLatestExamByGroup(ctx, entry.GroupID); err != nil {
 				return err
 			}
 			if err := queries.ExamClearAliasHeads(ctx, entry.GroupID); err != nil {
@@ -725,7 +725,7 @@ func (s *Exams) review(ctx context.Context, userID int64, value string, approve 
 		}
 	} else if status == Approved {
 		for _, id := range ids {
-			entry, err := queries.GetArchiveEntry(ctx, id)
+			entry, err := queries.GetExam(ctx, id)
 			if err != nil {
 				return err
 			}
@@ -1027,7 +1027,7 @@ func prepare(ctx context.Context, db database.DBTX, userID int64, submission Sub
 		return prepared{}, err
 	}
 	result.groupID, result.editVersion = parent.GroupID, latestVersion+1
-	latest, err := queries.GetLatestByGroupId(ctx, parent.GroupID)
+	latest, err := queries.GetLatestExamByGroup(ctx, parent.GroupID)
 	if err != nil {
 		return prepared{}, err
 	}
@@ -1299,13 +1299,13 @@ func assignments(ctx context.Context, db database.DBTX, entryID int64) ([]Assign
 	return result, nil
 }
 
-func canonicalEntry(ctx context.Context, db database.DBTX, entryID int64) (database.Archive, error) {
+func canonicalEntry(ctx context.Context, db database.DBTX, entryID int64) (database.Exam, error) {
 	queries := database.New(db)
 	canonical, err := queries.ExamCanonicalEntryID(ctx, entryID)
 	if err != nil {
-		return database.Archive{}, err
+		return database.Exam{}, err
 	}
-	return queries.GetArchiveEntry(ctx, canonical)
+	return queries.GetExam(ctx, canonical)
 }
 
 func writeAssignments(ctx context.Context, tx *sql.Tx, entryID int64, values []Assignment) error {
@@ -1430,7 +1430,7 @@ func retireObjects(ctx context.Context, tx *sql.Tx) error {
 	if err := queries.EnqueueRetiredExamBlobJobs(ctx); err != nil {
 		return err
 	}
-	return queries.ExamRemoveRetiredObjects(ctx)
+	return queries.ExamRemoveRetiredBlobs(ctx)
 }
 
 func (s *Exams) cleanupReplaced(ctx context.Context, label string) {
@@ -1444,7 +1444,7 @@ func (s *Exams) cleanupReplaced(ctx context.Context, label string) {
 func stageObject(ctx context.Context, db database.DBTX, storage writableStorage, value []byte, attempts *[]string) (stagedObject, error) {
 	digest := sha256.Sum256(value)
 	checksum := hex.EncodeToString(digest[:])
-	stored, err := database.New(db).ExamObject(ctx, checksum)
+	stored, err := database.New(db).ExamBlob(ctx, checksum)
 	if err == nil {
 		object, err := storage.GetObject(ctx, stored.BlobKey)
 		if err != nil {
@@ -1475,7 +1475,7 @@ func stageObject(ctx context.Context, db database.DBTX, storage writableStorage,
 func (o stagedObject) attach(ctx context.Context, tx *sql.Tx) (string, error) {
 	queries := database.New(tx)
 	if o.existing {
-		stored, err := queries.ExamObject(ctx, o.checksum)
+		stored, err := queries.ExamBlob(ctx, o.checksum)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", ErrConflict
 		}
@@ -1486,7 +1486,7 @@ func (o stagedObject) attach(ctx context.Context, tx *sql.Tx) (string, error) {
 			return "", ErrConflict
 		}
 	} else {
-		n, err := queries.ExamAttachObject(ctx, database.ExamAttachObjectParams{Checksum: o.checksum, BlobKey: o.key, Nbytes: o.size})
+		n, err := queries.ExamAttachBlob(ctx, database.ExamAttachBlobParams{Checksum: o.checksum, BlobKey: o.key, Nbytes: o.size})
 		if err != nil {
 			return "", err
 		}
@@ -1826,12 +1826,12 @@ func (s *Exams) DeliverSubmissionMail(ctx context.Context, mailer SubmissionMail
 	}
 	var pending []submissionMessage
 	for _, row := range rows {
-		pending = append(pending, submissionMessage{userID: row.UserID, submissionID: row.SubmissionID, to: row.Email, name: row.Name})
+		pending = append(pending, submissionMessage{id: row.ID, userID: row.UserID, submissionID: row.SubmissionID, to: row.Email, name: row.Name})
 	}
 	return s.deliverMail(ctx, "submission.mail", "submission mail", pending, func(m submissionMessage, publicID string) error {
 		return mailer.SendSubmissionEmail(m.to, m.name, publicID)
 	}, func(m submissionMessage) error {
-		return queries.ExamAckReviewerMail(ctx, database.ExamAckReviewerMailParams{SubmissionID: m.submissionID, UserID: m.userID})
+		return queries.ExamAckReviewerMail(ctx, m.id)
 	})
 }
 
@@ -2173,7 +2173,7 @@ func (s *Exams) ModuleCatalog(ctx context.Context) (Catalog, error) {
 }
 
 func (c *Catalog) loadModules(ctx context.Context, db database.DBTX, versions map[int64][]string) error {
-	records, err := database.New(db).ListArchiveModules(ctx)
+	records, err := database.New(db).ListExamModules(ctx)
 	if err != nil {
 		return err
 	}
@@ -2285,7 +2285,7 @@ func (s *Exams) Revision(ctx context.Context, userID int64, value string) (Submi
 	if err != nil {
 		return SubmissionDraft{}, err
 	}
-	latest, err := database.New(s.db).GetLatestByGroupId(ctx, entry.GroupID)
+	latest, err := database.New(s.db).GetLatestExamByGroup(ctx, entry.GroupID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SubmissionDraft{}, ErrNotFound
 	}

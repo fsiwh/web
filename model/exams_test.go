@@ -27,10 +27,10 @@ func examsService(t *testing.T) (*Exams, *sql.DB) {
 	t.Cleanup(func() { db.Close() })
 	execFixture(t, db, `
 INSERT INTO programs (id,name) VALUES (1,'Informatik (B. Sc.)'),(2,'Informatik (M. Sc.)');
-INSERT INTO program_versions (program_id,name) VALUES (1,'2017'),(1,'2023'),(2,'2023');
+INSERT INTO versions (program_id,name) VALUES (1,'2017'),(1,'2023'),(2,'2023');
 INSERT INTO modules (id,program_id,name,alias) VALUES (10,1,'Datenbanken','SQL'),(11,2,'Datenbanken II',NULL),(12,1,'Ohne Upload',NULL);
 INSERT INTO users (id,email,name,password,active,verified) VALUES (1,'archive@council.example.invalid','Person','unused',1,1);
-INSERT INTO archive (id,group_id,user_id,module_id,version,exam_date,is_latest,access_key,mime_type,nbytes,checksum) VALUES
+INSERT INTO exams (id,group_id,user_id,module_id,version,exam_date,is_latest,access_key,mime_type,nbytes,checksum) VALUES
 (100,100,1,10,'2017','2024-01-01',0,'old','application/pdf',5,'checksum'),
 (101,100,1,10,'2017','2024-01-01',1,'latest','application/pdf',5,'checksum'),
 (102,102,1,10,'2023','2026-01-01',1,'new','application/pdf',5,'checksum'),
@@ -66,9 +66,9 @@ func TestPersistentDownloadsRetainHistoricalKeysAndCheckMetadata(t *testing.T) {
 	if got := downloadedExam(t, s, 1, testPublicID(t, db, "documents", "100")); got != "%PDF-" {
 		t.Fatal("historical revision or V1 object key lost")
 	}
-	execFixture(t, db, `UPDATE archive SET nbytes=100 WHERE id=101`)
+	execFixture(t, db, `UPDATE exams SET nbytes=100 WHERE id=101`)
 	expectOpenError(t, s, ErrStorage, 1, testPublicID(t, db, "documents", "101"))
-	execFixture(t, db, `UPDATE archive SET deleted_at='2026-01-01T00:00:00Z' WHERE id=100`)
+	execFixture(t, db, `UPDATE exams SET deleted_at='2026-01-01T00:00:00Z' WHERE id=100`)
 	for _, value := range []string{testPublicID(t, db, "documents", "100"), "999", "../100", "0"} {
 		expectOpenError(t, s, ErrNotFound, 1, value)
 	}
@@ -125,18 +125,18 @@ func expectReadable(t *testing.T, s *Exams, reader int64, id string) {
 	mustSucceed(t, object.Close())
 }
 
-func storedExam(t *testing.T, db *sql.DB, id string) database.Archive {
+func storedExam(t *testing.T, db *sql.DB, id string) database.Exam {
 	t.Helper()
 	internal, err := resolveIntID(t.Context(), db, "documents", id)
 	mustSucceed(t, err)
-	entry, err := database.New(db).GetArchiveEntry(t.Context(), internal)
+	entry, err := database.New(db).GetExam(t.Context(), internal)
 	mustSucceed(t, err)
 	return entry
 }
 
 func revisionHead(t *testing.T, db *sql.DB, groupID int64) int64 {
 	t.Helper()
-	entry, err := database.New(db).GetLatestByGroupId(t.Context(), groupID)
+	entry, err := database.New(db).GetLatestExamByGroup(t.Context(), groupID)
 	mustSucceed(t, err)
 	return entry.ID
 }
@@ -232,16 +232,16 @@ func TestFailedUploadOrCommitRetainsPreviousRevision(t *testing.T) {
 			if mode == "storage" {
 				storage.failAt = 1
 			} else {
-				execFixture(t, db, `CREATE TRIGGER fail_archive BEFORE INSERT ON archive BEGIN SELECT RAISE(FAIL,'forced write failure'); END`)
+				execFixture(t, db, `CREATE TRIGGER fail_archive BEFORE INSERT ON exams BEGIN SELECT RAISE(FAIL,'forced write failure'); END`)
 			}
 			if _, err := s.SaveDraft(t.Context(), 1, input); err == nil {
 				t.Fatal("failure not reported")
 			}
 			var count, latest int
-			if err := db.QueryRow(`SELECT COUNT(*) FROM archive`).Scan(&count); err != nil || count != 4 {
+			if err := db.QueryRow(`SELECT COUNT(*) FROM exams`).Scan(&count); err != nil || count != 4 {
 				t.Fatal("failed batch committed partial records")
 			}
-			if err := db.QueryRow(`SELECT is_latest FROM archive WHERE id=101`).Scan(&latest); err != nil || latest != 1 {
+			if err := db.QueryRow(`SELECT is_latest FROM exams WHERE id=101`).Scan(&latest); err != nil || latest != 1 {
 				t.Fatal("failed revision removed current file")
 			}
 			if len(storage.deleted) != storage.calls {
@@ -307,7 +307,7 @@ func TestReviewVersionRejectsEditedContent(t *testing.T) {
 				t.Fatal("stale review changed content or moderation state")
 			}
 			var latest int
-			if err := db.QueryRow("SELECT is_latest FROM archive WHERE id=101").Scan(&latest); err != nil || latest != 1 {
+			if err := db.QueryRow("SELECT is_latest FROM exams WHERE id=101").Scan(&latest); err != nil || latest != 1 {
 				t.Fatal("stale review displaced the published revision")
 			}
 			expectOpenError(t, s, ErrNotFound, 3, saved.IDs[0])
@@ -436,9 +436,9 @@ func TestReviewFailureRollsBackPublication(t *testing.T) {
 		before        Status
 		approve       bool
 	}{
-		{"approval", `CREATE TRIGGER fail_review BEFORE UPDATE OF status ON archive_requests WHEN NEW.status='approved' BEGIN SELECT RAISE(FAIL,'forced review failure'); END`, Pending, true},
-		{"rejection", `CREATE TRIGGER fail_reject BEFORE UPDATE OF status ON archive_requests WHEN NEW.status='rejected' BEGIN SELECT RAISE(FAIL,'forced review failure'); END`, Approved, false},
-		{"decision outbox", `CREATE TRIGGER fail_decision_mail BEFORE INSERT ON submission_decision_mail_outbox BEGIN SELECT RAISE(FAIL,'outbox unavailable'); END`, Pending, true},
+		{"approval", `CREATE TRIGGER fail_review BEFORE UPDATE OF status ON submissions WHEN NEW.status='approved' BEGIN SELECT RAISE(FAIL,'forced review failure'); END`, Pending, true},
+		{"rejection", `CREATE TRIGGER fail_reject BEFORE UPDATE OF status ON submissions WHEN NEW.status='rejected' BEGIN SELECT RAISE(FAIL,'forced review failure'); END`, Approved, false},
+		{"decision outbox", `CREATE TRIGGER fail_decision_mail BEFORE INSERT ON jobs WHEN NEW.kind='mail' AND json_extract(NEW.payload,'$.type')='exam_decision' BEGIN SELECT RAISE(FAIL,'outbox unavailable'); END`, Pending, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, db := reviewService(t)
@@ -490,7 +490,7 @@ func TestMergedApplicabilityCanBeRejectedAndConfirmedAgain(t *testing.T) {
 	if storedExam(t, db, second.IDs[0]).EditVersion != 2 {
 		t.Fatal("review reversals changed revision numbering")
 	}
-	if err := db.QueryRow("SELECT count(*) FROM archive_group_aliases WHERE group_id=canonical_group_id").Scan(&cycles); err != nil || cycles != 0 {
+	if err := db.QueryRow("SELECT count(*) FROM exam_group_aliases WHERE group_id=canonical_group_id").Scan(&cycles); err != nil || cycles != 0 {
 		t.Fatal("reapproval created a cyclic alias")
 	}
 }
@@ -637,7 +637,7 @@ func TestSlowExamStorageAllowsDatabaseWorkAndRechecksState(t *testing.T) {
 				t.Fatal("operation did not release database")
 			}
 			var count int
-			if err := db.QueryRow("SELECT count(*) FROM archive_requests").Scan(&count); err != nil || count != 1 {
+			if err := db.QueryRow("SELECT count(*) FROM submissions").Scan(&count); err != nil || count != 1 {
 				t.Fatal("stale operation created a submission", count, err)
 			}
 			if operation == "cleanup" {
@@ -746,7 +746,7 @@ func TestSubmissionMailOptInAndRetry(t *testing.T) {
 	}
 	expectError(t, "ordinary account subscribed to private submissions", ErrForbidden, s.SaveSubmissionMailPreference(ctx, 3, true))
 	mustSucceed(t, s.SaveSubmissionMailPreference(ctx, 2, true))
-	execFixture(t, db, `INSERT INTO submission_mail_subscriptions(user_id) VALUES(3)`)
+	execFixture(t, db, `INSERT INTO mail_subs(user_id) VALUES(3)`)
 	draft := saveDraft(t, ctx, s, 1, submission(t, db))
 	mailer := &submissionMailRecorder{}
 	if err := s.DeliverSubmissionMail(ctx, mailer); err != nil || mailer.calls != 0 {
@@ -756,7 +756,7 @@ func TestSubmissionMailOptInAndRetry(t *testing.T) {
 		mustSucceed(t, s.Submit(ctx, 1, draft.SubmissionID))
 	}
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM submission_mail_outbox`).Scan(&count); err != nil || count != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM jobs WHERE kind='mail' AND json_extract(payload,'$.type')='exam_review'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("submission replay or recipient filtering queued %d messages: %v", count, err)
 	}
 	checkMailRetry(t, mailer, func() error { return s.DeliverSubmissionMail(ctx, mailer) }, func() {
@@ -769,7 +769,7 @@ func TestSubmissionAndNotificationQueueCommitTogether(t *testing.T) {
 	ctx := t.Context()
 	mustSucceed(t, s.SaveSubmissionMailPreference(ctx, 2, true))
 	draft := saveDraft(t, ctx, s, 1, submission(t, db))
-	execFixture(t, db, `CREATE TRIGGER fail_submission_mail BEFORE INSERT ON submission_mail_outbox BEGIN SELECT RAISE(FAIL,'outbox unavailable'); END`)
+	execFixture(t, db, `CREATE TRIGGER fail_submission_mail BEFORE INSERT ON jobs WHEN NEW.kind='mail' AND json_extract(NEW.payload,'$.type')='exam_review' BEGIN SELECT RAISE(FAIL,'outbox unavailable'); END`)
 	if err := s.Submit(ctx, 1, draft.SubmissionID); err == nil {
 		t.Fatal("submission succeeded without its notification")
 	}
@@ -785,7 +785,7 @@ func TestSubmissionMailDropsNoLongerEligibleMessages(t *testing.T) {
 		`UPDATE users SET active=0 WHERE id=2`,
 		`UPDATE users SET verified=0 WHERE id=2`,
 		`UPDATE users SET deleted_at='2026-10-18T00:00:00Z' WHERE id=2`,
-		`UPDATE archive_requests SET status='approved'`,
+		`UPDATE submissions SET status='approved'`,
 		"unsubscribe",
 	} {
 		t.Run(change, func(t *testing.T) {
@@ -803,7 +803,7 @@ func TestSubmissionMailDropsNoLongerEligibleMessages(t *testing.T) {
 				t.Fatal("ineligible recipient received a notification", err)
 			}
 			var count int
-			if err := db.QueryRow(`SELECT count(*) FROM submission_mail_outbox`).Scan(&count); err != nil || count != 0 {
+			if err := db.QueryRow(`SELECT count(*) FROM jobs WHERE kind='mail' AND json_extract(payload,'$.type')='exam_review'`).Scan(&count); err != nil || count != 0 {
 				t.Fatal("ineligible message was not removed", err)
 			}
 		})

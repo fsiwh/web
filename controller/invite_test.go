@@ -87,7 +87,7 @@ func TestUserInvitationRegistrationJourney(t *testing.T) {
 			var link string
 			var id int64
 			must(t, db.QueryRow(`SELECT id FROM users WHERE email='new@students.example.invalid'`).Scan(&id))
-			must(t, db.QueryRow(`SELECT link FROM mail_outbox WHERE user_id=?`, id).Scan(&link))
+			must(t, db.QueryRow(`SELECT json_extract(payload,'$.link') FROM jobs WHERE kind='mail' AND json_extract(payload,'$.user_id')=?`, id).Scan(&link))
 			target, err := url.Parse(link)
 			must(t, err)
 			invitee := newAdminBrowser(t, b.server)

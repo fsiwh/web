@@ -38,7 +38,7 @@ func (s *Store) Record(ctx context.Context, record Record) error {
 	if record.UserID != 0 {
 		user = &record.UserID
 	}
-	return database.New(s.db).InsertAuditEvent(ctx, database.InsertAuditEventParams{
+	return database.New(s.db).InsertAudit(ctx, database.InsertAuditParams{
 		OccurredAt: record.Time.UTC().Format(time.RFC3339), Event: record.Event, Outcome: record.Outcome,
 		ActorUserID: actor, UserID: user, RequestID: record.RequestID, Method: record.Method, Route: record.Route, Details: string(details),
 	})

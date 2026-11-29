@@ -34,7 +34,7 @@ func TestResendAccountConfirmationAndMemberInvitation(t *testing.T) {
 		for i := 0; i < 2; i++ {
 			b.expectPost(action, url.Values{"csrf": {csrf}}, 303, headerIs("Location", path))
 			var link string
-			must(t, db.QueryRow(`SELECT link FROM mail_outbox WHERE user_id=? AND kind='verify'`, entry.id).Scan(&link))
+			must(t, db.QueryRow(`SELECT json_extract(payload,'$.link') FROM jobs WHERE kind='mail' AND json_extract(payload,'$.user_id')=CAST(? AS INTEGER) AND json_extract(payload,'$.type')='verify'`, entry.id).Scan(&link))
 			u, err := url.Parse(link)
 			if err != nil || u.Path != entry.path {
 				t.Fatal("incorrect confirmation journey")

@@ -10,7 +10,7 @@ import (
 )
 
 const assignOrganizationFunction = `-- name: AssignOrganizationFunction :exec
-INSERT INTO user_functions (user_id, function_id) VALUES (?, ?)
+INSERT INTO members (user_id, function_id) VALUES (?, ?)
 `
 
 type AssignOrganizationFunctionParams struct {
@@ -24,7 +24,7 @@ func (q *Queries) AssignOrganizationFunction(ctx context.Context, arg AssignOrga
 }
 
 const organizationDetails = `-- name: OrganizationDetails :one
-SELECT data FROM organization WHERE id = 1
+SELECT data FROM settings WHERE id = 1
 `
 
 func (q *Queries) OrganizationDetails(ctx context.Context) (string, error) {
@@ -35,7 +35,7 @@ func (q *Queries) OrganizationDetails(ctx context.Context) (string, error) {
 }
 
 const seedOrganizationDetails = `-- name: SeedOrganizationDetails :exec
-INSERT INTO organization (id, data) VALUES (1, ?)
+INSERT INTO settings (id, data) VALUES (1, ?)
 `
 
 func (q *Queries) SeedOrganizationDetails(ctx context.Context, data string) error {
@@ -44,7 +44,7 @@ func (q *Queries) SeedOrganizationDetails(ctx context.Context, data string) erro
 }
 
 const seedOrganizationFunctions = `-- name: SeedOrganizationFunctions :exec
-INSERT INTO functions (id, group_name, title, position, organization_id) VALUES
+INSERT INTO roles (id, group_name, title, position, organization_id) VALUES
     ('chair', 'board', 'Chair', 0, 1),
     ('deputy', 'board', 'Deputy', 1, 1),
     ('publicity', 'departments', 'Publicity', 2, 1),
@@ -72,7 +72,7 @@ func (q *Queries) SeedOrganizationUsers(ctx context.Context) error {
 }
 
 const seedOtherOrganization = `-- name: SeedOtherOrganization :exec
-INSERT INTO organizations (id, name) VALUES (2, 'Other Council')
+INSERT INTO orgs (id, name) VALUES (2, 'Other Council')
 `
 
 func (q *Queries) SeedOtherOrganization(ctx context.Context) error {
@@ -81,7 +81,7 @@ func (q *Queries) SeedOtherOrganization(ctx context.Context) error {
 }
 
 const setOrganizationFunctionEmail = `-- name: SetOrganizationFunctionEmail :exec
-UPDATE functions SET email = ? WHERE id = ?
+UPDATE roles SET email = ? WHERE id = ?
 `
 
 type SetOrganizationFunctionEmailParams struct {
@@ -109,7 +109,7 @@ func (q *Queries) SetOrganizationUserPublicName(ctx context.Context, arg SetOrga
 }
 
 const unassignOrganizationFunction = `-- name: UnassignOrganizationFunction :exec
-DELETE FROM user_functions WHERE user_id = ? AND function_id = ?
+DELETE FROM members WHERE user_id = ? AND function_id = ?
 `
 
 type UnassignOrganizationFunctionParams struct {

@@ -9,19 +9,19 @@ import (
 	"context"
 )
 
-const clearCalendarEventGalleryCover = `-- name: ClearCalendarEventGalleryCover :exec
-UPDATE calendar_events SET gallery_cover_id = NULL WHERE id = ?1
+const clearEventCover = `-- name: ClearEventCover :exec
+UPDATE events SET gallery_cover_id = NULL WHERE id = ?1
 `
 
-func (q *Queries) ClearCalendarEventGalleryCover(ctx context.Context, id int64) error {
-	_, err := q.db.ExecContext(ctx, clearCalendarEventGalleryCover, id)
+func (q *Queries) ClearEventCover(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, clearEventCover, id)
 	return err
 }
 
-const countCalendarEvents = `-- name: CountCalendarEvents :one
+const countEvents = `-- name: CountEvents :one
 WITH scheduled AS (
     SELECT source_status, COALESCE(NULLIF(event_date, ''), source_published_at) AS sort_date
-    FROM calendar_events WHERE deleted_at IS NULL
+    FROM events WHERE deleted_at IS NULL
 )
 SELECT COUNT(*) FROM scheduled
 WHERE NOT CAST(?1 AS BOOLEAN) OR (source_status != 'cancelled' AND
@@ -29,26 +29,26 @@ WHERE NOT CAST(?1 AS BOOLEAN) OR (source_status != 'cancelled' AND
                              ELSE sort_date >= CAST(?3 AS TEXT) END))
 `
 
-type CountCalendarEventsParams struct {
+type CountEventsParams struct {
 	UpcomingOnly bool   `json:"upcoming_only"`
 	Today        string `json:"today"`
 	Midnight     string `json:"midnight"`
 }
 
-func (q *Queries) CountCalendarEvents(ctx context.Context, arg CountCalendarEventsParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countCalendarEvents, arg.UpcomingOnly, arg.Today, arg.Midnight)
+func (q *Queries) CountEvents(ctx context.Context, arg CountEventsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countEvents, arg.UpcomingOnly, arg.Today, arg.Midnight)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
-const createCalendarEvent = `-- name: CreateCalendarEvent :exec
-INSERT INTO calendar_events(id, title, body, body_format, event_date, location, user_id, cover_key, cover_alt, cover_width, cover_height)
+const createEvent = `-- name: CreateEvent :exec
+INSERT INTO events(id, title, body, body_format, event_date, location, user_id, cover_key, cover_alt, cover_width, cover_height)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6,
         ?7, ?8, ?9, ?10, ?11)
 `
 
-type CreateCalendarEventParams struct {
+type CreateEventParams struct {
 	ID          int64  `json:"id"`
 	Title       string `json:"title"`
 	Body        string `json:"body"`
@@ -62,8 +62,8 @@ type CreateCalendarEventParams struct {
 	CoverHeight int64  `json:"cover_height"`
 }
 
-func (q *Queries) CreateCalendarEvent(ctx context.Context, arg CreateCalendarEventParams) error {
-	_, err := q.db.ExecContext(ctx, createCalendarEvent,
+func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) error {
+	_, err := q.db.ExecContext(ctx, createEvent,
 		arg.ID,
 		arg.Title,
 		arg.Body,
@@ -79,61 +79,101 @@ func (q *Queries) CreateCalendarEvent(ctx context.Context, arg CreateCalendarEve
 	return err
 }
 
-const getCalendarEvent = `-- name: GetCalendarEvent :one
-SELECT calendar_events.id, calendar_events.title, calendar_events.body, calendar_events.body_format, calendar_events.event_date, calendar_events.location, calendar_events.user_id, calendar_events.cover_key, calendar_events.cover_alt, calendar_events.cover_width, calendar_events.cover_height, calendar_events.legacy_post_id, calendar_events.created_at, calendar_events.updated_at, calendar_events.deleted_at, calendar_events.source_url, calendar_events.source_published_at, calendar_events.source_status, calendar_events.gallery_album_id, calendar_events.gallery_cover_id,
-       CAST(EXISTS(SELECT 1 FROM public_albums album WHERE album.id = calendar_events.gallery_album_id) AS INTEGER) AS album_has_photos
-FROM calendar_events WHERE calendar_events.deleted_at IS NULL AND calendar_events.id = ?1
+const getEvent = `-- name: GetEvent :one
+SELECT events.id, events.title, events.body, events.body_format, events.event_date, events.location, events.user_id, events.cover_key, events.cover_alt, events.cover_width, events.cover_height, events.legacy_post_id, events.created_at, events.updated_at, events.deleted_at, events.source_url, events.source_published_at, events.source_status, events.gallery_album_id, events.gallery_cover_id,
+       CAST(EXISTS(SELECT 1 FROM public_albums album WHERE album.id = events.gallery_album_id) AS INTEGER) AS album_has_photos
+FROM events WHERE events.deleted_at IS NULL AND events.id = ?1
 `
 
-type GetCalendarEventRow struct {
-	CalendarEvent  CalendarEvent `json:"calendar_event"`
-	AlbumHasPhotos int64         `json:"album_has_photos"`
+type GetEventRow struct {
+	Event          Event `json:"event"`
+	AlbumHasPhotos int64 `json:"album_has_photos"`
 }
 
-func (q *Queries) GetCalendarEvent(ctx context.Context, id int64) (GetCalendarEventRow, error) {
-	row := q.db.QueryRowContext(ctx, getCalendarEvent, id)
-	var i GetCalendarEventRow
+func (q *Queries) GetEvent(ctx context.Context, id int64) (GetEventRow, error) {
+	row := q.db.QueryRowContext(ctx, getEvent, id)
+	var i GetEventRow
 	err := row.Scan(
-		&i.CalendarEvent.ID,
-		&i.CalendarEvent.Title,
-		&i.CalendarEvent.Body,
-		&i.CalendarEvent.BodyFormat,
-		&i.CalendarEvent.EventDate,
-		&i.CalendarEvent.Location,
-		&i.CalendarEvent.UserID,
-		&i.CalendarEvent.CoverKey,
-		&i.CalendarEvent.CoverAlt,
-		&i.CalendarEvent.CoverWidth,
-		&i.CalendarEvent.CoverHeight,
-		&i.CalendarEvent.LegacyPostID,
-		&i.CalendarEvent.CreatedAt,
-		&i.CalendarEvent.UpdatedAt,
-		&i.CalendarEvent.DeletedAt,
-		&i.CalendarEvent.SourceUrl,
-		&i.CalendarEvent.SourcePublishedAt,
-		&i.CalendarEvent.SourceStatus,
-		&i.CalendarEvent.GalleryAlbumID,
-		&i.CalendarEvent.GalleryCoverID,
+		&i.Event.ID,
+		&i.Event.Title,
+		&i.Event.Body,
+		&i.Event.BodyFormat,
+		&i.Event.EventDate,
+		&i.Event.Location,
+		&i.Event.UserID,
+		&i.Event.CoverKey,
+		&i.Event.CoverAlt,
+		&i.Event.CoverWidth,
+		&i.Event.CoverHeight,
+		&i.Event.LegacyPostID,
+		&i.Event.CreatedAt,
+		&i.Event.UpdatedAt,
+		&i.Event.DeletedAt,
+		&i.Event.SourceUrl,
+		&i.Event.SourcePublishedAt,
+		&i.Event.SourceStatus,
+		&i.Event.GalleryAlbumID,
+		&i.Event.GalleryCoverID,
 		&i.AlbumHasPhotos,
 	)
 	return i, err
 }
 
-const getCalendarEventCover = `-- name: GetCalendarEventCover :one
-SELECT cover_key, cover_alt, cover_width, cover_height
-FROM calendar_events WHERE id = ?1 AND deleted_at IS NULL
+const getEventByPost = `-- name: GetEventByPost :one
+SELECT events.id, events.title, events.body, events.body_format, events.event_date, events.location, events.user_id, events.cover_key, events.cover_alt, events.cover_width, events.cover_height, events.legacy_post_id, events.created_at, events.updated_at, events.deleted_at, events.source_url, events.source_published_at, events.source_status, events.gallery_album_id, events.gallery_cover_id,
+       CAST(EXISTS(SELECT 1 FROM public_albums album WHERE album.id = events.gallery_album_id) AS INTEGER) AS album_has_photos
+FROM events WHERE deleted_at IS NULL AND legacy_post_id = ?1
 `
 
-type GetCalendarEventCoverRow struct {
+type GetEventByPostRow struct {
+	Event          Event `json:"event"`
+	AlbumHasPhotos int64 `json:"album_has_photos"`
+}
+
+func (q *Queries) GetEventByPost(ctx context.Context, legacyPostID *int64) (GetEventByPostRow, error) {
+	row := q.db.QueryRowContext(ctx, getEventByPost, legacyPostID)
+	var i GetEventByPostRow
+	err := row.Scan(
+		&i.Event.ID,
+		&i.Event.Title,
+		&i.Event.Body,
+		&i.Event.BodyFormat,
+		&i.Event.EventDate,
+		&i.Event.Location,
+		&i.Event.UserID,
+		&i.Event.CoverKey,
+		&i.Event.CoverAlt,
+		&i.Event.CoverWidth,
+		&i.Event.CoverHeight,
+		&i.Event.LegacyPostID,
+		&i.Event.CreatedAt,
+		&i.Event.UpdatedAt,
+		&i.Event.DeletedAt,
+		&i.Event.SourceUrl,
+		&i.Event.SourcePublishedAt,
+		&i.Event.SourceStatus,
+		&i.Event.GalleryAlbumID,
+		&i.Event.GalleryCoverID,
+		&i.AlbumHasPhotos,
+	)
+	return i, err
+}
+
+const getEventCover = `-- name: GetEventCover :one
+SELECT cover_key, cover_alt, cover_width, cover_height
+FROM events WHERE id = ?1 AND deleted_at IS NULL
+`
+
+type GetEventCoverRow struct {
 	CoverKey    string `json:"cover_key"`
 	CoverAlt    string `json:"cover_alt"`
 	CoverWidth  int64  `json:"cover_width"`
 	CoverHeight int64  `json:"cover_height"`
 }
 
-func (q *Queries) GetCalendarEventCover(ctx context.Context, id int64) (GetCalendarEventCoverRow, error) {
-	row := q.db.QueryRowContext(ctx, getCalendarEventCover, id)
-	var i GetCalendarEventCoverRow
+func (q *Queries) GetEventCover(ctx context.Context, id int64) (GetEventCoverRow, error) {
+	row := q.db.QueryRowContext(ctx, getEventCover, id)
+	var i GetEventCoverRow
 	err := row.Scan(
 		&i.CoverKey,
 		&i.CoverAlt,
@@ -143,66 +183,26 @@ func (q *Queries) GetCalendarEventCover(ctx context.Context, id int64) (GetCalen
 	return i, err
 }
 
-const getCalendarEventForPost = `-- name: GetCalendarEventForPost :one
-SELECT calendar_events.id, calendar_events.title, calendar_events.body, calendar_events.body_format, calendar_events.event_date, calendar_events.location, calendar_events.user_id, calendar_events.cover_key, calendar_events.cover_alt, calendar_events.cover_width, calendar_events.cover_height, calendar_events.legacy_post_id, calendar_events.created_at, calendar_events.updated_at, calendar_events.deleted_at, calendar_events.source_url, calendar_events.source_published_at, calendar_events.source_status, calendar_events.gallery_album_id, calendar_events.gallery_cover_id,
-       CAST(EXISTS(SELECT 1 FROM public_albums album WHERE album.id = calendar_events.gallery_album_id) AS INTEGER) AS album_has_photos
-FROM calendar_events WHERE deleted_at IS NULL AND legacy_post_id = ?1
-`
-
-type GetCalendarEventForPostRow struct {
-	CalendarEvent  CalendarEvent `json:"calendar_event"`
-	AlbumHasPhotos int64         `json:"album_has_photos"`
-}
-
-func (q *Queries) GetCalendarEventForPost(ctx context.Context, legacyPostID *int64) (GetCalendarEventForPostRow, error) {
-	row := q.db.QueryRowContext(ctx, getCalendarEventForPost, legacyPostID)
-	var i GetCalendarEventForPostRow
-	err := row.Scan(
-		&i.CalendarEvent.ID,
-		&i.CalendarEvent.Title,
-		&i.CalendarEvent.Body,
-		&i.CalendarEvent.BodyFormat,
-		&i.CalendarEvent.EventDate,
-		&i.CalendarEvent.Location,
-		&i.CalendarEvent.UserID,
-		&i.CalendarEvent.CoverKey,
-		&i.CalendarEvent.CoverAlt,
-		&i.CalendarEvent.CoverWidth,
-		&i.CalendarEvent.CoverHeight,
-		&i.CalendarEvent.LegacyPostID,
-		&i.CalendarEvent.CreatedAt,
-		&i.CalendarEvent.UpdatedAt,
-		&i.CalendarEvent.DeletedAt,
-		&i.CalendarEvent.SourceUrl,
-		&i.CalendarEvent.SourcePublishedAt,
-		&i.CalendarEvent.SourceStatus,
-		&i.CalendarEvent.GalleryAlbumID,
-		&i.CalendarEvent.GalleryCoverID,
-		&i.AlbumHasPhotos,
-	)
-	return i, err
-}
-
-const listCalendarEvents = `-- name: ListCalendarEvents :many
+const listEvents = `-- name: ListEvents :many
 WITH scheduled AS (
     SELECT id, source_status, COALESCE(NULLIF(event_date, ''), source_published_at) AS sort_date
-    FROM calendar_events WHERE deleted_at IS NULL
+    FROM events WHERE deleted_at IS NULL
 ), classified AS (
     SELECT id, sort_date, source_status != 'cancelled' AND
            (sort_date = '' OR CASE WHEN length(sort_date) = 10 THEN sort_date >= CAST(?4 AS TEXT)
                                   ELSE sort_date >= CAST(?5 AS TEXT) END) AS upcoming
     FROM scheduled
 )
-SELECT calendar_events.id, calendar_events.title, calendar_events.body, calendar_events.body_format, calendar_events.event_date, calendar_events.location, calendar_events.user_id, calendar_events.cover_key, calendar_events.cover_alt, calendar_events.cover_width, calendar_events.cover_height, calendar_events.legacy_post_id, calendar_events.created_at, calendar_events.updated_at, calendar_events.deleted_at, calendar_events.source_url, calendar_events.source_published_at, calendar_events.source_status, calendar_events.gallery_album_id, calendar_events.gallery_cover_id,
-       CAST(EXISTS(SELECT 1 FROM public_albums album WHERE album.id = calendar_events.gallery_album_id) AS INTEGER) AS album_has_photos
-FROM classified JOIN calendar_events ON calendar_events.id = classified.id
+SELECT events.id, events.title, events.body, events.body_format, events.event_date, events.location, events.user_id, events.cover_key, events.cover_alt, events.cover_width, events.cover_height, events.legacy_post_id, events.created_at, events.updated_at, events.deleted_at, events.source_url, events.source_published_at, events.source_status, events.gallery_album_id, events.gallery_cover_id,
+       CAST(EXISTS(SELECT 1 FROM public_albums album WHERE album.id = events.gallery_album_id) AS INTEGER) AS album_has_photos
+FROM classified JOIN events ON events.id = classified.id
 WHERE NOT CAST(?1 AS BOOLEAN) OR upcoming
 ORDER BY upcoming DESC, CASE WHEN upcoming THEN COALESCE(NULLIF(sort_date, ''), '9999') END ASC,
-         sort_date DESC, calendar_events.id DESC
+         sort_date DESC, events.id DESC
 LIMIT ?3 OFFSET ?2
 `
 
-type ListCalendarEventsParams struct {
+type ListEventsParams struct {
 	UpcomingOnly bool   `json:"upcoming_only"`
 	PageOffset   int64  `json:"page_offset"`
 	PageSize     int64  `json:"page_size"`
@@ -210,13 +210,13 @@ type ListCalendarEventsParams struct {
 	Midnight     string `json:"midnight"`
 }
 
-type ListCalendarEventsRow struct {
-	CalendarEvent  CalendarEvent `json:"calendar_event"`
-	AlbumHasPhotos int64         `json:"album_has_photos"`
+type ListEventsRow struct {
+	Event          Event `json:"event"`
+	AlbumHasPhotos int64 `json:"album_has_photos"`
 }
 
-func (q *Queries) ListCalendarEvents(ctx context.Context, arg ListCalendarEventsParams) ([]ListCalendarEventsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listCalendarEvents,
+func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]ListEventsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEvents,
 		arg.UpcomingOnly,
 		arg.PageOffset,
 		arg.PageSize,
@@ -227,30 +227,30 @@ func (q *Queries) ListCalendarEvents(ctx context.Context, arg ListCalendarEvents
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListCalendarEventsRow
+	var items []ListEventsRow
 	for rows.Next() {
-		var i ListCalendarEventsRow
+		var i ListEventsRow
 		if err := rows.Scan(
-			&i.CalendarEvent.ID,
-			&i.CalendarEvent.Title,
-			&i.CalendarEvent.Body,
-			&i.CalendarEvent.BodyFormat,
-			&i.CalendarEvent.EventDate,
-			&i.CalendarEvent.Location,
-			&i.CalendarEvent.UserID,
-			&i.CalendarEvent.CoverKey,
-			&i.CalendarEvent.CoverAlt,
-			&i.CalendarEvent.CoverWidth,
-			&i.CalendarEvent.CoverHeight,
-			&i.CalendarEvent.LegacyPostID,
-			&i.CalendarEvent.CreatedAt,
-			&i.CalendarEvent.UpdatedAt,
-			&i.CalendarEvent.DeletedAt,
-			&i.CalendarEvent.SourceUrl,
-			&i.CalendarEvent.SourcePublishedAt,
-			&i.CalendarEvent.SourceStatus,
-			&i.CalendarEvent.GalleryAlbumID,
-			&i.CalendarEvent.GalleryCoverID,
+			&i.Event.ID,
+			&i.Event.Title,
+			&i.Event.Body,
+			&i.Event.BodyFormat,
+			&i.Event.EventDate,
+			&i.Event.Location,
+			&i.Event.UserID,
+			&i.Event.CoverKey,
+			&i.Event.CoverAlt,
+			&i.Event.CoverWidth,
+			&i.Event.CoverHeight,
+			&i.Event.LegacyPostID,
+			&i.Event.CreatedAt,
+			&i.Event.UpdatedAt,
+			&i.Event.DeletedAt,
+			&i.Event.SourceUrl,
+			&i.Event.SourcePublishedAt,
+			&i.Event.SourceStatus,
+			&i.Event.GalleryAlbumID,
+			&i.Event.GalleryCoverID,
 			&i.AlbumHasPhotos,
 		); err != nil {
 			return nil, err
@@ -266,23 +266,23 @@ func (q *Queries) ListCalendarEvents(ctx context.Context, arg ListCalendarEvents
 	return items, nil
 }
 
-const lockCalendarEventWriter = `-- name: LockCalendarEventWriter :exec
-UPDATE calendar_events SET id = id WHERE id = ?1
+const lockEventWriter = `-- name: LockEventWriter :exec
+UPDATE events SET id = id WHERE id = ?1
 `
 
-func (q *Queries) LockCalendarEventWriter(ctx context.Context, id *int64) error {
-	_, err := q.db.ExecContext(ctx, lockCalendarEventWriter, id)
+func (q *Queries) LockEventWriter(ctx context.Context, id *int64) error {
+	_, err := q.db.ExecContext(ctx, lockEventWriter, id)
 	return err
 }
 
-const updateCalendarEvent = `-- name: UpdateCalendarEvent :exec
-UPDATE calendar_events SET title = ?1, body = ?2, body_format = ?3,
+const updateEvent = `-- name: UpdateEvent :exec
+UPDATE events SET title = ?1, body = ?2, body_format = ?3,
        event_date = ?4, location = ?5, cover_key = ?6, cover_alt = ?7,
        cover_width = ?8, cover_height = ?9, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
 WHERE id = ?10
 `
 
-type UpdateCalendarEventParams struct {
+type UpdateEventParams struct {
 	Title       string `json:"title"`
 	Body        string `json:"body"`
 	BodyFormat  string `json:"body_format"`
@@ -295,8 +295,8 @@ type UpdateCalendarEventParams struct {
 	ID          int64  `json:"id"`
 }
 
-func (q *Queries) UpdateCalendarEvent(ctx context.Context, arg UpdateCalendarEventParams) error {
-	_, err := q.db.ExecContext(ctx, updateCalendarEvent,
+func (q *Queries) UpdateEvent(ctx context.Context, arg UpdateEventParams) error {
+	_, err := q.db.ExecContext(ctx, updateEvent,
 		arg.Title,
 		arg.Body,
 		arg.BodyFormat,

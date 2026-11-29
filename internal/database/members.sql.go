@@ -10,7 +10,7 @@ import (
 )
 
 const assignMember = `-- name: AssignMember :exec
-INSERT INTO user_functions (user_id, function_id, position)
+INSERT INTO members (user_id, function_id, position)
 VALUES (?, ?, ?)
 ON CONFLICT DO NOTHING
 `
@@ -26,115 +26,18 @@ func (q *Queries) AssignMember(ctx context.Context, arg AssignMemberParams) erro
 	return err
 }
 
-const clearFunctionMembers = `-- name: ClearFunctionMembers :exec
-DELETE FROM user_functions WHERE function_id = ?
+const clearRoleMembers = `-- name: ClearRoleMembers :exec
+DELETE FROM members WHERE function_id = ?
 `
 
-func (q *Queries) ClearFunctionMembers(ctx context.Context, functionID string) error {
-	_, err := q.db.ExecContext(ctx, clearFunctionMembers, functionID)
+func (q *Queries) ClearRoleMembers(ctx context.Context, functionID string) error {
+	_, err := q.db.ExecContext(ctx, clearRoleMembers, functionID)
 	return err
-}
-
-const functionExists = `-- name: FunctionExists :one
-SELECT EXISTS (SELECT 1 FROM functions WHERE id = ?)
-`
-
-func (q *Queries) FunctionExists(ctx context.Context, id string) (bool, error) {
-	row := q.db.QueryRowContext(ctx, functionExists, id)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const listFunctionAssignments = `-- name: ListFunctionAssignments :many
-SELECT function_id, user_id FROM user_functions ORDER BY position, user_id
-`
-
-type ListFunctionAssignmentsRow struct {
-	FunctionID string `json:"function_id"`
-	UserID     int64  `json:"user_id"`
-}
-
-func (q *Queries) ListFunctionAssignments(ctx context.Context) ([]ListFunctionAssignmentsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listFunctionAssignments)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListFunctionAssignmentsRow
-	for rows.Next() {
-		var i ListFunctionAssignmentsRow
-		if err := rows.Scan(&i.FunctionID, &i.UserID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listFunctionMemberIDs = `-- name: ListFunctionMemberIDs :many
-SELECT CAST(user_id AS TEXT) FROM user_functions WHERE function_id = ? ORDER BY position, user_id
-`
-
-func (q *Queries) ListFunctionMemberIDs(ctx context.Context, functionID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listFunctionMemberIDs, functionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var user_id string
-		if err := rows.Scan(&user_id); err != nil {
-			return nil, err
-		}
-		items = append(items, user_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listMemberOrganizations = `-- name: ListMemberOrganizations :many
-SELECT id, name FROM organizations ORDER BY name, id
-`
-
-func (q *Queries) ListMemberOrganizations(ctx context.Context) ([]Organizations, error) {
-	rows, err := q.db.QueryContext(ctx, listMemberOrganizations)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Organizations
-	for rows.Next() {
-		var i Organizations
-		if err := rows.Scan(&i.ID, &i.Name); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listMemberRoles = `-- name: ListMemberRoles :many
 SELECT f.id, f.group_name, f.title, f.email, f.organization_id, o.name AS organization
-FROM functions f JOIN organizations o ON o.id = f.organization_id ORDER BY f.position, f.id
+FROM roles f JOIN orgs o ON o.id = f.organization_id ORDER BY f.position, f.id
 `
 
 type ListMemberRolesRow struct {
@@ -220,12 +123,109 @@ func (q *Queries) ListMembers(ctx context.Context) ([]ListMembersRow, error) {
 	return items, nil
 }
 
-const memberOrganizationExists = `-- name: MemberOrganizationExists :one
-SELECT EXISTS(SELECT 1 FROM organizations WHERE id = ?1)
+const listOrgs = `-- name: ListOrgs :many
+SELECT id, name FROM orgs ORDER BY name, id
 `
 
-func (q *Queries) MemberOrganizationExists(ctx context.Context, id int64) (bool, error) {
-	row := q.db.QueryRowContext(ctx, memberOrganizationExists, id)
+func (q *Queries) ListOrgs(ctx context.Context) ([]Org, error) {
+	rows, err := q.db.QueryContext(ctx, listOrgs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Org
+	for rows.Next() {
+		var i Org
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRoleMemberIDs = `-- name: ListRoleMemberIDs :many
+SELECT CAST(user_id AS TEXT) FROM members WHERE function_id = ? ORDER BY position, user_id
+`
+
+func (q *Queries) ListRoleMemberIDs(ctx context.Context, functionID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listRoleMemberIDs, functionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var user_id string
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRoleMembers = `-- name: ListRoleMembers :many
+SELECT function_id, user_id FROM members ORDER BY position, user_id
+`
+
+type ListRoleMembersRow struct {
+	FunctionID string `json:"function_id"`
+	UserID     int64  `json:"user_id"`
+}
+
+func (q *Queries) ListRoleMembers(ctx context.Context) ([]ListRoleMembersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRoleMembers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRoleMembersRow
+	for rows.Next() {
+		var i ListRoleMembersRow
+		if err := rows.Scan(&i.FunctionID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const orgExists = `-- name: OrgExists :one
+SELECT EXISTS(SELECT 1 FROM orgs WHERE id = ?1)
+`
+
+func (q *Queries) OrgExists(ctx context.Context, id int64) (bool, error) {
+	row := q.db.QueryRowContext(ctx, orgExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const roleExists = `-- name: RoleExists :one
+SELECT EXISTS (SELECT 1 FROM roles WHERE id = ?)
+`
+
+func (q *Queries) RoleExists(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, roleExists, id)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -253,7 +253,7 @@ func (q *Queries) SaveMemberRecord(ctx context.Context, arg SaveMemberRecordPara
 const setMemberPublicName = `-- name: SetMemberPublicName :execrows
 UPDATE users SET public_name = ?1
 WHERE id = CAST(?2 AS TEXT) AND deleted_at IS NULL
-  AND (role IN ('editor', 'admin') OR EXISTS (SELECT 1 FROM user_functions WHERE user_id = users.id))
+  AND (role IN ('editor', 'admin') OR EXISTS (SELECT 1 FROM members WHERE user_id = users.id))
 `
 
 type SetMemberPublicNameParams struct {
@@ -269,14 +269,14 @@ func (q *Queries) SetMemberPublicName(ctx context.Context, arg SetMemberPublicNa
 	return result.RowsAffected()
 }
 
-const upsertMemberRole = `-- name: UpsertMemberRole :exec
-INSERT INTO functions (id, group_name, title, email, position, organization_id)
-VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position) + 1, 0) FROM functions), ?)
+const upsertRole = `-- name: UpsertRole :exec
+INSERT INTO roles (id, group_name, title, email, position, organization_id)
+VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position) + 1, 0) FROM roles), ?)
 ON CONFLICT(id) DO UPDATE SET group_name = excluded.group_name, title = excluded.title,
   email = excluded.email, organization_id = excluded.organization_id
 `
 
-type UpsertMemberRoleParams struct {
+type UpsertRoleParams struct {
 	ID             string `json:"id"`
 	GroupName      string `json:"group_name"`
 	Title          string `json:"title"`
@@ -284,8 +284,8 @@ type UpsertMemberRoleParams struct {
 	OrganizationID int64  `json:"organization_id"`
 }
 
-func (q *Queries) UpsertMemberRole(ctx context.Context, arg UpsertMemberRoleParams) error {
-	_, err := q.db.ExecContext(ctx, upsertMemberRole,
+func (q *Queries) UpsertRole(ctx context.Context, arg UpsertRoleParams) error {
+	_, err := q.db.ExecContext(ctx, upsertRole,
 		arg.ID,
 		arg.GroupName,
 		arg.Title,

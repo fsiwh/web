@@ -11,7 +11,7 @@ import (
 )
 
 const countAuditEventsByUser = `-- name: CountAuditEventsByUser :one
-SELECT count(*) FROM audit_events WHERE user_id = ?1
+SELECT count(*) FROM audit WHERE user_id = ?1
 `
 
 func (q *Queries) CountAuditEventsByUser(ctx context.Context, userID sql.NullInt64) (int64, error) {
@@ -34,7 +34,7 @@ func (q *Queries) DeleteAuditTestUser(ctx context.Context, id int64) (int64, err
 }
 
 const insertAuditSubmission = `-- name: InsertAuditSubmission :exec
-INSERT INTO archive_requests (id, user_id, status)
+INSERT INTO submissions (id, user_id, status)
 VALUES (?1, ?2, ?3)
 `
 
@@ -66,18 +66,18 @@ func (q *Queries) InsertAuditSubmissionPublicID(ctx context.Context, arg InsertA
 }
 
 const listAuditEvents = `-- name: ListAuditEvents :many
-SELECT id, occurred_at, event, outcome, actor_user_id, user_id, request_id, method, route, details FROM audit_events ORDER BY id
+SELECT id, occurred_at, event, outcome, actor_user_id, user_id, request_id, method, route, details FROM audit ORDER BY id
 `
 
-func (q *Queries) ListAuditEvents(ctx context.Context) ([]AuditEvent, error) {
+func (q *Queries) ListAuditEvents(ctx context.Context) ([]Audit, error) {
 	rows, err := q.db.QueryContext(ctx, listAuditEvents)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []AuditEvent
+	var items []Audit
 	for rows.Next() {
-		var i AuditEvent
+		var i Audit
 		if err := rows.Scan(
 			&i.ID,
 			&i.OccurredAt,

@@ -1,14 +1,14 @@
 -- name: ListAuditEvents :many
-SELECT * FROM audit_events ORDER BY id;
+SELECT * FROM audit ORDER BY id;
 
 -- name: CountAuditEventsByUser :one
-SELECT count(*) FROM audit_events WHERE user_id = sqlc.arg(user_id);
+SELECT count(*) FROM audit WHERE user_id = sqlc.arg(user_id);
 
 -- name: DeleteAuditTestUser :execrows
 DELETE FROM users WHERE id = sqlc.arg(id);
 
 -- name: InsertAuditSubmission :exec
-INSERT INTO archive_requests (id, user_id, status)
+INSERT INTO submissions (id, user_id, status)
 VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(status));
 
 -- name: InsertAuditSubmissionPublicID :exec

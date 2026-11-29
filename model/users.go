@@ -88,7 +88,7 @@ func (s *Users) CreateLoginSession(ctx context.Context, userID int64, remember b
 		return nil, err
 	}
 	expires := time.Now().UTC().Add(8 * time.Hour)
-	params := database.CreateWebSessionParams{ID: digest(value)}
+	params := database.CreateSessionParams{ID: digest(value)}
 	if userID != 0 {
 		role, err := s.queries.GetAccountLoginRole(ctx, userID)
 		if err != nil {
@@ -105,7 +105,7 @@ func (s *Users) CreateLoginSession(ctx context.Context, userID int64, remember b
 		}
 	}
 	params.ExpiresAt = FormatUTC(expires)
-	if err := s.queries.CreateWebSession(ctx, params); err != nil {
+	if err := s.queries.CreateSession(ctx, params); err != nil {
 		return nil, err
 	}
 	result, err := s.Session(ctx, value)
@@ -119,7 +119,7 @@ func (s *Users) Session(ctx context.Context, value string) (*Session, error) {
 	if len(value) != 64 {
 		return nil, nil
 	}
-	row, err := s.queries.GetWebSession(ctx, digest(value))
+	row, err := s.queries.GetSession(ctx, digest(value))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -158,7 +158,7 @@ func (s *Users) Session(ctx context.Context, value string) (*Session, error) {
 }
 
 func (s *Users) DeleteSession(ctx context.Context, value string) error {
-	return s.queries.DeleteWebSession(ctx, digest(value))
+	return s.queries.DeleteSession(ctx, digest(value))
 }
 
 func (s *Users) Login(ctx context.Context, email, password string) (int64, error) {
@@ -304,7 +304,7 @@ func (s *Users) Register(ctx context.Context, name, email, password, programID, 
 		programs, _ := json.Marshal([]string{programID})
 		degrees, _ := json.Marshal([]string{degree})
 		versions, _ := json.Marshal([]string{version})
-		if err := q.InsertAccountArchivePreferences(ctx, database.InsertAccountArchivePreferencesParams{UserID: user.ID, Programs: string(programs), Degrees: string(degrees), Versions: string(versions)}); err != nil {
+		if err := q.InsertExamPrefs(ctx, database.InsertExamPrefsParams{UserID: user.ID, Programs: string(programs), Degrees: string(degrees), Versions: string(versions)}); err != nil {
 			return err
 		}
 	}
@@ -336,7 +336,7 @@ func (s *Users) queueLink(ctx context.Context, tx *sql.Tx, userID int64, email, 
 		duration = 24 * time.Hour
 	}
 	q := s.queries.WithTx(tx)
-	if err := q.UpsertAccountToken(ctx, database.UpsertAccountTokenParams{ID: digest(value), UserID: userID, Kind: kind, ExpiresAt: FormatUTC(time.Now().Add(duration))}); err != nil {
+	if err := q.UpsertToken(ctx, database.UpsertTokenParams{ID: digest(value), UserID: userID, Kind: kind, ExpiresAt: FormatUTC(time.Now().Add(duration))}); err != nil {
 		return err
 	}
 	if err := q.DeleteUserAccountLinkMailByKind(ctx, database.DeleteUserAccountLinkMailByKindParams{UserID: userID, Kind: kind}); err != nil {
@@ -387,7 +387,7 @@ func (s *Users) ConsumeToken(ctx context.Context, value, kind, password string) 
 	}
 	var hash string
 	if kind == "reset" {
-		valid, err := s.queries.HasAccountResetToken(ctx, database.HasAccountResetTokenParams{ID: digest(value), Now: FormatUTC(time.Now())})
+		valid, err := s.queries.HasResetToken(ctx, database.HasResetTokenParams{ID: digest(value), Now: FormatUTC(time.Now())})
 		if err != nil {
 			return err
 		}
@@ -412,16 +412,16 @@ func (s *Users) ConsumeToken(ctx context.Context, value, kind, password string) 
 	q := s.queries.WithTx(tx)
 	tokenID := digest(value)
 	var replacement, previous string
-	if err := q.LockAccountTokenForWrite(ctx, tokenID); err != nil {
+	if err := q.LockToken(ctx, tokenID); err != nil {
 		return err
 	}
 	if kind == "verify" {
-		change, err := q.GetPendingAccountEmailChange(ctx, tokenID)
+		change, err := q.GetEmailChange(ctx, tokenID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		replacement, previous = change.Email, change.PreviousEmail
-		pending, err := q.HasPendingAccountEmailChange(ctx, tokenID)
+		pending, err := q.HasEmailChange(ctx, tokenID)
 		if err != nil {
 			return err
 		}
@@ -429,7 +429,7 @@ func (s *Users) ConsumeToken(ctx context.Context, value, kind, password string) 
 			return ErrToken
 		}
 	}
-	userID, err := q.ConsumeAccountToken(ctx, database.ConsumeAccountTokenParams{ID: tokenID, Kind: kind, Now: FormatUTC(time.Now())})
+	userID, err := q.ConsumeToken(ctx, database.ConsumeTokenParams{ID: tokenID, Kind: kind, Now: FormatUTC(time.Now())})
 	if errors.Is(err, sql.ErrNoRows) {
 		if err := tx.Rollback(); err != nil {
 			return err
@@ -460,10 +460,7 @@ func (s *Users) ConsumeToken(ctx context.Context, value, kind, password string) 
 	} else {
 		_, err = q.UpdateUserPassword(ctx, database.UpdateUserPasswordParams{ID: userID, Password: hash})
 		if err == nil {
-			err = q.DeleteUserWebSessions(ctx, &userID)
-		}
-		if err == nil {
-			err = q.DeleteUserSessions(ctx, userID)
+			err = q.DeleteUserSessions(ctx, &userID)
 		}
 		if err == nil {
 			err = revokeAccountLinks(ctx, q, userID)
@@ -524,12 +521,7 @@ func (s *Users) DeliverMail(ctx context.Context, mailer Mailer) error {
 			failures = append(failures, fmt.Errorf("deliver queued mail: %w", err))
 			continue
 		}
-		if change {
-			err = s.queries.DeleteAccountChangeMail(ctx, m.ID)
-		} else {
-			err = s.queries.DeleteAccountLinkMail(ctx, m.ID)
-		}
-		if err != nil {
+		if err := s.queries.DeleteAccountMail(ctx, m.ID); err != nil {
 			return err
 		}
 		audit.Audit(ctx, "account.mail", "smtp_accepted", m.UserID, slog.Int64("mail_id", m.ID), slog.String("kind", m.Kind))
@@ -545,7 +537,7 @@ func (s *Users) PurgeExpired(ctx context.Context) error {
 	defer tx.Rollback()
 	now := FormatUTC(time.Now())
 	q := s.queries.WithTx(tx)
-	sessions, err := q.PurgeExpiredWebSessions(ctx, now)
+	sessions, err := q.PurgeExpiredSessions(ctx, now)
 	if err != nil {
 		return err
 	}
@@ -557,7 +549,7 @@ func (s *Users) PurgeExpired(ctx context.Context) error {
 			expired[*userID]++
 		}
 	}
-	tokens, err := q.PurgeExpiredAccountTokens(ctx, now)
+	tokens, err := q.PurgeExpiredTokens(ctx, now)
 	if err != nil {
 		return err
 	}
@@ -596,7 +588,7 @@ func (s *Users) TouchSession(ctx context.Context, session *Session) error {
 	now := time.Now().UTC()
 	idle := minTime(now.Add(SessionIdleTimeout), session.Expires)
 	idleAt := FormatUTC(idle)
-	n, err := s.queries.TouchWebSession(ctx, database.TouchWebSessionParams{IdleExpiresAt: &idleAt, ID: digest(session.ID), Now: FormatUTC(now)})
+	n, err := s.queries.TouchSession(ctx, database.TouchSessionParams{IdleExpiresAt: &idleAt, ID: digest(session.ID), Now: FormatUTC(now)})
 	if err != nil {
 		return err
 	}
@@ -697,10 +689,7 @@ func (s *Users) InviteAccess(ctx context.Context, tx *sql.Tx, name, email, role 
 	} else if err == nil && (user.Role == "user" || role == "admin" && user.Role == "editor") {
 		user, err = q.SetUserRole(ctx, database.SetUserRoleParams{ID: user.ID, Role: role})
 		if err == nil {
-			err = q.DeleteUserWebSessions(ctx, &user.ID)
-		}
-		if err == nil {
-			err = q.DeleteUserSessions(ctx, user.ID)
+			err = q.DeleteUserSessions(ctx, &user.ID)
 		}
 	}
 	if err != nil {
@@ -767,10 +756,7 @@ func (s *Users) AcceptInvitation(ctx context.Context, value, password string) er
 	if err := q.SetAccountInvitationPending(ctx, database.SetAccountInvitationPendingParams{UserID: userID, Pending: 0}); err != nil {
 		return err
 	}
-	if err := q.DeleteUserWebSessions(ctx, &userID); err != nil {
-		return err
-	}
-	if err := q.DeleteUserSessions(ctx, userID); err != nil {
+	if err := q.DeleteUserSessions(ctx, &userID); err != nil {
 		return err
 	}
 	if err := q.DeleteUserAccountLinkMailByKind(ctx, database.DeleteUserAccountLinkMailByKindParams{UserID: userID, Kind: "verify"}); err != nil {
@@ -882,13 +868,13 @@ func (s *Users) RequestEmailChange(ctx context.Context, userID int64, email, pas
 	if taken {
 		return ErrEmailExists
 	}
-	if err := q.DeletePendingAccountEmailChange(ctx, userID); err != nil {
+	if err := q.DeleteEmailChange(ctx, userID); err != nil {
 		return err
 	}
 	if err := s.queueToken(ctx, tx, userID, email, identity.Name, "verify"); err != nil {
 		return err
 	}
-	if err := q.InsertPendingAccountEmailChange(ctx, database.InsertPendingAccountEmailChangeParams{Email: email, PreviousEmail: identity.Email, UserID: userID}); err != nil {
+	if err := q.InsertEmailChange(ctx, database.InsertEmailChangeParams{Email: email, PreviousEmail: identity.Email, UserID: userID}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -923,10 +909,7 @@ func (s *Users) ChangePassword(ctx context.Context, userID int64, sessionID, cur
 	if n != 1 {
 		return ErrCurrentPassword
 	}
-	if err := q.DeleteOtherUserWebSessions(ctx, database.DeleteOtherUserWebSessionsParams{UserID: &userID, SessionID: digest(sessionID)}); err != nil {
-		return err
-	}
-	if err := q.DeleteUserSessions(ctx, userID); err != nil {
+	if err := q.DeleteOtherUserSessions(ctx, database.DeleteOtherUserSessionsParams{UserID: &userID, SessionID: digest(sessionID)}); err != nil {
 		return err
 	}
 	if err := revokeAccountLinks(ctx, q, userID); err != nil {
@@ -944,7 +927,7 @@ func (s *Users) ChangePassword(ctx context.Context, userID int64, sessionID, cur
 }
 
 func revokeAccountLinks(ctx context.Context, q *database.Queries, userID int64) error {
-	if err := q.DeleteAccountTokens(ctx, userID); err != nil {
+	if err := q.DeleteUserTokens(ctx, userID); err != nil {
 		return err
 	}
 	return q.DeleteUserAccountLinkMail(ctx, userID)

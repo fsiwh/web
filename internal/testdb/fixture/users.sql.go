@@ -10,8 +10,10 @@ import (
 )
 
 const userMailLink = `-- name: UserMailLink :one
-SELECT link FROM mail_outbox
-WHERE recipient = ?1 AND kind = ?2
+SELECT CAST(json_extract(payload, '$.link') AS TEXT) AS link FROM jobs
+WHERE kind = 'mail'
+  AND json_extract(payload, '$.to') = ?1
+  AND json_extract(payload, '$.type') = ?2
 ORDER BY id DESC LIMIT 1
 `
 

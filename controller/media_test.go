@@ -43,9 +43,9 @@ func liveMediaHandler(t *testing.T, objects storage.Provider) (*Handler, *sql.DB
 	t.Helper()
 	c, db := testApplication(t)
 	_, err := db.Exec(`
-INSERT INTO events (id,title,created_at,deleted_at) VALUES (10,'Live Album','2026-01-01T00:00:00Z',NULL),(20,'Other Album','2025-01-01T00:00:00Z',NULL),(30,'Deleted Album','2027-01-01T00:00:00Z','2027-02-01T00:00:00Z');
-INSERT INTO media(id,event_id,user_id,title,description,access_key,mime_type,nbytes,created_at,deleted_at) VALUES (101,10,900,'Live Title','Real alt','101','image/jpeg',11,'2026-01-01T00:00:00Z',NULL),(102,10,900,'Hidden','Hidden','102','image/jpeg',11,'2026-01-01T00:00:00Z','2026-02-01T00:00:00Z'),(103,30,900,'Hidden','Hidden','103','image/jpeg',11,'2026-01-01T00:00:00Z',NULL),(104,10,900,'Unsafe','Unsafe','104','image/svg+xml',11,'2026-01-01T00:00:00Z',NULL);
-UPDATE events SET cover_path='events/' || id || '/cover/source' WHERE id IN (10,30);`)
+INSERT INTO albums (id,title,created_at,deleted_at) VALUES (10,'Live Album','2026-01-01T00:00:00Z',NULL),(20,'Other Album','2025-01-01T00:00:00Z',NULL),(30,'Deleted Album','2027-01-01T00:00:00Z','2027-02-01T00:00:00Z');
+INSERT INTO photos(id,event_id,user_id,title,description,access_key,mime_type,nbytes,created_at,deleted_at) VALUES (101,10,900,'Live Title','Real alt','101','image/jpeg',11,'2026-01-01T00:00:00Z',NULL),(102,10,900,'Hidden','Hidden','102','image/jpeg',11,'2026-01-01T00:00:00Z','2026-02-01T00:00:00Z'),(103,30,900,'Hidden','Hidden','103','image/jpeg',11,'2026-01-01T00:00:00Z',NULL),(104,10,900,'Unsafe','Unsafe','104','image/svg+xml',11,'2026-01-01T00:00:00Z',NULL);
+UPDATE albums SET cover_path='events/' || id || '/cover/source' WHERE id IN (10,30);`)
 	must(t, err)
 	c.media = model.NewMedia(db, objects)
 	return c, db
@@ -54,7 +54,7 @@ UPDATE events SET cover_path='events/' || id || '/cover/source' WHERE id IN (10,
 func TestLiveMediaPaginationAndViewer(t *testing.T) {
 	c, db := liveMediaHandler(t, nil)
 	for id := 110; id < 180; id++ {
-		fixtureExec(t, db, `INSERT INTO media(id,event_id,user_id,title,access_key,mime_type,nbytes,created_at,homepage_visible) VALUES (?,10,900,?,?,'image/jpeg',11,'2025-01-01T00:00:00Z',1)`, id, "Bild "+strconv.Itoa(id), strconv.Itoa(id))
+		fixtureExec(t, db, `INSERT INTO photos(id,event_id,user_id,title,access_key,mime_type,nbytes,created_at,homepage_visible) VALUES (?,10,900,?,?,'image/jpeg',11,'2025-01-01T00:00:00Z',1)`, id, "Bild "+strconv.Itoa(id), strconv.Itoa(id))
 	}
 	seedPublicRefs(t, db)
 	album := "/media/albums/" + publicRef(t, db, "albums", "10")
@@ -130,6 +130,6 @@ func TestMediaDownloadVisibilityAndErrors(t *testing.T) {
 	} {
 		expectHTTP(t, contentRequest(c, http.MethodGet, path, nil, nil), want)
 	}
-	fixtureExec(t, db, "UPDATE media SET deleted_at='2026-10-31T13:00:00Z' WHERE id=101")
+	fixtureExec(t, db, "UPDATE photos SET deleted_at='2026-10-31T13:00:00Z' WHERE id=101")
 	expectHTTP(t, contentRequest(c, "GET", image+"/400", nil, nil, "If-None-Match", `"photo-v1"`), 404, headerIs("Cache-Control", "no-store"))
 }

@@ -39,7 +39,7 @@ func (q *Queries) ApplyAccountEmailChange(ctx context.Context, arg ApplyAccountE
 }
 
 const consumeAccountInvitation = `-- name: ConsumeAccountInvitation :one
-DELETE FROM user_tokens WHERE user_tokens.id = ?1 AND kind = 'verify' AND expires_at > ?2
+DELETE FROM tokens WHERE tokens.id = ?1 AND kind = 'verify' AND expires_at > ?2
   AND user_id IN (SELECT users.id FROM users WHERE invitation_pending = 1 AND verified = 0 AND active = 1 AND deleted_at IS NULL)
 RETURNING user_id
 `
@@ -56,31 +56,31 @@ func (q *Queries) ConsumeAccountInvitation(ctx context.Context, arg ConsumeAccou
 	return user_id, err
 }
 
-const consumeAccountToken = `-- name: ConsumeAccountToken :one
-DELETE FROM user_tokens WHERE user_tokens.id = ?1 AND kind = ?2 AND expires_at > ?3
+const consumeToken = `-- name: ConsumeToken :one
+DELETE FROM tokens WHERE tokens.id = ?1 AND kind = ?2 AND expires_at > ?3
   AND user_id IN (SELECT users.id FROM users WHERE deleted_at IS NULL AND (?2 <> 'verify' OR invitation_pending = 0))
 RETURNING user_id
 `
 
-type ConsumeAccountTokenParams struct {
+type ConsumeTokenParams struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
 	Now  string `json:"now"`
 }
 
-func (q *Queries) ConsumeAccountToken(ctx context.Context, arg ConsumeAccountTokenParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, consumeAccountToken, arg.ID, arg.Kind, arg.Now)
+func (q *Queries) ConsumeToken(ctx context.Context, arg ConsumeTokenParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, consumeToken, arg.ID, arg.Kind, arg.Now)
 	var user_id int64
 	err := row.Scan(&user_id)
 	return user_id, err
 }
 
-const createWebSession = `-- name: CreateWebSession :exec
-INSERT INTO web_sessions (id, user_id, expires_at, idle_expires_at, remembered, login_role)
+const createSession = `-- name: CreateSession :exec
+INSERT INTO sessions (id, user_id, expires_at, idle_expires_at, remembered, login_role)
 VALUES (?, ?, ?, ?, ?, ?)
 `
 
-type CreateWebSessionParams struct {
+type CreateSessionParams struct {
 	ID            string  `json:"id"`
 	UserID        *int64  `json:"user_id"`
 	ExpiresAt     string  `json:"expires_at"`
@@ -89,8 +89,8 @@ type CreateWebSessionParams struct {
 	LoginRole     string  `json:"login_role"`
 }
 
-func (q *Queries) CreateWebSession(ctx context.Context, arg CreateWebSessionParams) error {
-	_, err := q.db.ExecContext(ctx, createWebSession,
+func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
+	_, err := q.db.ExecContext(ctx, createSession,
 		arg.ID,
 		arg.UserID,
 		arg.ExpiresAt,
@@ -101,58 +101,52 @@ func (q *Queries) CreateWebSession(ctx context.Context, arg CreateWebSessionPara
 	return err
 }
 
-const deleteAccountChangeMail = `-- name: DeleteAccountChangeMail :exec
-DELETE FROM account_change_mail WHERE id = ?
+const deleteAccountMail = `-- name: DeleteAccountMail :exec
+DELETE FROM jobs WHERE id = ?
 `
 
-func (q *Queries) DeleteAccountChangeMail(ctx context.Context, id int64) error {
-	_, err := q.db.ExecContext(ctx, deleteAccountChangeMail, id)
+func (q *Queries) DeleteAccountMail(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, deleteAccountMail, id)
 	return err
 }
 
-const deleteAccountLinkMail = `-- name: DeleteAccountLinkMail :exec
-DELETE FROM mail_outbox WHERE id = ?
+const deleteEmailChange = `-- name: DeleteEmailChange :exec
+DELETE FROM email_changes WHERE user_id = ?
 `
 
-func (q *Queries) DeleteAccountLinkMail(ctx context.Context, id int64) error {
-	_, err := q.db.ExecContext(ctx, deleteAccountLinkMail, id)
+func (q *Queries) DeleteEmailChange(ctx context.Context, userID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteEmailChange, userID)
 	return err
 }
 
-const deleteAccountTokens = `-- name: DeleteAccountTokens :exec
-DELETE FROM user_tokens WHERE user_id = ?
+const deleteOtherUserSessions = `-- name: DeleteOtherUserSessions :exec
+DELETE FROM sessions WHERE user_id = ?1 AND id <> ?2
 `
 
-func (q *Queries) DeleteAccountTokens(ctx context.Context, userID int64) error {
-	_, err := q.db.ExecContext(ctx, deleteAccountTokens, userID)
-	return err
-}
-
-const deleteOtherUserWebSessions = `-- name: DeleteOtherUserWebSessions :exec
-DELETE FROM web_sessions WHERE user_id = ?1 AND id <> ?2
-`
-
-type DeleteOtherUserWebSessionsParams struct {
+type DeleteOtherUserSessionsParams struct {
 	UserID    *int64 `json:"user_id"`
 	SessionID string `json:"session_id"`
 }
 
-func (q *Queries) DeleteOtherUserWebSessions(ctx context.Context, arg DeleteOtherUserWebSessionsParams) error {
-	_, err := q.db.ExecContext(ctx, deleteOtherUserWebSessions, arg.UserID, arg.SessionID)
+func (q *Queries) DeleteOtherUserSessions(ctx context.Context, arg DeleteOtherUserSessionsParams) error {
+	_, err := q.db.ExecContext(ctx, deleteOtherUserSessions, arg.UserID, arg.SessionID)
 	return err
 }
 
-const deletePendingAccountEmailChange = `-- name: DeletePendingAccountEmailChange :exec
-DELETE FROM account_email_changes WHERE user_id = ?
+const deleteSession = `-- name: DeleteSession :exec
+DELETE FROM sessions WHERE id = ?
 `
 
-func (q *Queries) DeletePendingAccountEmailChange(ctx context.Context, userID int64) error {
-	_, err := q.db.ExecContext(ctx, deletePendingAccountEmailChange, userID)
+func (q *Queries) DeleteSession(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deleteSession, id)
 	return err
 }
 
 const deleteUserAccountLinkMail = `-- name: DeleteUserAccountLinkMail :exec
-DELETE FROM mail_outbox WHERE user_id = ?
+DELETE FROM jobs
+WHERE kind = 'mail'
+  AND json_extract(payload, '$.type') IN ('verify', 'reset')
+  AND json_extract(payload, '$.user_id') = CAST(?1 AS INTEGER)
 `
 
 func (q *Queries) DeleteUserAccountLinkMail(ctx context.Context, userID int64) error {
@@ -161,34 +155,37 @@ func (q *Queries) DeleteUserAccountLinkMail(ctx context.Context, userID int64) e
 }
 
 const deleteUserAccountLinkMailByKind = `-- name: DeleteUserAccountLinkMailByKind :exec
-DELETE FROM mail_outbox WHERE user_id = ? AND kind = ?
+DELETE FROM jobs
+WHERE kind = 'mail'
+  AND json_extract(payload, '$.type') = CAST(?1 AS TEXT)
+  AND json_extract(payload, '$.user_id') = CAST(?2 AS INTEGER)
 `
 
 type DeleteUserAccountLinkMailByKindParams struct {
-	UserID int64  `json:"user_id"`
 	Kind   string `json:"kind"`
+	UserID int64  `json:"user_id"`
 }
 
 func (q *Queries) DeleteUserAccountLinkMailByKind(ctx context.Context, arg DeleteUserAccountLinkMailByKindParams) error {
-	_, err := q.db.ExecContext(ctx, deleteUserAccountLinkMailByKind, arg.UserID, arg.Kind)
+	_, err := q.db.ExecContext(ctx, deleteUserAccountLinkMailByKind, arg.Kind, arg.UserID)
 	return err
 }
 
-const deleteUserWebSessions = `-- name: DeleteUserWebSessions :exec
-DELETE FROM web_sessions WHERE user_id = ?1
+const deleteUserSessions = `-- name: DeleteUserSessions :exec
+DELETE FROM sessions WHERE user_id = ?1
 `
 
-func (q *Queries) DeleteUserWebSessions(ctx context.Context, userID *int64) error {
-	_, err := q.db.ExecContext(ctx, deleteUserWebSessions, userID)
+func (q *Queries) DeleteUserSessions(ctx context.Context, userID *int64) error {
+	_, err := q.db.ExecContext(ctx, deleteUserSessions, userID)
 	return err
 }
 
-const deleteWebSession = `-- name: DeleteWebSession :exec
-DELETE FROM web_sessions WHERE id = ?
+const deleteUserTokens = `-- name: DeleteUserTokens :exec
+DELETE FROM tokens WHERE user_id = ?
 `
 
-func (q *Queries) DeleteWebSession(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, deleteWebSession, id)
+func (q *Queries) DeleteUserTokens(ctx context.Context, userID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteUserTokens, userID)
 	return err
 }
 
@@ -215,7 +212,7 @@ func (q *Queries) GetAccountIdentityWithCredential(ctx context.Context, arg GetA
 }
 
 const getAccountInvitation = `-- name: GetAccountInvitation :one
-SELECT u.name, u.email FROM user_tokens t
+SELECT u.name, u.email FROM tokens t
 JOIN users u ON u.id = t.user_id
 WHERE t.id = ?1 AND t.kind = 'verify' AND t.expires_at > ?2
   AND u.invitation_pending = 1 AND u.verified = 0 AND u.active = 1 AND u.deleted_at IS NULL
@@ -262,9 +259,9 @@ func (q *Queries) GetAccountPreferenceCredential(ctx context.Context, id int64) 
 
 const getAccountPreferences = `-- name: GetAccountPreferences :one
 SELECT u.name, lower(u.email) AS email, COALESCE(c.email, '') AS pending_email
-FROM users u LEFT JOIN account_email_changes c ON c.user_id = u.id
+FROM users u LEFT JOIN email_changes c ON c.user_id = u.id
   AND lower(c.previous_email) = lower(u.email)
-  AND EXISTS(SELECT 1 FROM user_tokens t WHERE t.id = c.token_id AND t.expires_at > ?1)
+  AND EXISTS(SELECT 1 FROM tokens t WHERE t.id = c.token_id AND t.expires_at > ?1)
 WHERE u.id = ?2 AND u.active = 1 AND u.verified = 1 AND u.deleted_at IS NULL
 `
 
@@ -323,35 +320,35 @@ func (q *Queries) GetAccountQualification(ctx context.Context, arg GetAccountQua
 	return id, err
 }
 
-const getPendingAccountEmailChange = `-- name: GetPendingAccountEmailChange :one
-SELECT c.email, c.previous_email FROM account_email_changes c
+const getEmailChange = `-- name: GetEmailChange :one
+SELECT c.email, c.previous_email FROM email_changes c
 JOIN users u ON u.id = c.user_id
 WHERE c.token_id = ?1 AND u.active = 1 AND u.verified = 1 AND u.deleted_at IS NULL
   AND lower(u.email) = lower(c.previous_email)
 `
 
-type GetPendingAccountEmailChangeRow struct {
+type GetEmailChangeRow struct {
 	Email         string `json:"email"`
 	PreviousEmail string `json:"previous_email"`
 }
 
-func (q *Queries) GetPendingAccountEmailChange(ctx context.Context, tokenID string) (GetPendingAccountEmailChangeRow, error) {
-	row := q.db.QueryRowContext(ctx, getPendingAccountEmailChange, tokenID)
-	var i GetPendingAccountEmailChangeRow
+func (q *Queries) GetEmailChange(ctx context.Context, tokenID string) (GetEmailChangeRow, error) {
+	row := q.db.QueryRowContext(ctx, getEmailChange, tokenID)
+	var i GetEmailChangeRow
 	err := row.Scan(&i.Email, &i.PreviousEmail)
 	return i, err
 }
 
-const getWebSession = `-- name: GetWebSession :one
+const getSession = `-- name: GetSession :one
 SELECT ws.user_id, ws.expires_at, ws.idle_expires_at, ws.remembered, ws.login_role,
        COALESCE(u.role, '') AS role, COALESCE(u.active, 0) AS active,
        COALESCE(u.verified, 0) AS verified
-FROM web_sessions ws
+FROM sessions ws
 LEFT JOIN users u ON u.id = ws.user_id AND u.deleted_at IS NULL
 WHERE ws.id = ?1
 `
 
-type GetWebSessionRow struct {
+type GetSessionRow struct {
 	UserID        *int64  `json:"user_id"`
 	ExpiresAt     string  `json:"expires_at"`
 	IdleExpiresAt *string `json:"idle_expires_at"`
@@ -362,9 +359,9 @@ type GetWebSessionRow struct {
 	Verified      int64   `json:"verified"`
 }
 
-func (q *Queries) GetWebSession(ctx context.Context, id string) (GetWebSessionRow, error) {
-	row := q.db.QueryRowContext(ctx, getWebSession, id)
-	var i GetWebSessionRow
+func (q *Queries) GetSession(ctx context.Context, id string) (GetSessionRow, error) {
+	row := q.db.QueryRowContext(ctx, getSession, id)
+	var i GetSessionRow
 	err := row.Scan(
 		&i.UserID,
 		&i.ExpiresAt,
@@ -379,7 +376,7 @@ func (q *Queries) GetWebSession(ctx context.Context, id string) (GetWebSessionRo
 }
 
 const hasAccountProgramVersion = `-- name: HasAccountProgramVersion :one
-SELECT EXISTS(SELECT 1 FROM program_versions WHERE program_id = ?1 AND name = ?2)
+SELECT EXISTS(SELECT 1 FROM versions WHERE program_id = ?1 AND name = ?2)
 `
 
 type HasAccountProgramVersionParams struct {
@@ -394,58 +391,37 @@ func (q *Queries) HasAccountProgramVersion(ctx context.Context, arg HasAccountPr
 	return exists, err
 }
 
-const hasAccountResetToken = `-- name: HasAccountResetToken :one
-SELECT EXISTS(SELECT 1 FROM user_tokens t JOIN users u ON u.id = t.user_id
+const hasEmailChange = `-- name: HasEmailChange :one
+SELECT EXISTS(SELECT 1 FROM email_changes WHERE token_id = ?1)
+`
+
+func (q *Queries) HasEmailChange(ctx context.Context, tokenID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasEmailChange, tokenID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const hasResetToken = `-- name: HasResetToken :one
+SELECT EXISTS(SELECT 1 FROM tokens t JOIN users u ON u.id = t.user_id
   WHERE t.id = ?1 AND t.kind = 'reset' AND t.expires_at > ?2 AND u.deleted_at IS NULL)
 `
 
-type HasAccountResetTokenParams struct {
+type HasResetTokenParams struct {
 	ID  string `json:"id"`
 	Now string `json:"now"`
 }
 
-func (q *Queries) HasAccountResetToken(ctx context.Context, arg HasAccountResetTokenParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, hasAccountResetToken, arg.ID, arg.Now)
+func (q *Queries) HasResetToken(ctx context.Context, arg HasResetTokenParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasResetToken, arg.ID, arg.Now)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
-}
-
-const hasPendingAccountEmailChange = `-- name: HasPendingAccountEmailChange :one
-SELECT EXISTS(SELECT 1 FROM account_email_changes WHERE token_id = ?1)
-`
-
-func (q *Queries) HasPendingAccountEmailChange(ctx context.Context, tokenID string) (bool, error) {
-	row := q.db.QueryRowContext(ctx, hasPendingAccountEmailChange, tokenID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const insertAccountArchivePreferences = `-- name: InsertAccountArchivePreferences :exec
-INSERT INTO user_archive_preferences (user_id, programs, degrees, versions) VALUES (?, ?, ?, ?)
-`
-
-type InsertAccountArchivePreferencesParams struct {
-	UserID   int64  `json:"user_id"`
-	Programs string `json:"programs"`
-	Degrees  string `json:"degrees"`
-	Versions string `json:"versions"`
-}
-
-func (q *Queries) InsertAccountArchivePreferences(ctx context.Context, arg InsertAccountArchivePreferencesParams) error {
-	_, err := q.db.ExecContext(ctx, insertAccountArchivePreferences,
-		arg.UserID,
-		arg.Programs,
-		arg.Degrees,
-		arg.Versions,
-	)
-	return err
 }
 
 const insertAccountChangeMail = `-- name: InsertAccountChangeMail :exec
-INSERT INTO account_change_mail (user_id, kind, recipient, name)
-SELECT users.id, ?1, COALESCE(NULLIF(CAST(?2 AS TEXT), ''), users.email), users.name
+INSERT INTO jobs (kind, payload)
+SELECT 'mail', json_object('type', CAST(?1 AS TEXT), 'user_id', users.id, 'to', COALESCE(NULLIF(CAST(?2 AS TEXT), ''), users.email), 'name', users.name)
 FROM users WHERE users.id = ?3
 `
 
@@ -461,12 +437,13 @@ func (q *Queries) InsertAccountChangeMail(ctx context.Context, arg InsertAccount
 }
 
 const insertAccountLinkMail = `-- name: InsertAccountLinkMail :exec
-INSERT INTO mail_outbox (user_id, kind, recipient, name, link) VALUES (?, ?, ?, ?, ?)
+INSERT INTO jobs (kind, payload)
+VALUES ('mail', json_object('type', CAST(?1 AS TEXT), 'user_id', CAST(?2 AS INTEGER), 'to', CAST(?3 AS TEXT), 'name', CAST(?4 AS TEXT), 'link', CAST(?5 AS TEXT)))
 `
 
 type InsertAccountLinkMailParams struct {
-	UserID    int64  `json:"user_id"`
 	Kind      string `json:"kind"`
+	UserID    int64  `json:"user_id"`
 	Recipient string `json:"recipient"`
 	Name      string `json:"name"`
 	Link      string `json:"link"`
@@ -474,8 +451,8 @@ type InsertAccountLinkMailParams struct {
 
 func (q *Queries) InsertAccountLinkMail(ctx context.Context, arg InsertAccountLinkMailParams) error {
 	_, err := q.db.ExecContext(ctx, insertAccountLinkMail,
-		arg.UserID,
 		arg.Kind,
+		arg.UserID,
 		arg.Recipient,
 		arg.Name,
 		arg.Link,
@@ -483,20 +460,41 @@ func (q *Queries) InsertAccountLinkMail(ctx context.Context, arg InsertAccountLi
 	return err
 }
 
-const insertPendingAccountEmailChange = `-- name: InsertPendingAccountEmailChange :exec
-INSERT INTO account_email_changes (user_id, token_id, email, previous_email)
-SELECT user_tokens.user_id, user_tokens.id, ?1, ?2 FROM user_tokens
-WHERE user_tokens.user_id = ?3 AND user_tokens.kind = 'verify'
+const insertEmailChange = `-- name: InsertEmailChange :exec
+INSERT INTO email_changes (user_id, token_id, email, previous_email)
+SELECT tokens.user_id, tokens.id, ?1, ?2 FROM tokens
+WHERE tokens.user_id = ?3 AND tokens.kind = 'verify'
 `
 
-type InsertPendingAccountEmailChangeParams struct {
+type InsertEmailChangeParams struct {
 	Email         string `json:"email"`
 	PreviousEmail string `json:"previous_email"`
 	UserID        int64  `json:"user_id"`
 }
 
-func (q *Queries) InsertPendingAccountEmailChange(ctx context.Context, arg InsertPendingAccountEmailChangeParams) error {
-	_, err := q.db.ExecContext(ctx, insertPendingAccountEmailChange, arg.Email, arg.PreviousEmail, arg.UserID)
+func (q *Queries) InsertEmailChange(ctx context.Context, arg InsertEmailChangeParams) error {
+	_, err := q.db.ExecContext(ctx, insertEmailChange, arg.Email, arg.PreviousEmail, arg.UserID)
+	return err
+}
+
+const insertExamPrefs = `-- name: InsertExamPrefs :exec
+INSERT INTO exam_prefs (user_id, programs, degrees, versions) VALUES (?, ?, ?, ?)
+`
+
+type InsertExamPrefsParams struct {
+	UserID   int64  `json:"user_id"`
+	Programs string `json:"programs"`
+	Degrees  string `json:"degrees"`
+	Versions string `json:"versions"`
+}
+
+func (q *Queries) InsertExamPrefs(ctx context.Context, arg InsertExamPrefsParams) error {
+	_, err := q.db.ExecContext(ctx, insertExamPrefs,
+		arg.UserID,
+		arg.Programs,
+		arg.Degrees,
+		arg.Versions,
+	)
 	return err
 }
 
@@ -556,7 +554,7 @@ func (q *Queries) ListAccountDirectory(ctx context.Context) ([]ListAccountDirect
 }
 
 const listAccountProgramVersions = `-- name: ListAccountProgramVersions :many
-SELECT DISTINCT pv.name FROM program_versions pv
+SELECT DISTINCT pv.name FROM versions pv
 JOIN programs p ON p.id = pv.program_id AND p.deleted_at IS NULL
 JOIN program_qualifications pq ON pq.legacy_program_id = p.id
 ORDER BY pv.name DESC
@@ -623,8 +621,15 @@ func (q *Queries) ListAccountStudyPrograms(ctx context.Context) ([]ListAccountSt
 }
 
 const listPendingAccountMail = `-- name: ListPendingAccountMail :many
-SELECT id, user_id, kind, recipient, name, link FROM mail_outbox
-UNION ALL SELECT id, user_id, kind, recipient, name, '' FROM account_change_mail
+SELECT id,
+       CAST(json_extract(payload, '$.user_id') AS INTEGER) AS user_id,
+       CAST(json_extract(payload, '$.type') AS TEXT) AS kind,
+       CAST(json_extract(payload, '$.to') AS TEXT) AS recipient,
+       CAST(json_extract(payload, '$.name') AS TEXT) AS name,
+       CAST(COALESCE(json_extract(payload, '$.link'), '') AS TEXT) AS link
+FROM jobs
+WHERE kind = 'mail' AND status = 'pending'
+  AND json_extract(payload, '$.type') IN ('verify', 'reset', 'password_changed', 'email_changed')
 ORDER BY id LIMIT 20
 `
 
@@ -667,12 +672,12 @@ func (q *Queries) ListPendingAccountMail(ctx context.Context) ([]ListPendingAcco
 	return items, nil
 }
 
-const lockAccountTokenForWrite = `-- name: LockAccountTokenForWrite :exec
-UPDATE user_tokens SET id = id WHERE id = ?1
+const lockToken = `-- name: LockToken :exec
+UPDATE tokens SET id = id WHERE id = ?1
 `
 
-func (q *Queries) LockAccountTokenForWrite(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, lockAccountTokenForWrite, id)
+func (q *Queries) LockToken(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, lockToken, id)
 	return err
 }
 
@@ -692,21 +697,13 @@ func (q *Queries) OtherAccountEmailInUse(ctx context.Context, arg OtherAccountEm
 	return exists, err
 }
 
-const purgeExpiredAccountTokens = `-- name: PurgeExpiredAccountTokens :execresult
-DELETE FROM user_tokens WHERE expires_at <= ?
-`
-
-func (q *Queries) PurgeExpiredAccountTokens(ctx context.Context, expiresAt string) (sql.Result, error) {
-	return q.db.ExecContext(ctx, purgeExpiredAccountTokens, expiresAt)
-}
-
-const purgeExpiredWebSessions = `-- name: PurgeExpiredWebSessions :many
-DELETE FROM web_sessions WHERE expires_at <= ?1 OR idle_expires_at <= ?1
+const purgeExpiredSessions = `-- name: PurgeExpiredSessions :many
+DELETE FROM sessions WHERE expires_at <= ?1 OR idle_expires_at <= ?1
 RETURNING user_id
 `
 
-func (q *Queries) PurgeExpiredWebSessions(ctx context.Context, now string) ([]*int64, error) {
-	rows, err := q.db.QueryContext(ctx, purgeExpiredWebSessions, now)
+func (q *Queries) PurgeExpiredSessions(ctx context.Context, now string) ([]*int64, error) {
+	rows, err := q.db.QueryContext(ctx, purgeExpiredSessions, now)
 	if err != nil {
 		return nil, err
 	}
@@ -728,11 +725,24 @@ func (q *Queries) PurgeExpiredWebSessions(ctx context.Context, now string) ([]*i
 	return items, nil
 }
 
+const purgeExpiredTokens = `-- name: PurgeExpiredTokens :execresult
+DELETE FROM tokens WHERE expires_at <= ?
+`
+
+func (q *Queries) PurgeExpiredTokens(ctx context.Context, expiresAt string) (sql.Result, error) {
+	return q.db.ExecContext(ctx, purgeExpiredTokens, expiresAt)
+}
+
 const purgeRevokedAccountLinkMail = `-- name: PurgeRevokedAccountLinkMail :execresult
-DELETE FROM mail_outbox WHERE NOT EXISTS (
-  SELECT 1 FROM user_tokens t JOIN users u ON u.id = t.user_id
-  WHERE t.user_id = mail_outbox.user_id AND t.kind = mail_outbox.kind AND u.deleted_at IS NULL
-)
+DELETE FROM jobs
+WHERE kind = 'mail'
+  AND json_extract(payload, '$.type') IN ('verify', 'reset')
+  AND NOT EXISTS (
+    SELECT 1 FROM tokens t JOIN users u ON u.id = t.user_id
+    WHERE t.user_id = json_extract(jobs.payload, '$.user_id')
+      AND t.kind = json_extract(jobs.payload, '$.type')
+      AND u.deleted_at IS NULL
+  )
 `
 
 func (q *Queries) PurgeRevokedAccountLinkMail(ctx context.Context) (sql.Result, error) {
@@ -753,19 +763,19 @@ func (q *Queries) SetAccountInvitationPending(ctx context.Context, arg SetAccoun
 	return err
 }
 
-const touchWebSession = `-- name: TouchWebSession :execrows
-UPDATE web_sessions SET idle_expires_at = ?1
+const touchSession = `-- name: TouchSession :execrows
+UPDATE sessions SET idle_expires_at = ?1
 WHERE id = ?2 AND expires_at > ?3 AND idle_expires_at > ?3
 `
 
-type TouchWebSessionParams struct {
+type TouchSessionParams struct {
 	IdleExpiresAt *string `json:"idle_expires_at"`
 	ID            string  `json:"id"`
 	Now           string  `json:"now"`
 }
 
-func (q *Queries) TouchWebSession(ctx context.Context, arg TouchWebSessionParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, touchWebSession, arg.IdleExpiresAt, arg.ID, arg.Now)
+func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, touchSession, arg.IdleExpiresAt, arg.ID, arg.Now)
 	if err != nil {
 		return 0, err
 	}
@@ -811,20 +821,20 @@ func (q *Queries) UpdateAccountPasswordWithCredential(ctx context.Context, arg U
 	return result.RowsAffected()
 }
 
-const upsertAccountToken = `-- name: UpsertAccountToken :exec
-INSERT INTO user_tokens (id, user_id, kind, expires_at) VALUES (?, ?, ?, ?)
+const upsertToken = `-- name: UpsertToken :exec
+INSERT INTO tokens (id, user_id, kind, expires_at) VALUES (?, ?, ?, ?)
 ON CONFLICT(user_id, kind) DO UPDATE SET id = excluded.id, expires_at = excluded.expires_at
 `
 
-type UpsertAccountTokenParams struct {
+type UpsertTokenParams struct {
 	ID        string `json:"id"`
 	UserID    int64  `json:"user_id"`
 	Kind      string `json:"kind"`
 	ExpiresAt string `json:"expires_at"`
 }
 
-func (q *Queries) UpsertAccountToken(ctx context.Context, arg UpsertAccountTokenParams) error {
-	_, err := q.db.ExecContext(ctx, upsertAccountToken,
+func (q *Queries) UpsertToken(ctx context.Context, arg UpsertTokenParams) error {
+	_, err := q.db.ExecContext(ctx, upsertToken,
 		arg.ID,
 		arg.UserID,
 		arg.Kind,

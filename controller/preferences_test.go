@@ -67,7 +67,7 @@ func TestAccountPreferencesRoutesAndOwnership(t *testing.T) {
 		t.Fatalf("email request: %d %s", w.Code, w.Body.String())
 	}
 	var link string
-	must(t, db.QueryRow(`SELECT link FROM mail_outbox WHERE user_id=9042 AND kind='verify'`).Scan(&link))
+	must(t, db.QueryRow(`SELECT json_extract(payload,'$.link') FROM jobs WHERE kind='mail' AND json_extract(payload,'$.user_id')=9042 AND json_extract(payload,'$.type')='verify'`).Scan(&link))
 	u, err := url.Parse(link)
 	must(t, err)
 	if w := get(u.RequestURI()); w.Code != 200 {

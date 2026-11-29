@@ -42,7 +42,7 @@ func TestMeetingInitialSaveFailureCanRetry(t *testing.T) {
 		t.Fatalf("failed initial upload did not offer a clean retry: %d", w.Code)
 	}
 	var count int
-	if err := db.QueryRow("SELECT count(*) FROM meeting_publications").Scan(&count); err != nil || count != 0 {
+	if err := db.QueryRow("SELECT count(*) FROM meetings").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("failed save committed %d drafts: %v", count, err)
 	}
 	objects.fail = false

@@ -49,20 +49,20 @@ func (q *Queries) GetProgram(ctx context.Context, id int64) (Program, error) {
 }
 
 const listProgramVersions = `-- name: ListProgramVersions :many
-SELECT pv.program_id, pv.name FROM program_versions pv
+SELECT pv.program_id, pv.name FROM versions pv
 JOIN programs p ON p.id = pv.program_id AND p.deleted_at IS NULL
 ORDER BY pv.name DESC, pv.program_id
 `
 
-func (q *Queries) ListProgramVersions(ctx context.Context) ([]ProgramVersion, error) {
+func (q *Queries) ListProgramVersions(ctx context.Context) ([]Version, error) {
 	rows, err := q.db.QueryContext(ctx, listProgramVersions)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ProgramVersion
+	var items []Version
 	for rows.Next() {
-		var i ProgramVersion
+		var i Version
 		if err := rows.Scan(&i.ProgramID, &i.Name); err != nil {
 			return nil, err
 		}

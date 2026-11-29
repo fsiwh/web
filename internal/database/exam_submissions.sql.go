@@ -21,7 +21,7 @@ func (q *Queries) ExamAccountRole(ctx context.Context, id int64) (string, error)
 }
 
 const examAliasGroup = `-- name: ExamAliasGroup :exec
-INSERT OR REPLACE INTO archive_group_aliases(group_id,canonical_group_id) VALUES(?1,?2)
+INSERT OR REPLACE INTO exam_group_aliases(group_id,canonical_group_id) VALUES(?1,?2)
 `
 
 type ExamAliasGroupParams struct {
@@ -35,7 +35,7 @@ func (q *Queries) ExamAliasGroup(ctx context.Context, arg ExamAliasGroupParams) 
 }
 
 const examClearAliasHeads = `-- name: ExamClearAliasHeads :exec
-UPDATE archive SET is_latest=0 WHERE group_id IN (SELECT group_id FROM archive_group_aliases WHERE canonical_group_id=?1)
+UPDATE exams SET is_latest=0 WHERE group_id IN (SELECT group_id FROM exam_group_aliases WHERE canonical_group_id=?1)
 `
 
 func (q *Queries) ExamClearAliasHeads(ctx context.Context, groupID int64) error {
@@ -44,7 +44,7 @@ func (q *Queries) ExamClearAliasHeads(ctx context.Context, groupID int64) error 
 }
 
 const examCopyAssignments = `-- name: ExamCopyAssignments :exec
-INSERT OR IGNORE INTO archive_assignments(archive_id,module_id,version)
+INSERT OR IGNORE INTO exam_modules(archive_id,module_id,version)
 SELECT CAST(?1 AS INTEGER),p.module_id,p.version FROM archive_placements p WHERE p.archive_id=?2
 `
 
@@ -59,7 +59,7 @@ func (q *Queries) ExamCopyAssignments(ctx context.Context, arg ExamCopyAssignmen
 }
 
 const examDeleteDraftDocuments = `-- name: ExamDeleteDraftDocuments :exec
-UPDATE archive SET deleted_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE request_id=?1 AND deleted_at IS NULL
+UPDATE exams SET deleted_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE request_id=?1 AND deleted_at IS NULL
 `
 
 func (q *Queries) ExamDeleteDraftDocuments(ctx context.Context, submissionID *string) error {
@@ -71,7 +71,7 @@ const examEditTokenRows = `-- name: ExamEditTokenRows :many
 SELECT r.status,CAST(COALESCE(r.revision_of,'') AS TEXT) AS revision_of,COALESCE(r.reviewed_at,'') AS reviewed_at,
  CAST(COALESCE(r.reviewed_by,'') AS TEXT) AS reviewed_by,a.id,a.group_id,a.edit_version,a.is_latest,a.module_id,a.version,
  a.exam_date,COALESCE(a.comment,'') AS comment,a.checksum,a.nbytes,a.updated_at,p.module_id AS placement_module_id,p.version AS placement_version
-FROM archive_requests r JOIN archive a ON a.request_id=r.id AND a.deleted_at IS NULL JOIN archive_placements p ON p.archive_id=a.id
+FROM submissions r JOIN exams a ON a.request_id=r.id AND a.deleted_at IS NULL JOIN archive_placements p ON p.archive_id=a.id
 WHERE r.id=?1 ORDER BY a.id,p.module_id,p.version
 `
 
@@ -137,7 +137,7 @@ func (q *Queries) ExamEditTokenRows(ctx context.Context, id string) ([]ExamEditT
 }
 
 const examEditableEntries = `-- name: ExamEditableEntries :many
-SELECT id,is_latest FROM archive WHERE request_id=?1 AND deleted_at IS NULL ORDER BY id
+SELECT id,is_latest FROM exams WHERE request_id=?1 AND deleted_at IS NULL ORDER BY id
 `
 
 type ExamEditableEntriesRow struct {
@@ -169,7 +169,7 @@ func (q *Queries) ExamEditableEntries(ctx context.Context, submissionID *string)
 }
 
 const examHasNewerHead = `-- name: ExamHasNewerHead :one
-SELECT CAST(EXISTS(SELECT 1 FROM archive WHERE group_id=?1 AND is_latest=1 AND deleted_at IS NULL AND edit_version>?2) AS INTEGER)
+SELECT CAST(EXISTS(SELECT 1 FROM exams WHERE group_id=?1 AND is_latest=1 AND deleted_at IS NULL AND edit_version>?2) AS INTEGER)
 `
 
 type ExamHasNewerHeadParams struct {
@@ -185,7 +185,7 @@ func (q *Queries) ExamHasNewerHead(ctx context.Context, arg ExamHasNewerHeadPara
 }
 
 const examInsertDraftDocument = `-- name: ExamInsertDraftDocument :exec
-INSERT INTO archive(id,group_id,user_id,module_id,version,exam_date,comment,edit_version,is_latest,access_key,mime_type,nbytes,checksum,request_id)
+INSERT INTO exams(id,group_id,user_id,module_id,version,exam_date,comment,edit_version,is_latest,access_key,mime_type,nbytes,checksum,request_id)
 VALUES(?1,?2,?3,?4,?5,?6,?7,
  ?8,0,?9,'application/pdf',?10,?11,?12)
 `
@@ -224,7 +224,7 @@ func (q *Queries) ExamInsertDraftDocument(ctx context.Context, arg ExamInsertDra
 }
 
 const examInsertSubmission = `-- name: ExamInsertSubmission :exec
-INSERT INTO archive_requests (id,user_id,revision_of) VALUES(?1,?2,?3)
+INSERT INTO submissions (id,user_id,revision_of) VALUES(?1,?2,?3)
 `
 
 type ExamInsertSubmissionParams struct {
@@ -239,7 +239,7 @@ func (q *Queries) ExamInsertSubmission(ctx context.Context, arg ExamInsertSubmis
 }
 
 const examLockSubmission = `-- name: ExamLockSubmission :exec
-UPDATE archive_requests SET id=id WHERE id=?1
+UPDATE submissions SET id=id WHERE id=?1
 `
 
 func (q *Queries) ExamLockSubmission(ctx context.Context, id string) error {
@@ -248,7 +248,7 @@ func (q *Queries) ExamLockSubmission(ctx context.Context, id string) error {
 }
 
 const examMarkPending = `-- name: ExamMarkPending :exec
-UPDATE archive_requests SET status='pending',submitted_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?1
+UPDATE submissions SET status='pending',submitted_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?1
 `
 
 func (q *Queries) ExamMarkPending(ctx context.Context, id string) error {
@@ -257,13 +257,13 @@ func (q *Queries) ExamMarkPending(ctx context.Context, id string) error {
 }
 
 const examMatchingDocument = `-- name: ExamMatchingDocument :one
-SELECT a.id,a.group_id,CAST((SELECT MAX(edit_version)+1 FROM archive h WHERE h.group_id=a.group_id) AS INTEGER) AS next_version
-FROM archive a LEFT JOIN archive_requests r ON r.id=a.request_id
+SELECT a.id,a.group_id,CAST((SELECT MAX(edit_version)+1 FROM exams h WHERE h.group_id=a.group_id) AS INTEGER) AS next_version
+FROM exams a LEFT JOIN submissions r ON r.id=a.request_id
 WHERE a.id!=?1 AND a.checksum=?2 AND a.nbytes=?3
-AND (SELECT original.user_id FROM archive original WHERE original.group_id=a.group_id ORDER BY original.edit_version,original.id LIMIT 1)=CAST(?4 AS INTEGER)
+AND (SELECT original.user_id FROM exams original WHERE original.group_id=a.group_id ORDER BY original.edit_version,original.id LIMIT 1)=CAST(?4 AS INTEGER)
 AND a.exam_date=?5 AND COALESCE(a.comment,'')=COALESCE(CAST(?6 AS TEXT),'')
 AND a.is_latest=1 AND a.deleted_at IS NULL AND (r.id IS NULL OR r.status='approved')
-AND NOT EXISTS(SELECT 1 FROM archive_entry_aliases x WHERE x.legacy_id=a.id AND x.canonical_id!=a.id) ORDER BY a.id LIMIT 1
+AND NOT EXISTS(SELECT 1 FROM exam_aliases x WHERE x.legacy_id=a.id AND x.canonical_id!=a.id) ORDER BY a.id LIMIT 1
 `
 
 type ExamMatchingDocumentParams struct {
@@ -296,7 +296,7 @@ func (q *Queries) ExamMatchingDocument(ctx context.Context, arg ExamMatchingDocu
 }
 
 const examMoveEntryToGroup = `-- name: ExamMoveEntryToGroup :exec
-UPDATE archive SET group_id=?1,edit_version=?2 WHERE id=?3
+UPDATE exams SET group_id=?1,edit_version=?2 WHERE id=?3
 `
 
 type ExamMoveEntryToGroupParams struct {
@@ -311,7 +311,7 @@ func (q *Queries) ExamMoveEntryToGroup(ctx context.Context, arg ExamMoveEntryToG
 }
 
 const examOwnedSubmissionStatus = `-- name: ExamOwnedSubmissionStatus :one
-SELECT status FROM archive_requests WHERE id=?1 AND user_id=?2
+SELECT status FROM submissions WHERE id=?1 AND user_id=?2
 `
 
 type ExamOwnedSubmissionStatusParams struct {
@@ -327,7 +327,11 @@ func (q *Queries) ExamOwnedSubmissionStatus(ctx context.Context, arg ExamOwnedSu
 }
 
 const examQueueDecisionMail = `-- name: ExamQueueDecisionMail :exec
-INSERT OR REPLACE INTO submission_decision_mail_outbox(submission_id,status) VALUES(?1,?2)
+INSERT INTO jobs (kind, dedupe_key, payload)
+VALUES ('mail',
+        'mail:exam_decision:' || CAST(?1 AS TEXT),
+        json_object('type', 'exam_decision', 'submission_id', CAST(?1 AS TEXT), 'status', CAST(?2 AS TEXT)))
+ON CONFLICT(dedupe_key) DO UPDATE SET payload = excluded.payload, status = 'pending', attempts = 0
 `
 
 type ExamQueueDecisionMailParams struct {
@@ -341,9 +345,12 @@ func (q *Queries) ExamQueueDecisionMail(ctx context.Context, arg ExamQueueDecisi
 }
 
 const examQueueReviewerMail = `-- name: ExamQueueReviewerMail :exec
-INSERT INTO submission_mail_outbox(submission_id,user_id)
-SELECT CAST(?1 AS TEXT),u.id FROM users u JOIN submission_mail_subscriptions p ON p.user_id=u.id
-WHERE u.active=1 AND u.verified=1 AND u.deleted_at IS NULL AND u.role IN ('admin','editor')
+INSERT OR IGNORE INTO jobs (kind, dedupe_key, payload)
+SELECT 'mail',
+       'mail:exam_review:' || CAST(?1 AS TEXT) || ':' || u.id,
+       json_object('type', 'exam_review', 'submission_id', CAST(?1 AS TEXT), 'user_id', u.id)
+FROM users u JOIN mail_subs p ON p.user_id = u.id
+WHERE u.active = 1 AND u.verified = 1 AND u.deleted_at IS NULL AND u.role IN ('admin', 'editor')
 `
 
 func (q *Queries) ExamQueueReviewerMail(ctx context.Context, submissionID string) error {
@@ -352,7 +359,7 @@ func (q *Queries) ExamQueueReviewerMail(ctx context.Context, submissionID string
 }
 
 const examReplaceEntryPDF = `-- name: ExamReplaceEntryPDF :exec
-UPDATE archive SET checksum=?1,nbytes=?2,mime_type='application/pdf' WHERE id=?3
+UPDATE exams SET checksum=?1,nbytes=?2,mime_type='application/pdf' WHERE id=?3
 `
 
 type ExamReplaceEntryPDFParams struct {
@@ -367,11 +374,11 @@ func (q *Queries) ExamReplaceEntryPDF(ctx context.Context, arg ExamReplaceEntryP
 }
 
 const examRestorePriorHead = `-- name: ExamRestorePriorHead :exec
-UPDATE archive SET is_latest=1 WHERE id=(
- SELECT a.id FROM archive a LEFT JOIN archive_requests r ON r.id=a.request_id
+UPDATE exams SET is_latest=1 WHERE id=(
+ SELECT a.id FROM exams a LEFT JOIN submissions r ON r.id=a.request_id
  WHERE a.group_id=?1 AND a.deleted_at IS NULL AND a.edit_version<?2
  AND (r.id IS NULL OR r.status='approved') AND (a.request_id IS NULL OR a.request_id!=CAST(?3 AS TEXT))
- AND NOT EXISTS(SELECT 1 FROM archive_entry_aliases x WHERE x.legacy_id=a.id AND x.canonical_id!=a.id)
+ AND NOT EXISTS(SELECT 1 FROM exam_aliases x WHERE x.legacy_id=a.id AND x.canonical_id!=a.id)
  ORDER BY a.edit_version DESC,a.id DESC LIMIT 1)
 `
 
@@ -387,7 +394,7 @@ func (q *Queries) ExamRestorePriorHead(ctx context.Context, arg ExamRestorePrior
 }
 
 const examReviewState = `-- name: ExamReviewState :one
-SELECT status,revision_of FROM archive_requests WHERE id=?1
+SELECT status,revision_of FROM submissions WHERE id=?1
 `
 
 type ExamReviewStateRow struct {
@@ -403,7 +410,7 @@ func (q *Queries) ExamReviewState(ctx context.Context, id string) (ExamReviewSta
 }
 
 const examSetDecision = `-- name: ExamSetDecision :exec
-UPDATE archive_requests SET status=?1,reviewed_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'),reviewed_by=?2 WHERE id=?3
+UPDATE submissions SET status=?1,reviewed_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'),reviewed_by=?2 WHERE id=?3
 `
 
 type ExamSetDecisionParams struct {
@@ -418,7 +425,7 @@ func (q *Queries) ExamSetDecision(ctx context.Context, arg ExamSetDecisionParams
 }
 
 const examSetEntryLatest = `-- name: ExamSetEntryLatest :exec
-UPDATE archive SET is_latest=?1 WHERE id=?2
+UPDATE exams SET is_latest=?1 WHERE id=?2
 `
 
 type ExamSetEntryLatestParams struct {
@@ -433,7 +440,7 @@ func (q *Queries) ExamSetEntryLatest(ctx context.Context, arg ExamSetEntryLatest
 
 const examSubmissionDocuments = `-- name: ExamSubmissionDocuments :many
 SELECT a.id,a.module_id,m.name AS title,p.name AS program,a.version,a.exam_date,COALESCE(a.comment,'') AS comment,a.nbytes
-FROM archive a JOIN modules m ON m.id=a.module_id JOIN programs p ON p.id=m.program_id
+FROM exams a JOIN modules m ON m.id=a.module_id JOIN programs p ON p.id=m.program_id
 WHERE a.request_id=?1 AND a.deleted_at IS NULL ORDER BY a.id
 `
 
@@ -481,7 +488,7 @@ func (q *Queries) ExamSubmissionDocuments(ctx context.Context, submissionID *str
 }
 
 const examSubmissionEntries = `-- name: ExamSubmissionEntries :many
-SELECT id FROM archive WHERE request_id=?1 AND deleted_at IS NULL ORDER BY id
+SELECT id FROM exams WHERE request_id=?1 AND deleted_at IS NULL ORDER BY id
 `
 
 func (q *Queries) ExamSubmissionEntries(ctx context.Context, submissionID *string) ([]int64, error) {
@@ -509,7 +516,7 @@ func (q *Queries) ExamSubmissionEntries(ctx context.Context, submissionID *strin
 
 const examSubmissionHeader = `-- name: ExamSubmissionHeader :one
 SELECT r.id,r.user_id,r.status,r.revision_of,r.created_at,r.submitted_at,r.reviewed_at,u.name
-FROM archive_requests r JOIN users u ON u.id=r.user_id WHERE r.id=?1
+FROM submissions r JOIN users u ON u.id=r.user_id WHERE r.id=?1
 `
 
 type ExamSubmissionHeaderRow struct {
@@ -540,7 +547,7 @@ func (q *Queries) ExamSubmissionHeader(ctx context.Context, id string) (ExamSubm
 }
 
 const examSubmissionOwner = `-- name: ExamSubmissionOwner :one
-SELECT user_id,status FROM archive_requests WHERE id=?1
+SELECT user_id,status FROM submissions WHERE id=?1
 `
 
 type ExamSubmissionOwnerRow struct {
@@ -556,7 +563,7 @@ func (q *Queries) ExamSubmissionOwner(ctx context.Context, id string) (ExamSubmi
 }
 
 const examSubmissionStatus = `-- name: ExamSubmissionStatus :one
-SELECT status FROM archive_requests WHERE id=?1
+SELECT status FROM submissions WHERE id=?1
 `
 
 func (q *Queries) ExamSubmissionStatus(ctx context.Context, id string) (string, error) {
@@ -569,7 +576,7 @@ func (q *Queries) ExamSubmissionStatus(ctx context.Context, id string) (string, 
 const examSubmissions = `-- name: ExamSubmissions :many
 SELECT r.id,r.user_id,r.status,r.created_at,r.submitted_at,u.name,CAST(MIN(m.name) AS TEXT) AS title,
  COUNT(DISTINCT a.id) AS document_count,COUNT(DISTINCT m.name) AS module_count
-FROM archive_requests r JOIN users u ON u.id=r.user_id JOIN archive a ON a.request_id=r.id AND a.deleted_at IS NULL
+FROM submissions r JOIN users u ON u.id=r.user_id JOIN exams a ON a.request_id=r.id AND a.deleted_at IS NULL
 JOIN archive_placements b ON b.archive_id=a.id JOIN modules m ON m.id=b.module_id
 WHERE (CAST(?1 AS INTEGER) AND r.status!='draft') OR (NOT CAST(?1 AS INTEGER) AND r.user_id=?2)
 GROUP BY r.id ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END,r.created_at DESC,r.id DESC
@@ -626,7 +633,7 @@ func (q *Queries) ExamSubmissions(ctx context.Context, arg ExamSubmissionsParams
 }
 
 const examUpdateDraftDocuments = `-- name: ExamUpdateDraftDocuments :exec
-UPDATE archive SET module_id=?1,version=?2,exam_date=?3,comment=?4
+UPDATE exams SET module_id=?1,version=?2,exam_date=?3,comment=?4
 WHERE request_id=?5 AND deleted_at IS NULL
 `
 
@@ -650,7 +657,7 @@ func (q *Queries) ExamUpdateDraftDocuments(ctx context.Context, arg ExamUpdateDr
 }
 
 const examUpdateEntry = `-- name: ExamUpdateEntry :exec
-UPDATE archive SET module_id=?1,version=?2,exam_date=?3,comment=?4,
+UPDATE exams SET module_id=?1,version=?2,exam_date=?3,comment=?4,
  updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?5
 `
 

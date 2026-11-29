@@ -18,7 +18,7 @@ import (
 	"github.com/fachschaftinformatik/web/internal/testdb/fixture"
 )
 
-func onlyAuditEvent(t *testing.T, queries *fixture.Queries) fixture.AuditEvent {
+func onlyAuditEvent(t *testing.T, queries *fixture.Queries) fixture.Audit {
 	t.Helper()
 	events, err := queries.ListAuditEvents(t.Context())
 	if err != nil {

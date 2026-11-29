@@ -32,7 +32,7 @@ func (q *Queries) CountPublicAlbums(ctx context.Context) (int64, error) {
 }
 
 const getAlbumCoverSource = `-- name: GetAlbumCoverSource :one
-SELECT COALESCE(cover_path, '') FROM events WHERE id = CAST(?1 AS TEXT) AND deleted_at IS NULL
+SELECT COALESCE(cover_path, '') FROM albums WHERE id = CAST(?1 AS TEXT) AND deleted_at IS NULL
 `
 
 func (q *Queries) GetAlbumCoverSource(ctx context.Context, id string) (string, error) {
@@ -277,9 +277,9 @@ func (q *Queries) ListPublicAlbums(ctx context.Context, arg ListPublicAlbumsPara
 }
 
 const setPhotoHomepageVisibility = `-- name: SetPhotoHomepageVisibility :execrows
-UPDATE media SET homepage_visible = ?1
+UPDATE photos SET homepage_visible = ?1
 WHERE id = CAST(?2 AS TEXT)
-  AND EXISTS (SELECT 1 FROM public_photos p WHERE p.id = media.id)
+  AND EXISTS (SELECT 1 FROM public_photos p WHERE p.id = photos.id)
 `
 
 type SetPhotoHomepageVisibilityParams struct {

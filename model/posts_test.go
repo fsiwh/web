@@ -14,12 +14,12 @@ func TestVotesPersistWithoutChangingOtherUsersAndRespectVisibility(t *testing.T)
 	execFixture(t, db, `INSERT INTO users(id,email,name,password,active,verified) VALUES
 	(1,'one@council.example.invalid','One','unused',1,1),(2,'two@council.example.invalid','Two','unused',1,1),
 	(3,'inactive@council.example.invalid','Inactive','unused',0,1),(4,'unverified@council.example.invalid','Unverified','unused',1,0);
-	INSERT INTO discussion_posts(id,title,body,user_id,type,deleted_at) VALUES
+	INSERT INTO posts(id,title,body,user_id,type,deleted_at) VALUES
 	(10,'Public post','Body',1,'discussion',NULL),(20,'Other post','Body',1,'discussion',NULL),(30,'Deleted post','Body',1,'discussion','2026-01-01T00:00:00Z');
-	INSERT INTO discussion_comments(id,post_id,user_id,text,deleted_at) VALUES
+	INSERT INTO comments(id,post_id,user_id,text,deleted_at) VALUES
 	(100,10,1,'Public',NULL),(200,20,1,'Other post',NULL),(300,10,1,'Deleted','2026-01-01T00:00:00Z');
-	INSERT INTO discussion_votes VALUES(10,2,1);
-	INSERT INTO discussion_comment_votes VALUES(100,2,-1);`)
+	INSERT INTO post_votes VALUES(10,2,1);
+	INSERT INTO comment_votes VALUES(100,2,-1);`)
 	reference(t, db, "users", "1")
 	s := NewPosts(db)
 	post := reference(t, db, "posts", "10")
