@@ -307,3 +307,14 @@ jobs:
           nix shell --inputs-from . nixpkgs#skopeo -c skopeo --insecure-policy copy --preserve-digests \
             --authfile "$HOME/.docker/config.json" \
             "docker://$IMAGE_PREFIX@$DIGEST" "docker://$IMAGE_PREFIX:latest"
+      - name: Publish release chart
+        if: steps.aliases.outputs.tag != ''
+        env:
+          IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+          RELEASE_TAG: ${{ steps.aliases.outputs.tag }}
+        run: |
+          digest=$(< "$RUNNER_TEMP/release/image-digest")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          version=${RELEASE_TAG#v}
+          nix shell --inputs-from . nixpkgs#kubernetes-helm -c helm package apps/web/chart --version "$version" --app-version "$digest" --destination "$RUNNER_TEMP"
+          nix shell --inputs-from . nixpkgs#kubernetes-helm -c helm push "$RUNNER_TEMP/web-$version.tgz" "oci://$IMAGE_PREFIX/charts" --registry-config "$HOME/.docker/config.json"

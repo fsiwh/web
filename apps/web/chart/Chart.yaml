@@ -2,3 +2,5 @@ apiVersion: v2
 name: web
 version: 0.1.0
 type: application
+annotations:
+  org.opencontainers.image.source: https://github.com/fsiwh/web

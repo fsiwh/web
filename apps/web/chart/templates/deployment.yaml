@@ -1,3 +1,10 @@
+{{- $image := .Values.image -}}
+{{- if not $image -}}
+  {{- if not (regexMatch "^sha256:[0-9a-f]{64}$" .Chart.AppVersion) -}}
+    {{- fail "set a digest-pinned image or package the chart with an image digest as appVersion" -}}
+  {{- end -}}
+  {{- $image = printf "%s@%s" (default "ghcr.io/fsiwh/web" .Values.imageRepository) .Chart.AppVersion -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -33,7 +40,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: web
-          image: {{ required "set a digest-pinned web image" .Values.image | quote }}
+          image: {{ $image | quote }}
           args: ["-addr", "0.0.0.0:8080", "-database", "/data/sqlite.db"]
           securityContext:
             allowPrivilegeEscalation: false
