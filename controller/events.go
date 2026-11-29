@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/fachschaftinformatik/web/internal/content"
-
 	"github.com/fachschaftinformatik/web/internal/urls"
 	"github.com/fachschaftinformatik/web/model"
 	"github.com/fachschaftinformatik/web/view"
@@ -16,46 +15,35 @@ import (
 
 const eventsPageSize = 6
 
-func (c *Handler) Events(w http.ResponseWriter, r *http.Request) {
-	page := view.EventsPage{}
-
-	page.CanCreate = c.events.CanPublish(r.Context(), postsUser(w)) == nil
+func (c *Handler) Events(w http.ResponseWriter, r *http.Request) error {
+	page := view.EventsPage{CanCreate: c.events.CanPublish(r.Context(), postsUser(w)) == nil}
 	if id := r.PathValue("event"); id != "" {
 		event, err := c.events.Lookup(r.Context(), id)
 		if err != nil {
-			c.handleError(w, r, err)
-			return
+			return err
 		}
 		page.Detail = ptr(eventView(event))
 		c.render(w, "events", false, view.Page{Title: event.Title, Active: "events", Community: true, Events: page})
-		return
+		return nil
 	}
 	records, total, err := c.events.FindPage(r.Context(), time.Now(), requestedPage(r), eventsPageSize, false)
 	if err != nil {
-		c.serverError(w, err)
-		return
+		return err
+	}
+	if !c.validPageRange(w, r, total, eventsPageSize) {
+		return nil
 	}
 	upcoming, past := model.GroupEvents(records, time.Now())
-	if !c.validPageRange(w, r, total, eventsPageSize) {
-		return
-	}
-	page.Upcoming, page.Past = mapRecords(upcoming, eventView), mapRecords(past, eventView)
-	page.Pagination = listPagination(r, total, eventsPageSize)
-
+	page.Upcoming, page.Past, page.Pagination = mapRecords(upcoming, eventView), mapRecords(past, eventView), listPagination(r, total, eventsPageSize)
 	c.render(w, "events", false, view.Page{Title: "Veranstaltungen", Active: "events", Community: true, Description: "Entdecke die nächsten Veranstaltungen der Fachschaft Informatik.", Events: page})
+	return nil
 }
 
-func (c *Handler) EditEvent(w http.ResponseWriter, r *http.Request) {
+func (c *Handler) EditEvent(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
-
 	user := postsUser(w)
-	if user == 0 {
-		http.Redirect(w, r, urls.LoginPath, http.StatusSeeOther)
-		return
-	}
 	if err := c.events.CanPublish(r.Context(), user); err != nil {
-		c.handleError(w, r, err)
-		return
+		return err
 	}
 	id := r.PathValue("event")
 	editor := view.ContentEditor{Event: true, Action: urls.CreateEventPath, BackURL: urls.EventsPath, Draft: view.EditorDraft{Type: "event"}}
@@ -63,15 +51,12 @@ func (c *Handler) EditEvent(w http.ResponseWriter, r *http.Request) {
 	if id != "" {
 		event, err := c.events.Lookup(r.Context(), id)
 		if err != nil {
-			c.handleError(w, r, err)
-			return
+			return err
 		}
-		editor.Editing = true
-		editor.Action = urls.EditEvent(event.ID)
-		editor.BackURL = urls.Event(event.ID)
-		editor.CoverURL, editor.CoverAlt = eventView(event).CoverURL(), event.CoverAlt
+		ev := eventView(event)
+		editor.Editing, editor.Action, editor.BackURL = true, urls.EditEvent(event.ID), urls.Event(event.ID)
+		editor.CoverURL, editor.CoverAlt, editor.RichBody = ev.CoverURL(), event.CoverAlt, ev.RichBody()
 		editor.Draft = view.EditorDraft{Title: event.Title, Body: event.Body, Type: "event", Location: event.Location}
-		editor.RichBody = eventView(event).RichBody()
 		editor.Draft.Date, editor.Draft.Time = view.ScheduleFields(event.EventDate)
 		title = "Veranstaltung bearbeiten"
 	}
@@ -85,31 +70,28 @@ func (c *Handler) EditEvent(w http.ResponseWriter, r *http.Request) {
 		}
 		editor.CoverAlt = r.PostForm.Get("cover_alt")
 		cover := model.CoverUpload{Alt: editor.CoverAlt, Remove: r.PostForm.Get("remove_cover") == "1"}
-		file, _, err := r.FormFile("cover")
-		if err == nil {
+		if file, _, err := r.FormFile("cover"); err == nil {
 			cover.Data, err = io.ReadAll(io.LimitReader(file, model.MaxCoverBytes+1))
 			file.Close()
-		}
-		if err != nil && !errors.Is(err, http.ErrMissingFile) && !errors.Is(err, http.ErrNotMultipart) {
+			if err != nil {
+				editor.Errors = append(editor.Errors, content.FieldError{Field: "cover", Message: "Das Titelbild konnte nicht gelesen werden."})
+			}
+		} else if !errors.Is(err, http.ErrMissingFile) && !errors.Is(err, http.ErrNotMultipart) {
 			editor.Errors = append(editor.Errors, content.FieldError{Field: "cover", Message: "Das Titelbild konnte nicht gelesen werden."})
 		}
 		if len(editor.Errors) == 0 {
 			event, err := c.events.Save(r.Context(), user, id, model.EventDraft{Title: editor.Draft.Title, Body: editor.Draft.Body, Date: editor.Draft.Date, Time: editor.Draft.Time, Location: editor.Draft.Location}, editor.RichBody, &cover)
 			if err == nil {
 				http.Redirect(w, r, urls.Event(event), http.StatusSeeOther)
-				return
+				return nil
 			}
 			var validation *model.ValidationError
 			if errors.As(err, &validation) {
 				editor.Errors = validation.Fields
+			} else if errors.Is(err, model.ErrStorage) {
+				editor.Unavailable, status = true, http.StatusServiceUnavailable
 			} else {
-				if errors.Is(err, model.ErrStorage) {
-					editor.Unavailable = true
-					status = http.StatusServiceUnavailable
-				} else {
-					c.handleError(w, r, err)
-					return
-				}
+				return err
 			}
 		}
 		if len(editor.Errors) > 0 {
@@ -117,15 +99,14 @@ func (c *Handler) EditEvent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c.renderStatus(w, "editor", false, view.Page{Title: title, Active: "events", Community: true, Editor: &editor}, status)
+	return nil
 }
 
 func eventFormDate(r *http.Request) string {
 	if !r.PostForm.Has("date-day") && !r.PostForm.Has("date-month") && !r.PostForm.Has("date-year") {
 		return r.PostForm.Get("date")
 	}
-	day := strings.TrimSpace(r.PostForm.Get("date-day"))
-	month := strings.TrimSpace(r.PostForm.Get("date-month"))
-	year := strings.TrimSpace(r.PostForm.Get("date-year"))
+	day, month, year := strings.TrimSpace(r.PostForm.Get("date-day")), strings.TrimSpace(r.PostForm.Get("date-month")), strings.TrimSpace(r.PostForm.Get("date-year"))
 	if day == "" && month == "" && year == "" {
 		return ""
 	}

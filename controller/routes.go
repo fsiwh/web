@@ -79,12 +79,12 @@ func registerPages(c *Handler, register routeRegister) {
 		c.render(w, "landing", false, view.Page{Title: "Startseite", Active: "home", Home: home, Media: view.MediaPage{Albums: mapRecords(albums, albumView)}})
 	})
 	register("GET "+urls.TeamPath, public, c.Team)
-	register("GET "+urls.SitemapPath, public, c.Sitemap)
+	register("GET "+urls.SitemapPath, public, c.handle(c.Sitemap))
 	register("GET "+urls.CookiesPath, public, func(w http.ResponseWriter, r *http.Request) {
 		c.render(w, "cookies", false, view.Page{Title: "Cookies auf dieser Website", Active: "cookies"})
 	})
 	for _, path := range []string{urls.LegalPath, urls.PrivacyPath, urls.AccessibilityPath} {
-		register("GET "+path, public, c.Legal)
+		register("GET "+path, public, c.handle(c.Legal))
 	}
 	register("GET "+urls.ContactPath, public, func(w http.ResponseWriter, r *http.Request) {
 		c.render(w, "contact", false, view.Page{Title: "Kontakt", Active: "contact", Description: "So erreichst du uns per E-Mail oder persönlich im Fachschaftsbüro."})
@@ -134,22 +134,22 @@ func registerPosts(c *Handler, register routeRegister) {
 func registerEvents(c *Handler, register routeRegister) {
 	public := routePolicy{}
 	member := routePolicy{authenticated: true, csrf: true, bodyLimit: 8 << 20}
-	register("GET "+urls.EventsPath, public, c.Events)
-	forms(register, urls.CreateEventPath, member, c.EditEvent)
-	register("GET "+urls.EventPattern, public, c.Events)
-	forms(register, urls.EditEventPattern, member, c.EditEvent)
+	register("GET "+urls.EventsPath, public, c.handle(c.Events))
+	forms(register, urls.CreateEventPath, member, c.handle(c.EditEvent))
+	register("GET "+urls.EventPattern, public, c.handle(c.Events))
+	forms(register, urls.EditEventPattern, member, c.handle(c.EditEvent))
 	register("GET "+urls.EventCoverPattern, public, c.CalendarCover)
 }
 
 func registerMedia(c *Handler, register routeRegister) {
 	public := routePolicy{}
 	manager := routePolicy{authenticated: true, csrf: true, private: true, bodyLimit: 64 << 10}
-	register("GET "+urls.ManageMediaPath, manager, c.ManageMedia)
-	register("POST "+urls.MediaVisibilityPattern, manager, c.MediaVisibility)
-	register("GET "+urls.MediaPath, public, c.Media)
-	register("GET "+urls.AlbumPattern, public, c.Media)
+	register("GET "+urls.ManageMediaPath, manager, c.handle(c.ManageMedia))
+	register("POST "+urls.MediaVisibilityPattern, manager, c.handle(c.MediaVisibility))
+	register("GET "+urls.MediaPath, public, c.handle(c.Media))
+	register("GET "+urls.AlbumPattern, public, c.handle(c.Media))
 	register("GET "+urls.AlbumCoverPattern, public, c.AlbumCover)
-	register("GET "+urls.MediaItemPattern, public, c.Media)
+	register("GET "+urls.MediaItemPattern, public, c.handle(c.Media))
 	register("GET "+urls.ImagePattern, public, c.MediaFile)
 }
 

@@ -18,7 +18,6 @@ func (c *Handler) home(ctx context.Context, viewer ...int64) (view.HomePage, err
 	if err != nil {
 		return view.HomePage{}, err
 	}
-
 	records, _, err := c.posts.FindPage(ctx, model.PostFilter{Type: "discussion"}, 1, 2, viewer...)
 	if err != nil {
 		return view.HomePage{}, err
@@ -32,20 +31,17 @@ func (c *Handler) home(ctx context.Context, viewer ...int64) (view.HomePage, err
 
 func homeItem(post model.Post) view.HomePost { return view.HomeItem(postView(post)) }
 
-func (c *Handler) Legal(w http.ResponseWriter, r *http.Request) {
+func (c *Handler) Legal(w http.ResponseWriter, r *http.Request) error {
 	kind := strings.TrimPrefix(r.URL.Path, "/")
 	titles := map[string]string{"legal": "Impressum", "privacy": "Datenschutz", "accessibility": "Barrierefreiheit"}
 	if err := c.members.Refresh(r.Context()); err != nil {
-		c.serverError(w, err)
-		return
+		return err
 	}
-	legal := view.LegalPage{Kind: kind}
 	org, err := c.organization.Read(r.Context())
 	if err != nil {
-		c.serverError(w, err)
-		return
+		return err
 	}
-	legal.Updated = org.LegalUpdated
+	legal := view.LegalPage{Kind: kind, Updated: org.LegalUpdated}
 	for _, role := range c.members.Roles("board") {
 		if role.ID == org.ChairRole {
 			for _, person := range c.members.Members() {
@@ -56,17 +52,17 @@ func (c *Handler) Legal(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c.render(w, "legal", false, view.Page{Title: titles[kind], Active: "legal", Legal: legal})
+	return nil
 }
 
-func (c *Handler) Sitemap(w http.ResponseWriter, r *http.Request) {
+func (c *Handler) Sitemap(w http.ResponseWriter, r *http.Request) error {
 	albums, total, err := c.media.AlbumPage(r.Context(), requestedPage(r), 100)
 	if err != nil {
-		c.serverError(w, err)
-		return
+		return err
 	}
-
 	if !c.validPageRange(w, r, total, 100) {
-		return
+		return nil
 	}
 	c.render(w, "sitemap", false, view.Page{Title: "Seitenübersicht", Active: "sitemap", Media: view.MediaPage{Albums: mapRecords(albums, albumView), Pagination: listPagination(r, total, 100)}})
+	return nil
 }

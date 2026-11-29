@@ -9,49 +9,43 @@ import (
 	"github.com/fachschaftinformatik/web/view"
 )
 
-func (c *Handler) Media(w http.ResponseWriter, r *http.Request) {
+func (c *Handler) Media(w http.ResponseWriter, r *http.Request) error {
 	albums, total, err := c.media.AlbumPage(r.Context(), requestedPage(r), 12)
 	if err != nil {
-		c.handleError(w, r, err)
-		return
+		return err
 	}
 	g := view.MediaPage{Albums: mapRecords(albums, albumView), Pagination: listPagination(r, total, 12), PageSize: model.MediaPageSize}
 	g.CanManage = c.media.CanManage(r.Context(), postsUser(w)) == nil
 	data := view.Page{Title: "Fotos", Active: "media", Community: true}
 	if r.PathValue("image") == "" && r.PathValue("album") == "" && !c.validPageRange(w, r, total, 12) {
-		return
+		return nil
 	}
 	if imageID := r.PathValue("image"); imageID != "" {
 		albumID, err := c.media.ItemAlbum(r.Context(), imageID)
 		if err != nil {
-			c.handleError(w, r, err)
-			return
+			return err
 		}
 		r.SetPathValue("album", albumID)
 	}
 	if id := r.PathValue("album"); id != "" {
 		a, err := c.media.Album(r.Context(), id)
 		if err != nil {
-			c.handleError(w, r, err)
-			return
+			return err
 		}
 		album := albumView(a)
 		g.Album, g.Detail, g.Total, data.Title = album, true, a.OriginalCount, a.Title
 		if imageID := r.PathValue("image"); imageID != "" {
 			index, err := c.media.PhotoPosition(r.Context(), id, imageID)
 			if err != nil {
-				c.handleError(w, r, err)
-				return
+				return err
 			}
 			start := max(0, index-1)
 			photos, err := c.media.Photos(r.Context(), a, start, 3)
 			if err != nil {
-				c.handleError(w, r, err)
-				return
+				return err
 			}
 			if index-start >= len(photos) {
-				c.notFound(w, r)
-				return
+				return model.ErrNotFound
 			}
 			g.Image, g.Viewer, g.Number = imageView(photos[index-start]), true, index+1
 			g.Return = album.PageURL(index/model.MediaPageSize+1) + "#image-" + imageID
@@ -65,7 +59,7 @@ func (c *Handler) Media(w http.ResponseWriter, r *http.Request) {
 		} else {
 			g.Pagination = listPagination(r, g.Total, model.MediaPageSize)
 			if !c.validPageRange(w, r, g.Total, model.MediaPageSize) {
-				return
+				return nil
 			}
 			g.Page, g.Pages = g.Pagination.Page, g.Pagination.Pages
 			if g.Pages > 1 {
@@ -73,8 +67,7 @@ func (c *Handler) Media(w http.ResponseWriter, r *http.Request) {
 			}
 			photos, err := c.media.Photos(r.Context(), a, (g.Page-1)*model.MediaPageSize, model.MediaPageSize)
 			if err != nil {
-				c.handleError(w, r, err)
-				return
+				return err
 			}
 			g.PageNumbers, g.Images = view.MediaPageNumbers(g.Page, g.Pages), mapRecords(photos, imageView)
 			g.Previous, g.Next = g.Pagination.PreviousURL(), g.Pagination.NextURL()
@@ -82,34 +75,35 @@ func (c *Handler) Media(w http.ResponseWriter, r *http.Request) {
 	}
 	data.Media = g
 	c.render(w, "media", false, data)
+	return nil
 }
 
-func (c *Handler) ManageMedia(w http.ResponseWriter, r *http.Request) {
+func (c *Handler) ManageMedia(w http.ResponseWriter, r *http.Request) error {
 	items, total, err := c.media.GalleryPage(r.Context(), postsUser(w), requestedPage(r), 12)
 	if err != nil {
-		c.handleError(w, r, err)
-		return
+		return err
 	}
 	if !c.validPageRange(w, r, total, 12) {
-		return
+		return nil
 	}
 	g := view.MediaPage{Managing: true, Saved: r.URL.Query().Get("saved") == "1", Pagination: listPagination(r, total, 12)}
 	for _, item := range items {
 		g.GalleryItems = append(g.GalleryItems, view.GalleryItem{Image: imageView(item.Image), AlbumTitle: item.AlbumTitle, Visible: item.Visible})
 	}
 	c.render(w, "media", false, view.Page{Title: "Startseitenbilder auswählen", Active: "media", Community: true, Media: g})
+	return nil
 }
 
-func (c *Handler) MediaVisibility(w http.ResponseWriter, r *http.Request) {
+func (c *Handler) MediaVisibility(w http.ResponseWriter, r *http.Request) error {
 	page, err := strconv.Atoi(r.PostForm.Get("page"))
 	value := r.PostForm.Get("homepage_visible")
 	if err != nil || page < 1 || (value != "" && value != "1") {
 		c.pageError(w, "Prüfe die Auswahl für die Startseite.", http.StatusBadRequest)
-		return
+		return nil
 	}
 	if err := c.media.SetHomepageVisibility(r.Context(), postsUser(w), r.PathValue("image"), value == "1"); err != nil {
-		c.handleError(w, r, err)
-		return
+		return err
 	}
 	http.Redirect(w, r, urls.ManageMediaPath+"?page="+strconv.Itoa(page)+"&saved=1", http.StatusSeeOther)
+	return nil
 }

@@ -112,6 +112,16 @@ func (c *Handler) serverError(w http.ResponseWriter, err error) {
 	c.pageError(w, "Versuche es später erneut. Deine Anfrage konnte nicht abgeschlossen werden.", http.StatusInternalServerError)
 }
 
+type appHandler func(http.ResponseWriter, *http.Request) error
+
+func (c *Handler) handle(fn appHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := fn(w, r); err != nil {
+			c.handleError(w, r, err)
+		}
+	}
+}
+
 func (c *Handler) handleError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, model.ErrNotFound):
