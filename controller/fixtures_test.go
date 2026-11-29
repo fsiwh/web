@@ -21,8 +21,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// publicRef allocates the same registry entry that a production write creates.
-// SQL fixtures run after migrations, so they must explicitly create their refs.
 func publicRef(t *testing.T, db *sql.DB, namespace, recordID string) string {
 	t.Helper()
 	ref, err := publicid.Ensure(context.Background(), db, namespace, recordID)
@@ -65,7 +63,6 @@ func seedPublicRefs(t *testing.T, db *sql.DB) {
 	}
 }
 
-// htmlContains keeps markup assertions independent of template indentation.
 func htmlContains(body, snippet string) bool {
 	pattern := regexp.QuoteMeta(snippet)
 	pattern = strings.ReplaceAll(pattern, " ", `\s+`)
@@ -73,7 +70,6 @@ func htmlContains(body, snippet string) bool {
 	return regexp.MustCompile(pattern).MatchString(body)
 }
 
-// testApplication always uses the same migrated SQLite runtime as production.
 func testApplication(t *testing.T, records ...users.User) (*Handler, *sql.DB) {
 	t.Helper()
 	path := testdb.Path(t)

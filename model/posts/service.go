@@ -140,7 +140,6 @@ func (s *Service) LookupPage(ctx context.Context, post string, page int, viewer 
 	return t, total, nil
 }
 
-// Save persists sanitized HTML, event details and tags atomically. An empty post creates a new record.
 func (s *Service) Save(ctx context.Context, user int64, post string, d Draft, rich string) (string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -292,7 +291,6 @@ func (s *Service) SaveComment(ctx context.Context, user int64, post, comment, te
 	return ref, nil
 }
 
-// CommentPage keeps edit/vote redirects on the page containing the comment.
 func (s *Service) CommentPage(ctx context.Context, post, comment string) (int, error) {
 	var resolveErr error
 	post, resolveErr = resolve(ctx, s.db, "posts", post)
@@ -311,7 +309,6 @@ func (s *Service) CommentPage(ctx context.Context, post, comment string) (int, e
 	return before/20 + 1, err
 }
 
-// FindPage applies filters before limiting results, including tag searches.
 func (s *Service) FindPage(ctx context.Context, f Filter, page, size int, viewer ...int64) ([]Post, int, error) {
 	size = min(100, max(1, size))
 	where := ""

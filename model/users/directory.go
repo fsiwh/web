@@ -11,7 +11,6 @@ import (
 	"github.com/fachschaftinformatik/web/internal/publicid"
 )
 
-// User is the account directory projection of a login identity.
 type User struct {
 	ID                int64
 	Name, Email, Role string
@@ -23,8 +22,6 @@ type User struct {
 	InvitationPending bool
 }
 
-// Directory is an immutable account display snapshot. It contains neither
-// credentials nor authentication decisions.
 type Directory struct {
 	users []User
 }
@@ -101,7 +98,6 @@ type Program struct{ ID, Name string }
 
 var ErrProfileNotFound = errors.New("public profile not found")
 
-// PublicProfile contains only information a user has chosen to make public.
 type PublicProfile struct {
 	ID       int64
 	PublicID string

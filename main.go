@@ -1,4 +1,3 @@
-// web is the server-rendered Fachschaft website.
 package main
 
 import (
@@ -33,10 +32,8 @@ import (
 	"github.com/fachschaftinformatik/web/storage"
 )
 
-// Version is injected by the image build.
 var Version = "dev"
 
-// Revision identifies the source commit independently of the release version.
 var Revision string
 
 func main() {
@@ -257,8 +254,6 @@ func newApplication(ctx context.Context, databasePath string) (_ *application, e
 	return app, nil
 }
 
-// Read from the schema instead of only checking the connection pool. SQLite is
-// required to serve the site; S3 and SMTP outages should not evict healthy pods.
 func (a *application) ready(ctx context.Context) error {
 	var tables int
 	return a.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table'").Scan(&tables)

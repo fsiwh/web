@@ -42,8 +42,6 @@ const filterWhere = ` WHERE (?='' OR e.event=?) AND (?='' OR e.outcome=?)
 	OR instr(lower(coalesce(a.name,'')),?)>0 OR instr(lower(coalesce(a.email,'')),?)>0
 	OR instr(lower(coalesce(u.name,'')),?)>0 OR instr(lower(coalesce(u.email,'')),?)>0) `
 
-// List reads a bounded page without changing the append-only history. Accounts
-// are optional: events remain readable after the associated account is deleted.
 func (s *Store) List(ctx context.Context, filter Filter, number int) (Page, error) {
 	var page Page
 	if number < 1 {

@@ -17,7 +17,6 @@ func (s Session) Deadline() time.Time {
 	return s.Expires
 }
 
-// TouchSession never revives an expired session or moves its absolute deadline.
 func (s *Service) TouchSession(ctx context.Context, session *Session) error {
 	if !session.Authenticated || session.IdleExpires.IsZero() {
 		return nil

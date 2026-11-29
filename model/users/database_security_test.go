@@ -84,8 +84,6 @@ func TestAccountSQLInputsCannotSelectOrModifyAnotherUser(t *testing.T) {
 		if _, err := database.New(db).GetUserByEmail(ctx, payload); !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("SQL-looking lookup was not treated as data: %q: %v", payload, err)
 		}
-		// This traverses the handwritten account update path as well as the
-		// generated lookup path. The name must round-trip as data, never SQL.
 		err := s.ChangeName(ctx, 42, payload)
 		if NameError(payload) != "" {
 			if err == nil {

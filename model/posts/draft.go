@@ -14,7 +14,6 @@ type Draft struct {
 
 type FieldError = content.FieldError
 
-// Validate uses the existing application's title and body length policy.
 func (d Draft) Validate() []FieldError {
 	errors := content.ValidateText(d.Title, d.Body)
 	switch d.Type {

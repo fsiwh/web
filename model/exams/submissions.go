@@ -248,13 +248,10 @@ func (s *Service) Submit(ctx context.Context, userID int64, value string) error 
 	return nil
 }
 
-// Review updates the submission and public revision flags in one transaction.
 func (s *Service) Review(ctx context.Context, userID int64, value string, approve bool) error {
 	return s.review(ctx, userID, value, approve, nil)
 }
 
-// ReviewVersion applies a decision only to the content and moderation state that
-// the reviewer inspected. An empty or stale token always conflicts.
 func (s *Service) ReviewVersion(ctx context.Context, userID int64, value string, approve bool, expectedToken string) error {
 	return s.review(ctx, userID, value, approve, &expectedToken)
 }
@@ -270,7 +267,6 @@ func (s *Service) review(ctx context.Context, userID int64, value string, approv
 		return err
 	}
 	defer tx.Rollback()
-	// Serialize with edits and other decisions before reading the expected state.
 	if _, err := tx.ExecContext(ctx, "UPDATE archive_requests SET id=id WHERE id=?", value); err != nil {
 		return err
 	}
@@ -343,9 +339,6 @@ func (s *Service) review(ctx context.Context, userID int64, value string, approv
 			if newerHead {
 				return ErrConflict
 			}
-			// A repeated upload can add applicability to an existing document,
-			// but only after review. Record this as a new applicability revision
-			// so pending revisions against the old head become stale normally.
 			if base == nil && entry.GroupID == entry.ID {
 				var existingID, groupID, editVersion int64
 				err := tx.QueryRowContext(ctx, `SELECT a.id,a.group_id,(SELECT MAX(edit_version)+1 FROM archive h WHERE h.group_id=a.group_id) FROM archive a LEFT JOIN archive_requests r ON r.id=a.request_id
@@ -421,7 +414,6 @@ func (s *Service) review(ctx context.Context, userID int64, value string, approv
 			if err != nil {
 				return err
 			}
-			// A decision about an older revision must not displace a newer head.
 			if entry.IsLatest == 0 {
 				continue
 			}
@@ -441,7 +433,6 @@ func (s *Service) review(ctx context.Context, userID int64, value string, approv
 	if _, err := tx.ExecContext(ctx, `UPDATE archive_requests SET status=?,reviewed_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'),reviewed_by=? WHERE id=?`, target, userID, value); err != nil {
 		return err
 	}
-	// Replace an undelivered decision if moderation changes again before delivery.
 	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO submission_decision_mail_outbox(submission_id,status) VALUES(?,?)`, value, target); err != nil {
 		return err
 	}
@@ -452,8 +443,6 @@ func (s *Service) review(ctx context.Context, userID int64, value string, approv
 	return nil
 }
 
-// submissionEditToken includes moderation and publication state as well as content,
-// so a stale edit cannot silently undo another editor's work or decision.
 func submissionEditToken(ctx context.Context, db database.DBTX, submissionID string) (string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT r.status,COALESCE(CAST(r.revision_of AS TEXT),''),COALESCE(r.reviewed_at,''),COALESCE(CAST(r.reviewed_by AS TEXT),''),a.id,a.group_id,a.edit_version,a.is_latest,a.module_id,a.version,a.exam_date,COALESCE(a.comment,''),a.checksum,a.nbytes,a.updated_at,p.module_id,p.version
 		FROM archive_requests r JOIN archive a ON a.request_id=r.id AND a.deleted_at IS NULL JOIN archive_placements p ON p.archive_id=a.id WHERE r.id=? ORDER BY a.id,p.module_id,p.version`, submissionID)
@@ -491,8 +480,6 @@ func submissionEditToken(ctx context.Context, db database.DBTX, submissionID str
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-// EditSubmission updates a reviewed submission without transferring ownership,
-// replacing its stable download IDs or changing its moderation state.
 func (s *Service) EditSubmission(ctx context.Context, userID int64, submission SubmissionDraft, expected string) (result UploadResult, err error) {
 	ctx, cancel := context.WithTimeout(ctx, storageOperationTimeout)
 	defer cancel()
@@ -574,8 +561,6 @@ func (s *Service) EditSubmission(ctx context.Context, userID int64, submission S
 	if len(ids) != 1 {
 		return result, ErrConflict
 	}
-	// This first transaction only validates the edit. Do not retain its pool
-	// slot or writer lock while verifying/uploading the replacement PDF.
 	if err := tx.Rollback(); err != nil {
 		return result, err
 	}

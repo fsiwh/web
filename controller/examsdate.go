@@ -8,7 +8,6 @@ import (
 	"github.com/fachschaftinformatik/web/view"
 )
 
-// parseDate marks invalid fields without changing the submitted parts.
 func parseDate(d *view.DateInput) (string, string) {
 	d.Invalid = map[string]bool{}
 	var missing []string
@@ -49,9 +48,6 @@ func parseDate(d *view.DateInput) (string, string) {
 	if len(d.Invalid) > 0 {
 		return "", "Gib ein gültiges Prüfungsdatum ein."
 	}
-	// Let the standard library validate the complete Gregorian calendar date.
-	// time.Date would normalise invalid dates (such as 31 February) instead.
-	// With no zone in the layout, time.Parse uses UTC.
 	date, err := time.Parse("2 1 2006", strings.Join([]string{strconv.Itoa(day), strconv.Itoa(month), d.Year}, " "))
 	if err != nil {
 		for _, part := range []string{"day", "month", "year"} {

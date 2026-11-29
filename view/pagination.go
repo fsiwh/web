@@ -32,7 +32,6 @@ func paginationItems(page, pages int, pageURL func(int) string) []PaginationItem
 
 const ExamsPageSize = 20
 
-// Zero marks an ellipsis between the current neighbourhood and an end page.
 func MediaPageNumbers(page, pages int) []int {
 	var numbers []int
 	for number := 1; number <= pages; number++ {

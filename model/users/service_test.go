@@ -205,7 +205,6 @@ func TestOutboxRetriesAndExpiredTokens(t *testing.T) {
 
 func TestInvalidResetLinkRejectedBeforePasswordWork(t *testing.T) {
 	s, _ := testService(t)
-	// An invalid link takes precedence even over invalid password input.
 	if err := s.ConsumeToken(context.Background(), strings.Repeat("a", 64), "reset", ""); !errors.Is(err, ErrToken) {
 		t.Fatalf("unknown link reached password handling: %v", err)
 	}

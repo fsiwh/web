@@ -19,7 +19,6 @@ func validRouteIDs(r *http.Request) bool {
 	return true
 }
 
-// parsePage rejects ambiguous and malformed pagination instead of silently clamping.
 func parsePage(r *http.Request) (int, bool) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
@@ -55,8 +54,6 @@ func (c *Handler) validateRoute(next http.Handler) http.Handler {
 	})
 }
 
-// validPageRange must run after obtaining the total, before rendering a model's
-// potentially clamped result. Empty collections still have a valid first page.
 func (c *Handler) validPageRange(w http.ResponseWriter, r *http.Request, total, size int) bool {
 	n, ok := parsePage(r)
 	if !ok {
@@ -84,7 +81,6 @@ func (c *Handler) canonicalize(mux *http.ServeMux) http.Handler {
 		}
 		u.RawPath = ""
 		_, pattern := mux.Handler(candidate)
-		// The fallback and asset subtree are not declared HTML/application routes.
 		if pattern == "/" {
 			c.notFound(w, r)
 			return
@@ -93,8 +89,6 @@ func (c *Handler) canonicalize(mux *http.ServeMux) http.Handler {
 			mux.ServeHTTP(w, r)
 			return
 		}
-		// ServeMux.Handler does not populate captures. Validate those in the matched
-		// pattern before redirecting so legacy/invalid IDs remain a plain 404.
 		parts := strings.Split(strings.TrimPrefix(pattern, "GET "), "/")
 		path := strings.Split(u.Path, "/")
 		for i, part := range parts {
@@ -135,8 +129,6 @@ func (c *Handler) canonicalize(mux *http.ServeMux) http.Handler {
 	})
 }
 
-// canonicalURL is deliberately an allowlist of indexable public HTML routes.
-// Root-relative URLs avoid deriving an origin from an untrusted Host header.
 func canonicalURL(r *http.Request) string {
 	pattern := strings.TrimPrefix(r.Pattern, "GET ")
 	var keys []string

@@ -133,7 +133,6 @@ func TestSlowExamStorageAllowsDatabaseWorkAndRechecksState(t *testing.T) {
 				mustSucceed(t, NewService(db, base).Review(ctx, 2, saved.SubmissionID, true))
 				want = ErrConflict
 			case "reuse":
-				// Retire the very key the paused operation has already verified.
 				replacement := submission(t, db)
 				replacement.SubmissionID = saved.SubmissionID
 				replacement.Documents = [][]byte{[]byte("%PDF-1.7\nnew target\n%%EOF")}

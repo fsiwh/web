@@ -25,7 +25,6 @@ func TestDateInputValidation(t *testing.T) {
 		{"leap century", "29", "Februar", "2000", "2000-02-29", "", nil},
 		{"non-leap century", "29", "Feb.", "1900", "", invalidDate, []string{"day", "month", "year"}},
 		{"short month", "31", "4", "2026", "", invalidDate, []string{"day", "month", "year"}},
-		// Pacific/Apia skipped this day locally, but it was a valid UTC date.
 		{"date independent of local timezone", "30", "12", "2011", "2011-12-30", "", nil},
 		{"lowest positive year", "1", "1", "0001", "0001-01-01", "", nil},
 		{"highest four-digit year", "31", "12", "9999", "9999-12-31", "", nil},

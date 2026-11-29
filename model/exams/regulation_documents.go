@@ -17,8 +17,6 @@ import (
 	"github.com/fachschaftinformatik/web/storage"
 )
 
-// ImportRegulationDocuments installs reviewed downloads into the configured
-// object store. Existing snapshots are verified and preserved on repeat imports.
 func (s *Service) ImportRegulationDocuments(ctx context.Context, directory string) error {
 	provider, ok := s.storage.(writableStorage)
 	if !ok {

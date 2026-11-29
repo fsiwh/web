@@ -229,7 +229,6 @@ func TestPersistentMeetingReusesContentAndRetriesCleanup(t *testing.T) {
 	if err := s.Publish(p.ID, p.Owner); err != nil {
 		t.Fatal(err)
 	}
-	// Even an erroneous queue entry must never remove an active publication.
 	if _, err := s.db.Exec("INSERT INTO meeting_blob_cleanup(blob_key) SELECT blob_key FROM meeting_publications WHERE id=?", p.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +390,6 @@ func TestPersistentMeetingFailedUploadCleanupSurvivesRestart(t *testing.T) {
 func TestPersistentMeetingRestartAndOwnership(t *testing.T) {
 	s, _, reopen := persistentFixture(t)
 	p := meetingDraft("first")
-	// A caller cannot bypass the separate publication step.
 	p.Published = true
 	if err := s.Save(p); err != nil {
 		t.Fatal(err)

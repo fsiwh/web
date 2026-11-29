@@ -12,7 +12,6 @@ import (
 )
 
 func TestConnectionReplacementPreservesIntegrity(t *testing.T) {
-	// Caller-supplied DSN defaults must not weaken application invariants.
 	db, err := NewConnection(filepath.Join(t.TempDir(), "site.db") + "?_fk=off&_timeout=0&_sync=OFF")
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +83,6 @@ func TestConnectionCancellationReleasesPoolAndWriter(t *testing.T) {
 	if _, err := tx.Exec("INSERT INTO changes VALUES(1)"); err != nil {
 		t.Fatal(err)
 	}
-	// Both a pool waiter and an independent SQLite writer must obey deadlines.
 	waitCtx, stop := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	_, err = db.ExecContext(waitCtx, "SELECT 1")
 	stop()
@@ -99,8 +97,6 @@ func TestConnectionCancellationReleasesPoolAndWriter(t *testing.T) {
 		t.Fatalf("writer wait ignored cancellation: %v", err)
 	}
 	cancel()
-	// Request rollback; the next pool acquisition must also tolerate
-	// database/sql's asynchronous cancellation rollback still being in progress.
 	_ = tx.Rollback()
 	recovery, done := context.WithTimeout(context.Background(), 2*time.Second)
 	defer done()
@@ -145,7 +141,7 @@ func TestStaleSnapshotCannotOverwriteConcurrentWrite(t *testing.T) {
 	}
 	_, err = tx.Exec("UPDATE counter SET value=?", value+2)
 	var sqliteErr *sqlite.Error
-	if !errors.As(err, &sqliteErr) || sqliteErr.Code() != 517 { // SQLITE_BUSY_SNAPSHOT
+	if !errors.As(err, &sqliteErr) || sqliteErr.Code() != 517 {
 		t.Fatalf("stale transaction did not fail as a stale snapshot: %v", err)
 	}
 	tx.Rollback()

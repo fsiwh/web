@@ -183,7 +183,6 @@ func TestSMTPTransportPolicy(t *testing.T) {
 			var tlsConfig *tls.Config
 			if tc.untrusted {
 				fixture := httptest.NewTLSServer(nil)
-				// Use only its local test certificate, without installing trust.
 				tlsConfig = &tls.Config{Certificates: fixture.TLS.Certificates, MinVersion: tls.VersionTLS12}
 				fixture.Close()
 			}
@@ -211,7 +210,6 @@ func TestSMTPTransportPolicy(t *testing.T) {
 				after, _ := r.ReadString('\n')
 				observed <- result{hello, upgrade, after}
 			}()
-			// No auth: the transport policy must protect mail even without credentials.
 			err := sendMessage(remoteSMTPConn{client}, "relay.example.org", nil, "web@example.org", "alex@example.org", []byte("Example notification"))
 			client.Close()
 			if err == nil {

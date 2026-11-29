@@ -1,8 +1,5 @@
 package exams
 
-// This reviewed reference catalogue is intentionally independent of archive
-// years. A match needs the exact study program, degree and stored PO label.
-// Sources were checked against WHS pages and PDF contents on 2026-10-25.
 type RegulationDocument struct {
 	Title, URL, Date string
 }

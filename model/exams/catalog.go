@@ -37,11 +37,10 @@ func (e Exam) CanRevise(userID int64, role string) bool {
 }
 
 type Filter struct {
-	Query    string
-	Programs []string
-	Versions []string
-	Degrees  []string
-	// Legacy programme values encode qualifications, including their degree.
+	Query          string
+	Programs       []string
+	Versions       []string
+	Degrees        []string
 	legacyPrograms []string
 }
 
@@ -246,8 +245,6 @@ type Service struct {
 
 func NewService(db *sql.DB, storage Storage) *Service { return &Service{db: db, storage: storage} }
 
-// ProgramName separates degree labels used by the independent filter groups.
-// Unknown suffixes are retained rather than guessing a degree.
 func ProgramName(name string) (string, string) {
 	for _, suffix := range []struct{ value, degree string }{
 		{" (B. Sc.)", "Bachelor"}, {" (M. Sc.)", "Master"},
@@ -352,7 +349,6 @@ func parseDate(value string) (time.Time, error) {
 	return time.Time{}, errors.New("invalid exam date")
 }
 
-// Open retains the V1 key scheme and allows explicitly linked older revisions.
 func (s *Service) Open(ctx context.Context, userID int64, value string) (*storage.Object, error) {
 	ctx, cancel := context.WithTimeout(ctx, storageOperationTimeout)
 	defer cancel()
@@ -392,8 +388,6 @@ func (s *Service) open(ctx context.Context, userID int64, value string, retry bo
 	}
 	object, err := s.storage.GetObject(ctx, key)
 	if err != nil {
-		// Replacement/compaction can retire a key between metadata lookup and
-		// GET. Retry a fresh, authorized snapshot once; never mix its metadata.
 		if retry && errors.Is(err, storage.ErrNotFound) {
 			return s.open(ctx, userID, value, false)
 		}
@@ -411,8 +405,6 @@ func (s *Service) open(ctx context.Context, userID int64, value string, retry bo
 	if int64(len(contents)) != size || verify && fmt.Sprintf("%x", sha256.Sum256(contents)) != checksum {
 		return nil, fmt.Errorf("%w: stored checksum or size differs", ErrStorage)
 	}
-	// Authorization may have been revoked during a slow download. The storage
-	// body is already buffered, so this check holds no transaction across I/O.
 	role, err = accountRole(ctx, s.db, userID)
 	if err != nil {
 		return nil, err

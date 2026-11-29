@@ -12,8 +12,6 @@ import (
 	"github.com/fachschaftinformatik/web/internal/publicid"
 )
 
-// CatalogPage selects matching module groups in SQL before loading their exams.
-// Keeping a module's exam documents together preserves the catalog's grouping.
 func (s *Service) CatalogPage(ctx context.Context, f Filter, page, size int) (Catalog, int, error) {
 	return s.catalogPage(ctx, f, page, size, "")
 }
@@ -89,7 +87,6 @@ func (s *Service) catalogPage(ctx context.Context, f Filter, page, size int, mod
 	if err != nil {
 		return result, 0, err
 	}
-	// Normalize legacy degree suffixes using the same rules as ProgramName.
 	rawProgram := `COALESCE(sp.name,p.name)`
 	programExpr := rawProgram
 	degreeExpr := `COALESCE(pq.degree,'')`

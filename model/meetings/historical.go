@@ -13,8 +13,6 @@ type historicalQuerier interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-// historicalFiles builds the immutable lookup once at store initialization.
-// Only filenames are read; resolving a document never scans stored PDF bytes.
 func historicalFiles(ctx context.Context, db *sql.DB) (map[string]string, error) {
 	rows, err := db.QueryContext(ctx, "SELECT file FROM historical_meeting_documents ORDER BY file")
 	if err != nil {
@@ -44,8 +42,6 @@ func historicalFiles(ctx context.Context, db *sql.DB) (map[string]string, error)
 	return files, nil
 }
 
-// HistoricalDocumentByID resolves canonical public IDs to the original object.
-// Unknown IDs return sql.ErrNoRows, just like an unknown historical filename.
 func (s *Store) HistoricalDocumentByID(ctx context.Context, id string) (*storage.Object, error) {
 	filename, exists := s.historicalFiles[id]
 	if !exists {

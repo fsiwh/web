@@ -5,7 +5,6 @@ import (
 	"fmt"
 )
 
-// NewObjectToken's randomness is independent of SQLite and its restore point.
 func NewObjectToken() string { return rand.Text() }
 
 func ValidObjectToken(value string) bool {
@@ -32,7 +31,6 @@ func MediaPreviewKey(mediaID string, size int) string {
 	return fmt.Sprintf("media/%s/p/%d.jpg", mediaID, size)
 }
 
-// ExamSourceKey retains existing exam object keys across URL and model renames.
 func ExamSourceKey(documentID string) string {
 	return fmt.Sprintf("archive/%s/source.pdf", documentID)
 }

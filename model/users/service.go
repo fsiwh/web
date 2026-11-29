@@ -90,7 +90,6 @@ func (s *Service) CreateLoginSession(ctx context.Context, userID int64, remember
 		if err := s.db.QueryRowContext(ctx, "SELECT role FROM users WHERE id=? AND deleted_at IS NULL", userID).Scan(&role); err != nil {
 			return nil, err
 		}
-		// A persistent ordinary login must never retain administrative authority.
 		remember = remember && role == "user"
 		if remember {
 			expires = time.Now().UTC().Add(14 * 24 * time.Hour)
@@ -163,7 +162,6 @@ func (s *Service) Login(ctx context.Context, email, password string) (int64, err
 	}
 	user, err := s.queries.GetUserByEmail(ctx, strings.ToLower(strings.TrimSpace(email)))
 	if errors.Is(err, sql.ErrNoRows) {
-		// Match the password-work factor without exposing whether the user exists.
 		VerifyPassword("$argon2id$v=19$m=65536,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", password)
 		accountEvent(ctx, "account.login", "account_not_found", 0, email)
 		return 0, ErrCredentials
@@ -236,8 +234,6 @@ func (s *Service) Programs(ctx context.Context) ([]Program, error) {
 	return result, rows.Err()
 }
 
-// RegistrationQualification resolves separate study-program and degree choices
-// to the preserved program key used by accounts and exam preferences.
 func (s *Service) RegistrationQualification(ctx context.Context, programID, degree string) (*int64, error) {
 	if programID == "" && degree == "" {
 		return nil, nil
@@ -426,8 +422,6 @@ func (s *Service) ConsumeToken(ctx context.Context, value, kind, password string
 	}
 	var hash string
 	if kind == "reset" {
-		// Reject invalid or expired links before doing memory-hard password work.
-		// The transactional DELETE below still decides single-use consumption.
 		var valid bool
 		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM user_tokens t JOIN users u ON u.id=t.user_id WHERE t.id=? AND t.kind='reset' AND t.expires_at>? AND u.deleted_at IS NULL)`, digest(value), datetime.FormatUTC(time.Now())).Scan(&valid); err != nil {
 			return err
@@ -453,9 +447,6 @@ func (s *Service) ConsumeToken(ctx context.Context, value, kind, password string
 	defer tx.Rollback()
 	var userID int64
 	var replacement, previous string
-	// Verification reads pending identity changes before consuming the token.
-	// Take the writer lock first so concurrent consumers cannot upgrade a stale
-	// WAL snapshot; the loser must see an already consumed link, not a DB error.
 	if _, err := tx.ExecContext(ctx, "UPDATE user_tokens SET id=id WHERE id=?", digest(value)); err != nil {
 		return err
 	}
@@ -464,8 +455,6 @@ func (s *Service) ConsumeToken(ctx context.Context, value, kind, password string
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		// A pending change whose original account identity no longer matches
-		// must not fall back to ordinary registration verification.
 		var pending bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM account_email_changes WHERE token_id=?)`, digest(value)).Scan(&pending); err != nil {
 			return err
@@ -543,7 +532,6 @@ type Mailer interface {
 	SendAccountChangedEmail(to, name, kind string) error
 }
 
-// DeliverMail retains failed messages for a later retry.
 func (s *Service) DeliverMail(ctx context.Context, mailer Mailer) error {
 	if err := s.PurgeExpired(ctx); err != nil {
 		return err

@@ -22,8 +22,6 @@ type textBlock struct {
 
 var publicURL = regexp.MustCompile(`https?://[^\s<>"']+`)
 
-// rawPostText preserves literal text, paragraphs, lists and quotes.
-// Only explicit HTTP(S) URLs become links; source HTML is never trusted.
 func rawPostText(source string) []textBlock {
 	var blocks []textBlock
 	for _, line := range strings.Split(strings.ReplaceAll(source, "\r\n", "\n"), "\n") {

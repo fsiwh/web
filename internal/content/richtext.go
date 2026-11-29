@@ -22,15 +22,12 @@ var richPolicy = func() *bluemonday.Policy {
 	return p
 }()
 
-// SanitizeRichText is the only boundary for user-authored rich HTML.
 func SanitizeRichText(source string) string { return richPolicy.Sanitize(source) }
 
-// RichTextPlain produces an editable plain-text fallback and validation text.
 func RichTextPlain(source string) string {
 	return richTextPlain(source, true)
 }
 
-// RichTextVisible excludes link destinations when checking visible text length.
 func RichTextVisible(source string) string { return richTextPlain(source, false) }
 
 func richTextPlain(source string, includeLinks bool) string {
@@ -76,14 +73,10 @@ func richTextPlain(source string, includeLinks bool) string {
 	}
 }
 
-// PlainRichText treats literal HTML as text when enhancing a plain textarea.
 func PlainRichText(source string) string {
 	return "<p>" + strings.ReplaceAll(html.EscapeString(strings.ReplaceAll(source, "\r\n", "\n")), "\n", "<br>") + "</p>"
 }
 
-// MarkdownRichText renders text-based event descriptions without changing their
-// original source. Raw HTML is disabled; generated HTML uses the same allowlist
-// as descriptions authored in the rich-text editor.
 func MarkdownRichText(source string) string {
 	var out bytes.Buffer
 	input := []byte(source)

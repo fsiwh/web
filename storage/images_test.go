@@ -18,7 +18,7 @@ func TestImagePreviewContract(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		src  image.Point
-		want image.Point // dimensions of the 200px preview
+		want image.Point
 	}{
 		{"Landscape", image.Pt(420, 210), image.Pt(200, 100)},
 		{"Portrait", image.Pt(210, 420), image.Pt(100, 200)},

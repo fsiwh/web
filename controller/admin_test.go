@@ -224,7 +224,6 @@ func TestPublicationReviewAndVisibility(t *testing.T) {
 	if status, body, headers := other.get(document); status != 200 || body != string(pdf) || headers.Get("Content-Type") != "application/pdf" {
 		t.Fatal("published PDF unavailable after login")
 	}
-	// Repeated publish is idempotent rather than adding another document.
 	_, body, _ = other.get("/meetings?year=2027")
 	count := strings.Count(body, document)
 	b.post(review, url.Values{"csrf": {b.csrf}})

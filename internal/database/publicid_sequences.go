@@ -26,8 +26,6 @@ func createPublicIDSequences(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	for _, entry := range publicIDTables {
-		// AFTER INSERT fires for REPLACE but not for ON CONFLICT DO UPDATE.
-		// Checking after the insert also handles implicit INTEGER rowid values.
 		statement := `CREATE TRIGGER ` + quoteIdentifier("trg_public_ids_no_reuse_"+entry.table) + ` AFTER INSERT ON ` + quoteIdentifier(entry.table) + ` WHEN EXISTS(SELECT 1 FROM public_ids WHERE namespace='` + entry.namespace + `' AND record_id=CAST(NEW.` + quoteIdentifier(entry.key) + ` AS TEXT)) BEGIN SELECT RAISE(ABORT,'resource record identity is permanently reserved'); END`
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return err
@@ -39,8 +37,6 @@ func createPublicIDSequences(ctx context.Context, tx *sql.Tx) error {
 		if !integerKey {
 			continue
 		}
-		// Include retired reservations as well as live rows: migration 17 may
-		// already have run, and its highest resource may since have been deleted.
 		statement = `INSERT INTO public_id_sequences(namespace,last_id) SELECT ?,max(0,COALESCE((SELECT max(` + quoteIdentifier(entry.key) + `) FROM ` + quoteIdentifier(entry.table) + `),0),COALESCE((SELECT max(CAST(record_id AS INTEGER)) FROM public_ids WHERE namespace=?),0))`
 		if _, err := tx.ExecContext(ctx, statement, entry.namespace, entry.namespace); err != nil {
 			return err

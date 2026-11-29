@@ -27,7 +27,6 @@ type Group struct {
 	Sections  []TeamSection
 }
 
-// SharedEmail avoids repeating a role's shared address for each member.
 func (s TeamSection) SharedEmail() string {
 	if len(s.Members) < 2 || s.Members[0].Email == "" {
 		return ""
@@ -59,7 +58,6 @@ type MemberRole struct {
 	Organization            string
 }
 
-// Store shares public profiles and assignments between public and admin views.
 type Store struct {
 	db      *sql.DB
 	mu      sync.RWMutex
@@ -134,7 +132,6 @@ func (s *Store) SaveMember(p Member) map[string]string {
 		if s.members[i].ID == p.ID {
 			old := s.members[i]
 			p.PublicID = old.PublicID
-			// Account linkage is not editable through public profile fields.
 			p.UserID, p.UserPublicID, p.AccountEmail, p.Confirmed = old.UserID, old.UserPublicID, old.AccountEmail, old.Confirmed
 			if old.UserID != 0 {
 				if err := s.saveLinked(context.Background(), p); err != nil {

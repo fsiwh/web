@@ -39,7 +39,6 @@ func (r *Renderer) Render(w io.Writer, page string, fragment bool, data Page) er
 	return r.RenderPage(w, page, data)
 }
 
-// RenderPage always renders a complete document using a feature-specific body.
 func (r *Renderer) RenderPage(w io.Writer, page string, data Page) error {
 	t, ok := r.pages[page]
 	if !ok {
@@ -49,8 +48,6 @@ func (r *Renderer) RenderPage(w io.Writer, page string, data Page) error {
 	return t.ExecuteTemplate(w, "layout", data.document(content))
 }
 
-// RenderFragment accepts only deliberately exposed targets. Shared helpers and
-// arbitrary named templates are not public fragment entry points.
 func (r *Renderer) RenderFragment(w io.Writer, page, target string, data Page) error {
 	t, ok := r.pages[page]
 	if !ok {

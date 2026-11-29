@@ -86,8 +86,6 @@ func (s *Service) Lookup(ctx context.Context, event string) (Event, error) {
 	return e, err
 }
 
-// ForPost resolves a calendar event through its actual linked post, not by
-// assuming that the two independently addressable records have equal IDs.
 func (s *Service) ForPost(ctx context.Context, post string) (Event, error) {
 	internal, err := resolve(ctx, s.db, "posts", post)
 	if err != nil {
@@ -189,8 +187,6 @@ func (s *Service) Save(ctx context.Context, user int64, event string, d Draft, r
 	if err != nil {
 		return "", err
 	}
-	// Stage the cover before taking a writer lock, then revalidate both account
-	// access and the previous cover key. Retired keys must never be resurrected.
 	tx, err = s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
@@ -247,8 +243,6 @@ func (s *Service) Save(ctx context.Context, user int64, event string, d Draft, r
 	return ref, nil
 }
 
-// FindPage returns upcoming events first, then history, with stable tie-breaks.
-// The home page requests only upcoming records with a smaller limit.
 func (s *Service) FindPage(ctx context.Context, now time.Time, page, size int, upcomingOnly bool) ([]Event, int, error) {
 	now = now.In(datetime.Berlin)
 	today := now.Format("2006-01-02")
@@ -294,7 +288,6 @@ func (s *Service) FindPage(ctx context.Context, now time.Time, page, size int, u
 	return result, total, nil
 }
 
-// Group classifies and orders events for the calendar and upcoming lists.
 func Group(records []Event, now time.Time) (upcoming, past []Event) {
 	now = now.In(datetime.Berlin)
 	for _, event := range records {

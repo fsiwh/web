@@ -64,14 +64,12 @@ func TestOnePDFMultipleAssignmentsAndSharedObjectPrivacy(t *testing.T) {
 	if !ok || copies != 1 {
 		t.Fatalf("want one PDF across placements, got %d", copies)
 	}
-	// Replacing another owner's draft cannot remove the shared approved object.
 	input.SubmissionID = other.SubmissionID
 	input.Documents = [][]byte{[]byte("%PDF-1.7\nreplacement\n%%EOF")}
 	saveDraft(t, ctx, s, 3, input)
 	if got := downloadedExam(t, s, 3, saved.IDs[0]); got != string(pdf) {
 		t.Fatal("draft replacement damaged a shared public PDF")
 	}
-	// Invalid PO combinations must fail before touching blob storage.
 	before := storage.calls
 	input.SubmissionID = ""
 	input.Assignments = []Assignment{{ModuleID: testPublicID(t, db, "modules", "11"), Version: "2016"}}

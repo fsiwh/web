@@ -25,7 +25,6 @@ func TestSubmissionMailOptInAndRetry(t *testing.T) {
 	}
 	expectError(t, "ordinary account subscribed to private submissions", ErrForbidden, s.SaveSubmissionMailPreference(ctx, 3, true))
 	mustSucceed(t, s.SaveSubmissionMailPreference(ctx, 2, true))
-	// Even a stale subscription cannot bypass reviewer authorization.
 	execFixture(t, db, `INSERT INTO submission_mail_subscriptions(user_id) VALUES(3)`)
 	draft := saveDraft(t, ctx, s, 1, submission(t, db))
 	mailer := &submissionMailRecorder{}

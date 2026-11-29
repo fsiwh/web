@@ -19,7 +19,6 @@ func unifyUsers(ctx context.Context, tx *sql.Tx) error {
 	if collisions != 0 {
 		return fmt.Errorf("unify users: resolve %d case-insensitive account email collisions before migrating", collisions)
 	}
-	// Copy profiles before dropping their tables. Account identity wins for linked users.
 	rows, err := tx.QueryContext(ctx, `SELECT id,name,email,user_id,public_name FROM people ORDER BY position,id`)
 	if err != nil {
 		return err

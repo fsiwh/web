@@ -10,8 +10,6 @@ import (
 	"github.com/fachschaftinformatik/web/internal/publicid"
 )
 
-// CreateUserTx allocates an internal key that cannot reuse a retired account's
-// identity. The account and its permanent public ID share the caller's transaction.
 func CreateUserTx(ctx context.Context, tx *sql.Tx, params database.CreateUserParams) (database.User, error) {
 	userID, err := publicid.NextInteger(ctx, tx, "users")
 	if err != nil {

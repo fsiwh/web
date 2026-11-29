@@ -47,8 +47,7 @@ func (s *Service) ChangeName(ctx context.Context, userID int64, name string) err
 	return nil
 }
 
-// Recheck the credential inside the write transaction as well, so a concurrent
-// password reset cannot authorize a change using an obsolete password.
+// Recheck under the write transaction so a racing reset invalidates the old password.
 func (s *Service) preferenceCredential(ctx context.Context, userID int64, password string) (string, error) {
 	var hash string
 	if err := s.db.QueryRowContext(ctx, `SELECT password FROM users WHERE id=? AND active=1 AND verified=1 AND deleted_at IS NULL`, userID).Scan(&hash); err != nil {
@@ -61,8 +60,6 @@ func (s *Service) preferenceCredential(ctx context.Context, userID int64, passwo
 	return hash, nil
 }
 
-// RequestEmailChange leaves the login address untouched until the new mailbox
-// confirms the link. Requesting again replaces the previous token and outbox mail.
 func (s *Service) RequestEmailChange(ctx context.Context, userID int64, email, password string) error {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if message := s.EmailError(email); message != "" {
@@ -93,8 +90,6 @@ func (s *Service) RequestEmailChange(ctx context.Context, userID int64, email, p
 	if taken {
 		return ErrEmailExists
 	}
-	// Delete before queueToken updates the token primary key referenced by the
-	// pending change. Both operations are rolled back if queuing fails.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM account_email_changes WHERE user_id=?`, userID); err != nil {
 		return err
 	}

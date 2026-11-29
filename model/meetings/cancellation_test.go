@@ -13,8 +13,6 @@ import (
 	"github.com/fachschaftinformatik/web/storage"
 )
 
-// Model a provider that stalls until its caller cancels, including after a
-// partial upload and while reading a response body rather than just headers.
 type stalledMeetingBlobs struct {
 	*meetingBlobs
 	stage   string
@@ -47,7 +45,6 @@ func (b *stalledMeetingBlobs) Delete(ctx context.Context, key string) error {
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	// Compensation for a cancelled upload must use its own live context.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -118,7 +115,6 @@ func TestMeetingCancellationRollsBackAndReleasesDatabase(t *testing.T) {
 			case <-time.After(2 * time.Second):
 				t.Fatal("operation did not reach storage")
 			}
-			// External I/O must not retain even the single-slot runtime SQL pool.
 			probe, stop := context.WithTimeout(context.Background(), time.Second)
 			_, probeErr := db.ExecContext(probe, "UPDATE users SET name=name WHERE id=42")
 			stop()
@@ -137,7 +133,6 @@ func TestMeetingCancellationRollsBackAndReleasesDatabase(t *testing.T) {
 			b.stage = ""
 			recovery, done := context.WithTimeout(context.Background(), 2*time.Second)
 			defer done()
-			// A new operation must acquire the one-slot pool and SQLite writer lock.
 			got, ok, err := s.GetContext(recovery, p.ID)
 			if err != nil || !ok || !bytes.Equal(got.Data, p.Data) || got.Published {
 				t.Fatal("cancelled operation changed draft or leaked lock", got, err)

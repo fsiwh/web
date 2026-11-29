@@ -23,12 +23,8 @@ func NewService(db *sql.DB, objects storage.Provider) *Service {
 var ErrNotFound = errors.New("Das Bild wurde nicht gefunden.")
 var ErrStorage = errors.New("Der Bildspeicher ist nicht erreichbar.")
 
-// Only passive raster formats are public media images. In particular this
-// excludes uploaded SVG/HTML and never exposes avatars or arbitrary bucket keys.
 const imageTypes = `('image/jpeg','image/png','image/gif','image/webp','image/bmp')`
 
-// Catalog uses one snapshot for albums and their complete image lists. The
-// historical newest-first order is made deterministic with the stable IDs.
 func (s *Service) Catalog(ctx context.Context) ([]Album, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.title,COALESCE(e.cover_path,''),m.id,COALESCE(m.title,''),COALESCE(m.description,'')
 FROM events e LEFT JOIN media m ON m.event_id=e.id AND m.deleted_at IS NULL AND m.mime_type IN `+imageTypes+`
@@ -78,8 +74,6 @@ ORDER BY e.created_at DESC,e.id DESC,m.created_at DESC,m.id DESC`)
 	return albums, nil
 }
 
-// Covers are resolved through their public album, never through a caller-supplied
-// storage key. Only raster previews are exposed, including for legacy covers.
 func (s *Service) OpenCover(ctx context.Context, value, size string) (*storage.Object, error) {
 	id, err := resolve(ctx, s.db, "albums", value)
 	if err != nil {
@@ -118,8 +112,6 @@ func (s *Service) OpenCover(ctx context.Context, value, size string) (*storage.O
 	return object, nil
 }
 
-// Open resolves a database image before constructing its V1 object key. The
-// source size is checked against the catalog, and preview MIME is always JPEG.
 func (s *Service) Open(ctx context.Context, value, size string) (*storage.Object, error) {
 	id, err := resolve(ctx, s.db, "media", value)
 	if err != nil {
@@ -138,7 +130,6 @@ WHERE m.id=? AND m.deleted_at IS NULL AND e.deleted_at IS NULL AND m.mime_type I
 	}
 	token, ok := sourceToken(source, "media/", "/source")
 	if !ok {
-		// Legacy access_key values were unrelated to the V1 object layout.
 		token, source = id, storage.MediaSourceKey(id)
 	}
 	key := source
@@ -162,8 +153,6 @@ WHERE m.id=? AND m.deleted_at IS NULL AND e.deleted_at IS NULL AND m.mime_type I
 		object.Close()
 		return nil, fmt.Errorf("%w: invalid stored size for media %s", ErrStorage, value)
 	}
-	// Disk objects named 'source' do not carry a MIME extension. Use the
-	// allowlisted database MIME rather than trusting bucket metadata.
 	object.Info.ContentType = mimeType
 	if size != "original" {
 		object.Info.ContentType = "image/jpeg"

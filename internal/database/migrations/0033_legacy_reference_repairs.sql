@@ -1,7 +1,4 @@
 -- +goose Up
--- Preserve the original data before repairing legacy references created while
--- foreign-key enforcement was absent. Never invent accounts for orphan mail or
--- assign an existing account to an unrelated study program.
 CREATE TABLE legacy_reference_repairs (
     source_table TEXT NOT NULL CHECK(source_table IN ('users','notifications')),
     record_id INTEGER NOT NULL,
@@ -49,5 +46,3 @@ DELETE FROM notifications
 WHERE NOT EXISTS(SELECT 1 FROM users u WHERE u.id=notifications.user_id);
 
 -- +goose Down
--- Restoring known invalid foreign keys would undermine runtime enforcement.
--- Keep the preserved originals available for explicit administrative recovery.

@@ -1,7 +1,5 @@
 package view
 
-// LandingContent is the homepage body contract. Shared document and session
-// details remain with the layout; components receive only their own data.
 type LandingContent struct {
 	Organization               Organization
 	ChairEmail, PublicityEmail string

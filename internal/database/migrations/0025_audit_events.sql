@@ -12,8 +12,6 @@ CREATE TABLE audit_events (
     details TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(details))
 ) STRICT;
 
--- Account identifiers intentionally have no foreign keys: deleting an account
--- must not delete its history or prevent retaining that history.
 CREATE INDEX idx_audit_events_user ON audit_events(user_id, occurred_at);
 CREATE INDEX idx_audit_events_actor ON audit_events(actor_user_id, occurred_at);
 CREATE INDEX idx_audit_events_event ON audit_events(event, occurred_at);

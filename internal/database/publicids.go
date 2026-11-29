@@ -86,6 +86,5 @@ func createPublicIDs(ctx context.Context, tx *sql.Tx) error {
 }
 
 func publicIDsMigration() *goose.Migration {
-	// No down migration: rolling back must not release public ID reservations.
 	return goose.NewGoMigration(17, &goose.GoFunc{RunTx: createPublicIDs}, nil)
 }

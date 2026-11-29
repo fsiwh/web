@@ -31,7 +31,6 @@ func TestS3DraftAuthorizationBeforeObjectAccess(t *testing.T) {
 			}
 			w.Header().Set("ETag", `"pdf"`)
 		case "GET":
-			// The HTTP handler fixes the MIME type independently of S3 metadata.
 			w.Header().Set("Content-Type", "text/html")
 			if corrupt.Load() {
 				io.WriteString(w, strings.Replace(pdf, "first", "wrong", 1))

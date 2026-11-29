@@ -1,5 +1,4 @@
 -- +goose Up
--- Migrate opens a dedicated connection with foreign keys disabled for table rebuilds.
 CREATE TABLE users_unrestricted (
     id                 INTEGER PRIMARY KEY,
     email              TEXT NOT NULL UNIQUE,
@@ -48,6 +47,5 @@ CREATE TABLE historical_meeting_documents (
 ) STRICT;
 
 -- +goose Down
--- Do not reintroduce a restriction that could invalidate existing accounts.
 DROP TABLE historical_meeting_documents;
 DROP TABLE organization;

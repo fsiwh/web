@@ -1,4 +1,3 @@
-// Package testobjects provides an in-memory object fixture for model and HTTP tests.
 package testobjects
 
 import (

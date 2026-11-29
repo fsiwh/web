@@ -1,4 +1,3 @@
-// Package organization reads the site's editable identity and contact data.
 package organization
 
 import (
@@ -106,12 +105,10 @@ func clone(d Details) Details {
 
 func (s *Store) Current() Details { s.mu.RLock(); defer s.mu.RUnlock(); return clone(s.details) }
 
-// Read includes revision updates made by changes to linked legal contacts.
 func (s *Store) Read(ctx context.Context) (Details, error) { return Load(ctx, s.db) }
 
 var ErrForbidden = errors.New("insufficient permission for these organization settings")
 
-// Save authorizes and commits the complete record before publishing a new snapshot.
 func (s *Store) Save(ctx context.Context, user int64, d Details) (map[string]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -126,8 +123,6 @@ func (s *Store) Save(ctx context.Context, user int64, d Details) (map[string]str
 	} else if err != nil {
 		return nil, err
 	}
-	// The revision date is derived from changes to the information used by
-	// legal pages, never from a submitted date or an unchanged form save.
 	var rawBefore string
 	if err := tx.QueryRowContext(ctx, "SELECT data FROM organization WHERE id=1").Scan(&rawBefore); err != nil {
 		return nil, err
@@ -137,8 +132,6 @@ func (s *Store) Save(ctx context.Context, user int64, d Details) (map[string]str
 		return nil, err
 	}
 	if role == "editor" {
-		// Only editorial fields may differ, even when the service is called
-		// directly or an old form submits a stale complete record.
 		protected := d
 		protected.City, protected.Street, protected.PostalCode, protected.Country, protected.Office = before.City, before.Street, before.PostalCode, before.Country, before.Office
 		protected.ContactEmail, protected.ChairRole, protected.PublicityRole = before.ContactEmail, before.ChairRole, before.PublicityRole

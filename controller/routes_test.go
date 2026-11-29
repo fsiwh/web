@@ -27,7 +27,6 @@ func routePublicID(t *testing.T, db *sql.DB, namespace, id string) string {
 
 func TestRetiredSensitiveRoutesReturnNotFound(t *testing.T) {
 	c, _ := testApplication(t)
-	// Keep representative former download, mutation, and token endpoints.
 	for _, path := range []string{
 		"/api/v1/archive/1/file", "/archive/requests/1/review", "/reset",
 	} {

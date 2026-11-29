@@ -15,8 +15,6 @@ import (
 	"github.com/fachschaftinformatik/web/internal/urls"
 )
 
-// Invite uses the caller's transaction so assignments and queued mail commit
-// together. Existing passwords, verification and activation are preserved.
 func (s *Service) Invite(ctx context.Context, tx *sql.Tx, name, email string) (database.User, error) {
 	return s.InviteAccess(ctx, tx, name, email, "editor")
 }
@@ -132,8 +130,6 @@ func (s *Service) AcceptInvitation(ctx context.Context, value, password string) 
 	return nil
 }
 
-// ResendConfirmation replaces the outstanding link without changing the account.
-// Invited accounts complete password setup; self-registered accounts verify email.
 func (s *Service) ResendConfirmation(ctx context.Context, userID int64) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

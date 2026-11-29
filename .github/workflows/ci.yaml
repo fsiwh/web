@@ -43,7 +43,6 @@ jobs:
       - if: github.event_name == 'pull_request'
         id: detect
         run: |
-          # HEAD is the PR merge commit; its first parent is the base commit.
           changed() {
             local output=$1 files
             shift
@@ -251,7 +250,6 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/release"
           nix build .#image --out-link "$RUNNER_TEMP/image"
-          # Preserve Docker healthcheck metadata in the OCI layout.
           nix shell --inputs-from . nixpkgs#skopeo -c skopeo --insecure-policy copy --format v2s2 \
             "docker-archive:$RUNNER_TEMP/image" "oci:$RUNNER_TEMP/release/image:web"
           nix shell --inputs-from . nixpkgs#skopeo -c skopeo inspect \

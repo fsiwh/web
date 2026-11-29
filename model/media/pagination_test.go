@@ -9,8 +9,6 @@ import (
 func TestAlbumVisibilityCountsOnlyPublicPhotosBeforePagination(t *testing.T) {
 	s, db := mediaService(t)
 	ctx := context.Background()
-	// The fixture has one three-photo album, a single photo plus deleted/unsafe
-	// images, an empty album and a deleted album.
 	albums, total, err := s.AlbumPage(ctx, 1, 1)
 	if err != nil || total != 2 || len(albums) != 1 || albums[0].ID != reference(t, db, "albums", "20") || albums[0].OriginalCount != 1 || len(albums[0].Images) != 0 {
 		t.Fatalf("summaries: %+v %d %v", albums, total, err)
@@ -64,7 +62,6 @@ func TestItemAlbumResolvesIdentityAndCurrentPublicVisibility(t *testing.T) {
 			t.Fatalf("item %s: album %q, %v", item, album, err)
 		}
 	}
-	// Deleted items, deleted albums, unsafe formats and noncanonical identities stay hidden.
 	for _, item := range []string{"100", "103", "104", "105", "106", "999", "0100", "+100", "0", "-1", "", "100/400", "9223372036854775808"} {
 		if item == "103" || item == "104" || item == "105" || item == "106" {
 			item = reference(t, db, "media", item)
@@ -81,8 +78,6 @@ func TestItemAlbumResolvesIdentityAndCurrentPublicVisibility(t *testing.T) {
 	if album, err := s.ItemAlbum(ctx, reference(t, db, "media", "102")); err != nil || album != reference(t, db, "albums", "20") {
 		t.Fatalf("newly visible item: album %q, %v", album, err)
 	}
-	// The owner comes from the item itself. Moving it never retains a stale
-	// caller-selected album. Smaller albums remain public too.
 	if _, err := db.Exec(`UPDATE media SET event_id=20 WHERE id=100`); err != nil {
 		t.Fatal(err)
 	}

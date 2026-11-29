@@ -1,5 +1,4 @@
 -- +goose Up
--- Replace the column to change its SQLite default while retaining selections.
 DROP INDEX media_gallery_photos;
 ALTER TABLE media ADD COLUMN gallery_selection INTEGER NOT NULL DEFAULT 0 CHECK (gallery_selection IN (0,1));
 UPDATE media SET gallery_selection=gallery_visible;

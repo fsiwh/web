@@ -114,8 +114,6 @@ func TestOpaquePublicIDContract(t *testing.T) {
 	})
 }
 
-// The migration package separately verifies schema and trigger behavior. Keep
-// this fixture local so the allocator's collision source can be deterministic.
 func openDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite", ":memory:")

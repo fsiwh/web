@@ -2,8 +2,6 @@ package media
 
 import "context"
 
-// Carousel returns one slide per explicitly selected photograph. Public albums
-// and their contents remain independent of this homepage-only selection.
 func (s *Service) Carousel(ctx context.Context) ([]Album, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT CAST(e.id AS TEXT),e.title,CAST(m.id AS TEXT),COALESCE(m.title,''),COALESCE(m.description,'')
 FROM media m JOIN events e ON e.id=m.event_id

@@ -20,8 +20,6 @@ type ModulePage struct {
 	Total, Pages int
 }
 
-// ModuleCatalog includes modules without documents and does not load exam files
-// or submissions. Each study-program association remains a separate module.
 func (s *Service) ModuleCatalog(ctx context.Context) (Catalog, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {

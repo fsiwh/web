@@ -1,4 +1,3 @@
-// Package publicid assigns stable, opaque public identifiers to database records.
 package publicid
 
 import (
@@ -23,16 +22,13 @@ var ErrRetired = errors.New("public ID record has been retired")
 
 var ErrIntegerExhausted = errors.New("public ID integer sequence exhausted")
 
-// NextInteger reserves a monotonically increasing internal key. Allocate, insert
-// the resource with this explicit key, and Ensure its public ID in the same tx.
-// Only INTEGER resource namespaces have sequences; others return sql.ErrNoRows.
+// Allocate, insert, and assign the public ID in one transaction.
 func NextInteger(ctx context.Context, tx *sql.Tx, namespace string) (int64, error) {
 	var id int64
 	err := tx.QueryRowContext(ctx, `UPDATE public_id_sequences SET last_id=last_id+1 WHERE namespace=? AND last_id<9223372036854775807 RETURNING last_id`, namespace).Scan(&id)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return id, err
 	}
-	// A missing RETURNING row means either an unknown namespace or exhaustion.
 	err = tx.QueryRowContext(ctx, `SELECT last_id FROM public_id_sequences WHERE namespace=?`, namespace).Scan(&id)
 	if err != nil {
 		return 0, err
@@ -40,7 +36,6 @@ func NextInteger(ctx context.Context, tx *sql.Tx, namespace string) (int64, erro
 	return 0, ErrIntegerExhausted
 }
 
-// New returns the canonical unpadded URL-safe encoding of 64 random bits.
 func New() string {
 	var raw [8]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -57,7 +52,6 @@ func Valid(value string) bool {
 	return err == nil && len(raw) == 8 && base64.RawURLEncoding.EncodeToString(raw) == value
 }
 
-// Ensure allocates once. Call it in the same transaction that creates the record.
 func Ensure(ctx context.Context, db DB, namespace, recordID string) (string, error) {
 	return ensure(ctx, db, namespace, recordID, New)
 }
@@ -95,7 +89,6 @@ func ensure(ctx context.Context, db DB, namespace, recordID string, generate fun
 	return "", errors.New("public ID allocation exhausted collision retries")
 }
 
-// Resolve accepts canonical public IDs only; retired IDs are never resolved.
 func Resolve(ctx context.Context, db Querier, namespace, value string) (string, error) {
 	if !Valid(value) {
 		return "", sql.ErrNoRows
@@ -105,7 +98,6 @@ func Resolve(ctx context.Context, db Querier, namespace, value string) (string, 
 	return recordID, err
 }
 
-// Lookup never allocates an ID as a side effect of rendering or reading a record.
 func Lookup(ctx context.Context, db Querier, namespace, recordID string) (string, error) {
 	var value string
 	err := db.QueryRowContext(ctx, `SELECT public_id FROM public_ids WHERE namespace=? AND record_id=? AND retired=0`, namespace, recordID).Scan(&value)

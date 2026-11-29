@@ -7,7 +7,7 @@ import (
 
 func TestBerlinWallClockConversion(t *testing.T) {
 	for _, tc := range []struct {
-		name, wallClock, utc string // An empty utc means the value must be rejected.
+		name, wallClock, utc string
 	}{
 		{"winter standard time", "2026-01-14T18:05", "2026-01-14T17:05:00Z"},
 		{"summer daylight time", "2026-07-14T18:05", "2026-07-14T16:05:00Z"},

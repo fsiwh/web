@@ -89,8 +89,6 @@ type prepared struct {
 	baseID                         int64
 }
 
-// prepare rechecks account policy and revision ownership inside the write
-// transaction as well as before contacting object storage.
 func prepare(ctx context.Context, db database.DBTX, userID int64, submission SubmissionDraft) (prepared, error) {
 	var role string
 	err := db.QueryRowContext(ctx, `SELECT role FROM users WHERE id=? AND active=1 AND verified=1 AND deleted_at IS NULL`, userID).Scan(&role)
@@ -179,7 +177,6 @@ func prepare(ctx context.Context, db database.DBTX, userID int64, submission Sub
 	return result, nil
 }
 
-// SaveDraft stores uploads without changing publicly available exam documents.
 func (s *Service) SaveDraft(ctx context.Context, userID int64, submission SubmissionDraft) (result UploadResult, err error) {
 	ctx, cancel := context.WithTimeout(ctx, storageOperationTimeout)
 	defer cancel()

@@ -11,8 +11,6 @@ import (
 	"github.com/fachschaftinformatik/web/internal/publicid"
 )
 
-// Assignment is one valid combination, rather than independent sets whose
-// Cartesian product might invent study regulations that do not exist.
 type Assignment struct {
 	ModuleID  string
 	ProgramID string
@@ -24,7 +22,6 @@ type Assignment struct {
 
 func (a Assignment) Key() string { return a.ModuleID + "|" + a.Version }
 
-// Scope describes the qualifications represented by these assignments.
 func Scope(assignments []Assignment) Filter {
 	var scope Filter
 	add := func(values []string, value string) []string {
@@ -52,7 +49,6 @@ func (r Submission) Scope() Filter {
 	return Scope(values)
 }
 
-// Assignments returns only catalogue-backed combinations within the scope.
 func (c Catalog) Assignments(scope Filter) []Assignment {
 	scope = c.NormalizeFilter(scope)
 	var result []Assignment
@@ -77,7 +73,6 @@ func (c Catalog) Assignments(scope Filter) []Assignment {
 	return result
 }
 
-// ResolveModules expands selected titles without inventing qualification pairs.
 func ResolveModules(available []Assignment, titles []string) ([]Assignment, ValidationErrors) {
 	fields := ValidationErrors{}
 	for _, title := range titles {
@@ -189,7 +184,6 @@ func (s *Service) Settings(ctx context.Context, userID int64) (Filter, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Filter{}, err
 	}
-	// Older accounts already have a qualification. Do not guess their PO.
 	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(sp.name,p.name),COALESCE(pq.degree,'') FROM users u JOIN programs p ON p.id=u.program_id AND p.deleted_at IS NULL LEFT JOIN program_qualifications pq ON pq.legacy_program_id=p.id LEFT JOIN study_programs sp ON sp.id=pq.study_program_id WHERE u.id=?`, userID).Scan(&program, &degree)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Filter{}, nil
