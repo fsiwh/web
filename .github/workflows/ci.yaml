@@ -59,31 +59,8 @@ jobs:
           git diff --exit-code -- internal/database internal/testdb
       - name: Verify dependency hashes
         run: nix develop -c node .github/renovate/update-locks.mjs --assets --go --check
-      - name: Race tests and coverage
-        run: nix develop -c env TMPDIR="$RUNNER_TEMP" go test -race -coverprofile="$RUNNER_TEMP/coverage.out" ./...
-      - name: Report coverage
-        run: |
-          nix develop -c go tool cover -html="$RUNNER_TEMP/coverage.out" -o "$RUNNER_TEMP/coverage.html"
-          coverage=$(nix develop -c go tool cover -func="$RUNNER_TEMP/coverage.out" | awk '/^total:/ {print $3}')
-          [[ "$coverage" =~ ^[0-9]+([.][0-9]+)?%$ ]]
-          jq -n --arg message "$coverage" \
-            '{schemaVersion: 1, label: "Coverage", message: $message, color: "blue", cacheSeconds: 300}' \
-            > "$RUNNER_TEMP/coverage.json"
-          {
-            echo '## Coverage'
-            echo 'Download the coverage artifact for the HTML report and profile.'
-            echo '```text'
-            nix develop -c go tool cover -func="$RUNNER_TEMP/coverage.out" | tail -n 1
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage
-          path: |
-            ${{ runner.temp }}/coverage.out
-            ${{ runner.temp }}/coverage.html
-            ${{ runner.temp }}/coverage.json
-          if-no-files-found: error
+      - name: Race tests
+        run: nix develop -c env TMPDIR="$RUNNER_TEMP" go test -race ./...
       - run: nix develop -c go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
       - name: Check development tool vulnerabilities
         run: nix develop -c go -C tools run golang.org/x/vuln/cmd/govulncheck@v1.10.0 github.com/sqlc-dev/sqlc/cmd/sqlc
@@ -288,23 +265,6 @@ jobs:
           if [[ "$(git rev-list -n 1 "$RELEASE_TAG")" == "$GITHUB_SHA" ]]; then
             printf 'tag=%s\n' "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.aliases.outputs.tag != ''
-        with:
-          name: coverage
-          path: ${{ runner.temp }}/coverage
-      - name: Publish coverage badge
-        if: steps.aliases.outputs.tag != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ steps.aliases.outputs.tag }}
-        run: |
-          jq -e '.schemaVersion == 1 and (.message | test("^[0-9]+([.][0-9]+)?%$"))' \
-            "$RUNNER_TEMP/coverage/coverage.json" > /dev/null
-          coverage=$(jq -r .message "$RUNNER_TEMP/coverage/coverage.json")
-          # Publish coverage first: the badge reads the first release asset's label.
-          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/coverage/coverage.json#$coverage" --clobber
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq '.assets[0].name')" = coverage.json
       - name: Publish vulnerability report
         if: steps.aliases.outputs.tag != ''
         env:
@@ -314,9 +274,8 @@ jobs:
           report="$RUNNER_TEMP/release/vulnerabilities.json"
           count=$(jq -er '[.Results[]?.Vulnerabilities[]?] | length' "$report")
           test "$count" = 0
-          # Publish second: the vulnerability badge reads this asset's label.
           gh release upload "$RELEASE_TAG" "$report#$count" --clobber
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq '.assets[1].name')" = vulnerabilities.json
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq '.assets[] | select(.name == "vulnerabilities.json") | .label')" = "$count"
       - name: Attach release SBOM
         if: steps.aliases.outputs.tag != ''
         env:
@@ -329,9 +288,8 @@ jobs:
           jq -e '.spdxVersion and .SPDXID == "SPDXRef-DOCUMENT"' "$SBOM_FILE" > /dev/null
           gh release upload "$RELEASE_TAG" "$SBOM_FILE" --clobber
           dependencies=$(jq -er '[.packages[].externalRefs[]? | select(.referenceType == "purl") | .referenceLocator] | unique | length' "$SBOM_FILE")
-          # The dependency badge reads the stable SBOM asset's label.
           gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/release/web.sbom.spdx.json#$dependencies" --clobber
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq '.assets[3].name')" = web.sbom.spdx.json
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq '.assets[] | select(.name == "web.sbom.spdx.json") | .label')" = "$dependencies"
       - name: Promote latest image alias
         if: steps.aliases.outputs.tag != ''
         env:

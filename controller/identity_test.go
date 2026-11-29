@@ -14,6 +14,7 @@ import (
 	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/testdb"
+	"github.com/fachschaftinformatik/web/internal/testdb/fixture"
 	"github.com/fachschaftinformatik/web/internal/testobjects"
 	"github.com/fachschaftinformatik/web/model/events"
 	"github.com/fachschaftinformatik/web/model/exams"
@@ -177,10 +178,10 @@ func TestPersistentLoginAuthorizationAndLogout(t *testing.T) {
 	}
 }
 
-func mailTokenPath(t *testing.T, db *sql.DB, kind string) string {
+func mailTokenPath(t *testing.T, db *sql.DB, recipient, kind string) string {
 	t.Helper()
-	var link string
-	if err := db.QueryRow(`SELECT link FROM mail_outbox WHERE kind=?`, kind).Scan(&link); err != nil {
+	link, err := fixture.New(db).UserMailLink(t.Context(), fixture.UserMailLinkParams{Recipient: recipient, Kind: kind})
+	if err != nil {
 		t.Fatal(err)
 	}
 	u, err := url.Parse(link)
@@ -192,9 +193,10 @@ func mailTokenPath(t *testing.T, db *sql.DB, kind string) string {
 
 func TestPersistentRegistrationAndRecoveryJourney(t *testing.T) {
 	b, db := identityBrowser(t)
+	const email = "kim@students.example.invalid"
 	_, body, _ := b.get("/register")
 	csrf := csrfFrom(t, body)
-	form := url.Values{"name": {"Kim Beispiel"}, "email": {"KIM@students.example.invalid"}, "password": {"eight 🔐🔐🔐"}, "csrf": {csrf}}
+	form := url.Values{"name": {"Kim Beispiel"}, "email": {"  KIM@STUDENTS.EXAMPLE.INVALID  "}, "password": {"eight 🔐🔐🔐"}, "csrf": {csrf}}
 	if status, _, _ := b.post("/register", url.Values{}); status != 403 {
 		t.Fatal("registration accepted missing CSRF")
 	}
@@ -204,10 +206,9 @@ func TestPersistentRegistrationAndRecoveryJourney(t *testing.T) {
 	if status, body, _ := b.get("/register"); status != 200 || !strings.Contains(body, "Dein Konto wurde erstellt.") {
 		t.Fatal("registration receipt missing")
 	}
-	verifyPath := mailTokenPath(t, db, "verify")
+	verifyPath := mailTokenPath(t, db, email, "verify")
 	_, body, _ = b.get(verifyPath)
-	var verified int
-	if err := db.QueryRow(`SELECT verified FROM users WHERE email='kim@students.example.invalid'`).Scan(&verified); err != nil || verified != 0 {
+	if user, err := database.New(db).GetUserByEmail(t.Context(), email); err != nil || user.Verified != 0 {
 		t.Fatal("GET consumed verification token")
 	}
 	u, _ := url.Parse(verifyPath)
@@ -215,13 +216,13 @@ func TestPersistentRegistrationAndRecoveryJourney(t *testing.T) {
 		t.Fatal("verification failed")
 	}
 	_, body, _ = b.get("/password/forgot")
-	if status, _, h := b.post("/password/forgot", url.Values{"csrf": {csrfFrom(t, body)}, "email": {"kim@students.example.invalid"}}); status != 303 || h.Get("Location") != "/password/forgot" {
+	if status, _, h := b.post("/password/forgot", url.Values{"csrf": {csrfFrom(t, body)}, "email": {email}}); status != 303 || h.Get("Location") != "/password/forgot" {
 		t.Fatal("reset request failed")
 	}
 	if status, body, _ := b.get("/password/forgot"); status != 200 || !strings.Contains(body, "Wenn ein Konto") {
 		t.Fatal("reset receipt missing")
 	}
-	resetPath := mailTokenPath(t, db, "reset")
+	resetPath := mailTokenPath(t, db, email, "reset")
 	_, body, _ = b.get(resetPath)
 	u, _ = url.Parse(resetPath)
 	reset := url.Values{"csrf": {csrfFrom(t, body)}, "token": {u.Query().Get("token")}, "password": {"replacement 🔐"}}
@@ -232,7 +233,7 @@ func TestPersistentRegistrationAndRecoveryJourney(t *testing.T) {
 		t.Fatal("reset token reused")
 	}
 	s := users.NewService(db, "https://example.org", users.DomainPolicy{Registration: []string{"students.example.invalid"}, Accounts: []string{"students.example.invalid", "council.example.invalid"}})
-	if _, err := s.Login(context.Background(), "kim@students.example.invalid", "replacement 🔐"); err != nil {
+	if _, err := s.Login(t.Context(), email, "replacement 🔐"); err != nil {
 		t.Fatal(err)
 	}
 }

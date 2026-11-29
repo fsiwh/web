@@ -13,7 +13,7 @@ when it verifies a different boundary, such as routing versus database atomicity
 | SQLite and internal helpers (`internal`) | Supported upgrade paths, identity preservation, WAL snapshot/restore, rollback on failure, and genuine contention; input validation, escaping, SMTP/TLS and audit secrecy. | Use table tests for pure input cases. Fold `TestDatabaseRejectsCorruptAndMissingFiles` and migration integrity checks into a common fixture only if each entry point still verifies its own failure contract. Revisit historical migration tests only when the minimum supported upgrade source changes. |
 | Storage (`storage`, S3 adapter and model integration) | Object key confinement, credentials and TLS boundaries, cancellation, atomic replacement, and read-after-rollback. | Keep protocol cases where our adapter decides what to accept or retry. Keep image size/format and rejection checks; use small synthetic images for equivalent cases. Run the optional media snapshot check only for an import or migration with an approved read-only mirror. |
 | Templates, assets and browser (`view`, controller, Nix) | Cheap page/fragment contracts, output escaping, accessible landmarks, asset delivery/cache behavior, and at least one check of each critical form action. | Combine `TestPostTextEscapesSourceHTML` and `TestPostLiteralTextEscaping` into a full-template case that keeps both link-scheme and comment checks. Trim repeated markup, copy, and navigation assertions once the underlying contract is covered. Check actual browser behavior for changes to HTMX, the editor, or keyboard flows. |
-| Deployment and dependencies (GitHub Actions, manifests) | Render and validate on manifest changes; build and scan the release image; review changed dependencies and use reachable Go findings; preserve coverage as diagnostic data. | Keep the release-tool audit for changes to that toolchain and periodic runs. Keep CodeQL scheduled. Verify live HTTPS, cookie flags, one authenticated download, SMTP, and off-node restore only at the relevant boundary, using test data. |
+| Deployment and dependencies (GitHub Actions, manifests) | Render and validate on manifest changes; build and scan the release image; review changed dependencies and use reachable Go findings. | Keep the release-tool audit for changes to that toolchain and periodic runs. Keep CodeQL scheduled. Verify live HTTPS, cookie flags, one authenticated download, SMTP, and off-node restore only at the relevant boundary, using test data. |
 
 ## Custom test helpers
 
@@ -35,8 +35,7 @@ for layer boundaries the project intentionally enforces.
 2. **Use the normal Go suite as the PR baseline.** Keep `go test ./...` and
    `go vet ./...` blocking. Run `-race` on `main` before publishing a release
    and on the scheduled workflow; run it on PRs that change concurrent code.
-   Retain release coverage reporting, without a percentage gate. Benchmark the
-   revised PR job before making further cuts.
+   Benchmark the revised PR job before making further cuts.
 3. **Close the gaps that unit tests cannot cover.** For changes to identity or
    routing, use the OWASP test matrix and confirm the relevant behavior over
    deployed HTTPS. For changes to schema or storage, record an isolated restore

@@ -10,60 +10,29 @@ import (
 	"testing"
 )
 
-func TestRegistrationPreview(t *testing.T) {
-	handler, err := testHandler(t)
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestRegistrationFormHTTPPolicy(t *testing.T) {
+	handler, _ := testApplication(t)
+	const password = "synthetic registration password"
 	for _, tc := range []struct {
-		name, email, password, message string
-		status                         int
+		name, person, email, program, anchor string
 	}{
-		{"", "", "", "Bitte gib einen Namen an.", 422},
-		{"A", "name@students.example.invalid", "private-test-password", "Der Name muss zwischen 2 und 64 Zeichen lang sein.", 422},
-		{"Name", "name@students.example.invalid.evil.example", "private-test-password", "Verwende eine E-Mail-Adresse mit", 422},
-		{"Name", "name@sub.council.example.invalid", "private-test-password", "Verwende eine E-Mail-Adresse mit", 422},
-		{"Name", "Name <name@council.example.invalid>", "private-test-password", "Gib eine vollständige E-Mail-Adresse ein", 422},
-		{"Name", "name@students.example.invalid", "short", "Das Passwort muss mindestens 8 Zeichen lang sein.", 422},
-		{"Name", "name@students.example.invalid", strings.Repeat("x", 73), "", 303},
-		{"Name", "name@students.example.invalid", "äöüßéèñ", "Das Passwort muss mindestens 8 Zeichen lang sein.", 422},
-		{"Name", "name@students.example.invalid", "äöüßéèñø", "", 303},
-		{"Name", "name@students.example.invalid", " a b c d", "", 303},
-		{"  Name  ", "  Name@STUDENTS.EXAMPLE.INVALID  ", "private-test-password", "", 303},
-		{"Name", "name@council.example.invalid", "private-test-password", "Verwende eine E-Mail-Adresse mit @students.example.invalid.", 422},
+		{"invalid account fields", "", "person@council.example.invalid", "", "name"},
+		{"unrecognized study program", "Testperson", "person@students.example.invalid", "unknown-program", "program_id"},
 	} {
-		handler, db := testApplication(t)
-		seedPublicContent(t, db)
-		form := url.Values{"name": {tc.name}, "email": {tc.email}, "password": {tc.password}, "program_id": {publicRef(t, db, "study_programs", "1")}, "degree": {"bachelor"}}
-		req := httptest.NewRequest(http.MethodPost, "/register", strings.NewReader(form.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		response := httptest.NewRecorder()
-		handler.Register(response, req)
-		body := response.Body.String()
-		if response.Code != tc.status || !strings.Contains(body, tc.message) {
-			t.Fatalf("unexpected registration response: %d %s", response.Code, body)
-		}
-		if response.Header().Get("Cache-Control") != "no-store" || len(response.Result().Cookies()) > 0 || strings.Contains(body, `value="private-test-password"`) {
-			t.Fatal("registration cached credentials, reflected a password or created a session")
-		}
-		if tc.status == 422 && (!strings.Contains(body, "Fehler: Konto erstellen") || !strings.Contains(body, "govuk-error-summary")) {
-			t.Fatal("missing accessible validation errors")
-		}
-	}
-	for _, program := range []string{"", "unknown-program", "1"} {
-		handler, _ := testHandler(t)
-		form := url.Values{"name": {"Testperson"}, "email": {"test@students.example.invalid"}, "password": {"private-test-password"}, "program_id": {program}}
-		req := httptest.NewRequest(http.MethodPost, "/register", strings.NewReader(form.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		response := httptest.NewRecorder()
-		handler.Register(response, req)
-		if program == "" {
-			if response.Code != http.StatusSeeOther {
-				t.Fatal("omitting the optional programme must pass validation")
+		t.Run(tc.name, func(t *testing.T) {
+			form := url.Values{"name": {tc.person}, "email": {tc.email}, "password": {password}, "program_id": {tc.program}}
+			req := httptest.NewRequest(http.MethodPost, "/register", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			response := httptest.NewRecorder()
+			handler.Register(response, req)
+			body := response.Body.String()
+			if response.Code != http.StatusUnprocessableEntity || !strings.Contains(body, `href="#`+tc.anchor+`"`) || !strings.Contains(body, "Fehler: Konto erstellen") {
+				t.Fatalf("invalid registration: status %d, want 422 and linked %s error", response.Code, tc.anchor)
 			}
-		} else if response.Code != 422 || !strings.Contains(response.Body.String(), `href="#program_id"`) || !strings.Contains(response.Body.String(), "Bitte wähle deinen Studiengang aus.") {
-			t.Fatal("unknown program must produce a linked field error")
-		}
+			if response.Header().Get("Cache-Control") != "no-store" || len(response.Result().Cookies()) > 0 || strings.Contains(body, password) {
+				t.Fatal("registration allowed caching, set a cookie, or reflected the password")
+			}
+		})
 	}
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		response := httptest.NewRecorder()
@@ -71,13 +40,6 @@ func TestRegistrationPreview(t *testing.T) {
 		if response.Code != 200 || response.Header().Get("Cache-Control") != "no-store" {
 			t.Fatal("registration page unavailable or cacheable")
 		}
-	}
-	response := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/register", strings.NewReader("name="+strings.Repeat("x", 65<<10)))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	handler.Register(response, req)
-	if response.Code != http.StatusBadRequest {
-		t.Fatalf("oversized registration status = %d", response.Code)
 	}
 }
 

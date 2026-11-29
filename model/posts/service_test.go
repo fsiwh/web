@@ -3,22 +3,17 @@ package posts
 import (
 	"context"
 	"errors"
-	"io"
-	"log"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/fachschaftinformatik/web/internal/database"
 	"github.com/fachschaftinformatik/web/internal/publicid"
+	"github.com/fachschaftinformatik/web/internal/testdb"
 )
 
 func TestPersistentPosts(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "posts.db")
-	if err := database.Migrate(path, log.New(io.Discard, "", 0)); err != nil {
-		t.Fatal(err)
-	}
+	path := testdb.Path(t)
 	db, err := database.NewConnection(path)
 	if err != nil {
 		t.Fatal(err)
