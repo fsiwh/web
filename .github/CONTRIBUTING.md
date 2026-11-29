@@ -26,8 +26,7 @@ and include the generated changes. Write queries in `.sql` files and call the
 sqlc-generated Go methods in application and test code. Use model APIs for
 test setup when they express the intended state. Use synthetic data and reserved
 addresses such as
-`person@example.invalid` in tests. See the [test suite assessment](testing.md)
-for guidance on which layer to test.
+`person@example.invalid` in tests. Test each behavior at the layer that owns it.
 
 Use clear English names in code, lowercase English URL paths, and consistent
 German terms in the UI. Follow [Effective Go](https://go.dev/doc/effective_go#names) and run

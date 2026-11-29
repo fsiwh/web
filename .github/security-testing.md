@@ -45,5 +45,3 @@ The app checks below are the selected scope, not full coverage of each scenario.
 - No routine live attacks or full-browser matrix on PRs. OAuth, WebSockets,
   GraphQL and NoSQL testing do not apply to this app. Verify real mail and
   storage integration only when the affected boundary changes, with test data.
-- See the [test suite assessment](testing.md) for which checks to keep,
-  consolidate, or run on a different trigger.
