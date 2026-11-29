@@ -119,3 +119,33 @@ func requireEditorialRole(ctx context.Context, q *database.Queries, user int64) 
 	}
 	return err
 }
+
+func withTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx, *database.Queries) error) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx, database.New(tx)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func cleanupBlobKeys(ctx context.Context, del func(context.Context, string) error, list func(context.Context) ([]string, error), remove func(context.Context, string) error) error {
+	keys, err := list(ctx)
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, key := range keys {
+		if err := del(ctx, key); err != nil {
+			failures = errors.Join(failures, err)
+			continue
+		}
+		if err := remove(ctx, key); err != nil {
+			return err
+		}
+	}
+	return failures
+}

@@ -376,22 +376,10 @@ func (s *Meetings) AllContext(ctx context.Context) ([]Meeting, error) {
 func (s *Meetings) CleanupBlobs(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	keys, err := s.queries.ListMeetingBlobCleanup(ctx)
-	if err != nil {
-		return err
-	}
-	var failures error
-	for _, key := range keys {
+	return cleanupBlobKeys(ctx, func(ctx context.Context, key string) error {
 		if err := s.blobs.Delete(ctx, key); err != nil {
-			failures = errors.Join(failures, err)
-			if err := s.queries.RecordMeetingBlobCleanupFailure(ctx, key); err != nil {
-				return errors.Join(failures, err)
-			}
-			continue
+			return errors.Join(err, s.queries.RecordMeetingBlobCleanupFailure(ctx, key))
 		}
-		if err := s.queries.DeleteMeetingBlobCleanup(ctx, key); err != nil {
-			return err
-		}
-	}
-	return failures
+		return nil
+	}, s.queries.ListMeetingBlobCleanup, s.queries.DeleteMeetingBlobCleanup)
 }

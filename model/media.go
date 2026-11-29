@@ -263,31 +263,27 @@ func (s *Media) GalleryPage(ctx context.Context, user int64, page, size int) ([]
 }
 
 func (s *Media) SetHomepageVisibility(ctx context.Context, user int64, value string, visible bool) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	q := database.New(tx)
-	if err := galleryPermission(ctx, q, user); err != nil {
-		return err
-	}
-	id, err := resolveStringID(ctx, tx, "media", value)
-	if err != nil {
-		return err
-	}
-	var selection int64
-	if visible {
-		selection = 1
-	}
-	n, err := q.SetPhotoHomepageVisibility(ctx, database.SetPhotoHomepageVisibilityParams{ID: id, Visible: selection})
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	if err := tx.Commit(); err != nil {
+	if err := withTx(ctx, s.db, func(tx *sql.Tx, q *database.Queries) error {
+		if err := galleryPermission(ctx, q, user); err != nil {
+			return err
+		}
+		id, err := resolveStringID(ctx, tx, "media", value)
+		if err != nil {
+			return err
+		}
+		var selection int64
+		if visible {
+			selection = 1
+		}
+		n, err := q.SetPhotoHomepageVisibility(ctx, database.SetPhotoHomepageVisibilityParams{ID: id, Visible: selection})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	audit.Content(ctx, "content.photo_visibility", "Fotos", "/media/manage")

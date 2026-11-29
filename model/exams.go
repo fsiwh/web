@@ -1507,22 +1507,8 @@ func (s *Exams) CleanupBlobs(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	queries := database.New(s.db)
-	keys, err := queries.ExamObjectCleanupBatch(ctx)
-	if err != nil {
-		return err
-	}
-	var failures error
-	for _, key := range keys {
-		if err := storage.Delete(ctx, key); err != nil {
-			failures = errors.Join(failures, err)
-			continue
-		}
-		if err := queries.ExamRemoveObjectCleanup(ctx, key); err != nil {
-			return err
-		}
-	}
-	return failures
+	q := database.New(s.db)
+	return cleanupBlobKeys(ctx, storage.Delete, q.ExamObjectCleanupBatch, q.ExamRemoveObjectCleanup)
 }
 
 func (s *Exams) CatalogPage(ctx context.Context, f ExamFilter, page, size int) (Catalog, int, error) {

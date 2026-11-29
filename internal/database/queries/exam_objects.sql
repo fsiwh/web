@@ -22,15 +22,6 @@ SELECT blob_key FROM archive_blob_cleanup WHERE NOT EXISTS(SELECT 1 FROM archive
 -- name: ExamRemoveObjectCleanup :exec
 DELETE FROM archive_blob_cleanup WHERE blob_key=sqlc.arg(blob_key);
 
--- name: ExamLegacyObjectBatch :many
-SELECT c.blob_key,c.checksum,o.blob_key AS target,o.nbytes FROM archive_legacy_copies c JOIN archive_objects o ON o.checksum=c.checksum ORDER BY c.blob_key LIMIT 16;
-
--- name: ExamObjectStillActive :one
-SELECT CAST(EXISTS(SELECT 1 FROM archive_objects WHERE checksum=sqlc.arg(checksum) AND blob_key=sqlc.arg(blob_key)) AS INTEGER);
-
--- name: ExamRemoveLegacyObject :exec
-DELETE FROM archive_legacy_copies WHERE blob_key=sqlc.arg(blob_key);
-
 -- name: ExamDownload :one
 SELECT a.nbytes,a.user_id,COALESCE(r.status,'approved') AS status,COALESCE(o.blob_key,'') AS blob_key,a.checksum
 FROM archive a LEFT JOIN archive_objects o ON o.checksum=a.checksum AND o.nbytes=a.nbytes LEFT JOIN archive_requests r ON r.id=a.request_id

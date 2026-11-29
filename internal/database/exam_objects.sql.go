@@ -73,45 +73,6 @@ func (q *Queries) ExamDownloadAccess(ctx context.Context, id int64) (ExamDownloa
 	return i, err
 }
 
-const examLegacyObjectBatch = `-- name: ExamLegacyObjectBatch :many
-SELECT c.blob_key,c.checksum,o.blob_key AS target,o.nbytes FROM archive_legacy_copies c JOIN archive_objects o ON o.checksum=c.checksum ORDER BY c.blob_key LIMIT 16
-`
-
-type ExamLegacyObjectBatchRow struct {
-	BlobKey  string `json:"blob_key"`
-	Checksum string `json:"checksum"`
-	Target   string `json:"target"`
-	Nbytes   int64  `json:"nbytes"`
-}
-
-func (q *Queries) ExamLegacyObjectBatch(ctx context.Context) ([]ExamLegacyObjectBatchRow, error) {
-	rows, err := q.db.QueryContext(ctx, examLegacyObjectBatch)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ExamLegacyObjectBatchRow
-	for rows.Next() {
-		var i ExamLegacyObjectBatchRow
-		if err := rows.Scan(
-			&i.BlobKey,
-			&i.Checksum,
-			&i.Target,
-			&i.Nbytes,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const examMaxEditVersion = `-- name: ExamMaxEditVersion :one
 SELECT CAST(MAX(edit_version) AS INTEGER) FROM archive WHERE group_id=?1
 `
@@ -166,22 +127,6 @@ func (q *Queries) ExamObjectCleanupBatch(ctx context.Context) ([]string, error) 
 	return items, nil
 }
 
-const examObjectStillActive = `-- name: ExamObjectStillActive :one
-SELECT CAST(EXISTS(SELECT 1 FROM archive_objects WHERE checksum=?1 AND blob_key=?2) AS INTEGER)
-`
-
-type ExamObjectStillActiveParams struct {
-	Checksum string `json:"checksum"`
-	BlobKey  string `json:"blob_key"`
-}
-
-func (q *Queries) ExamObjectStillActive(ctx context.Context, arg ExamObjectStillActiveParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, examObjectStillActive, arg.Checksum, arg.BlobKey)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const examOriginalOwner = `-- name: ExamOriginalOwner :one
 SELECT user_id FROM archive WHERE group_id=?1 ORDER BY edit_version,id LIMIT 1
 `
@@ -228,15 +173,6 @@ INSERT OR IGNORE INTO archive_blob_cleanup(blob_key) SELECT blob_key FROM archiv
 
 func (q *Queries) ExamQueueRetiredObjects(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, examQueueRetiredObjects)
-	return err
-}
-
-const examRemoveLegacyObject = `-- name: ExamRemoveLegacyObject :exec
-DELETE FROM archive_legacy_copies WHERE blob_key=?1
-`
-
-func (q *Queries) ExamRemoveLegacyObject(ctx context.Context, blobKey string) error {
-	_, err := q.db.ExecContext(ctx, examRemoveLegacyObject, blobKey)
 	return err
 }
 

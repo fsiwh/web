@@ -50,13 +50,3 @@ UPDATE meeting_blob_cleanup SET attempts = attempts + 1 WHERE blob_key = sqlc.ar
 
 -- name: DeleteMeetingBlobCleanup :exec
 DELETE FROM meeting_blob_cleanup WHERE blob_key = sqlc.arg(blob_key);
-
--- name: ListHistoricalMeetingFilenames :many
-SELECT file FROM historical_meeting_documents ORDER BY file;
-
--- name: ListHistoricalMeetingDocuments :many
-SELECT year, number, date, kind, file, note, bytes, sha256, sources
-FROM historical_meeting_documents ORDER BY year DESC, date DESC, number DESC, file;
-
--- name: GetHistoricalMeetingBlobKey :one
-SELECT blob_key FROM historical_meeting_documents WHERE file = sqlc.arg(file);

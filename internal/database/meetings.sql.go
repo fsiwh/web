@@ -27,17 +27,6 @@ func (q *Queries) DeleteMeetingBlobCleanup(ctx context.Context, blobKey string) 
 	return err
 }
 
-const getHistoricalMeetingBlobKey = `-- name: GetHistoricalMeetingBlobKey :one
-SELECT blob_key FROM historical_meeting_documents WHERE file = ?1
-`
-
-func (q *Queries) GetHistoricalMeetingBlobKey(ctx context.Context, file string) (string, error) {
-	row := q.db.QueryRowContext(ctx, getHistoricalMeetingBlobKey, file)
-	var blob_key string
-	err := row.Scan(&blob_key)
-	return blob_key, err
-}
-
 const getMeetingPublication = `-- name: GetMeetingPublication :one
 SELECT id, owner, date, number, kind, filename, blob_key, bytes, sha256, published FROM meeting_publications WHERE id = ?1
 `
@@ -100,83 +89,6 @@ type InsertPublishedMeetingParams struct {
 func (q *Queries) InsertPublishedMeeting(ctx context.Context, arg InsertPublishedMeetingParams) error {
 	_, err := q.db.ExecContext(ctx, insertPublishedMeeting, arg.Year, arg.Number, arg.Date)
 	return err
-}
-
-const listHistoricalMeetingDocuments = `-- name: ListHistoricalMeetingDocuments :many
-SELECT year, number, date, kind, file, note, bytes, sha256, sources
-FROM historical_meeting_documents ORDER BY year DESC, date DESC, number DESC, file
-`
-
-type ListHistoricalMeetingDocumentsRow struct {
-	Year    int64  `json:"year"`
-	Number  int64  `json:"number"`
-	Date    string `json:"date"`
-	Kind    string `json:"kind"`
-	File    string `json:"file"`
-	Note    string `json:"note"`
-	Bytes   int64  `json:"bytes"`
-	Sha256  string `json:"sha256"`
-	Sources string `json:"sources"`
-}
-
-func (q *Queries) ListHistoricalMeetingDocuments(ctx context.Context) ([]ListHistoricalMeetingDocumentsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listHistoricalMeetingDocuments)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListHistoricalMeetingDocumentsRow
-	for rows.Next() {
-		var i ListHistoricalMeetingDocumentsRow
-		if err := rows.Scan(
-			&i.Year,
-			&i.Number,
-			&i.Date,
-			&i.Kind,
-			&i.File,
-			&i.Note,
-			&i.Bytes,
-			&i.Sha256,
-			&i.Sources,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listHistoricalMeetingFilenames = `-- name: ListHistoricalMeetingFilenames :many
-SELECT file FROM historical_meeting_documents ORDER BY file
-`
-
-func (q *Queries) ListHistoricalMeetingFilenames(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listHistoricalMeetingFilenames)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var file string
-		if err := rows.Scan(&file); err != nil {
-			return nil, err
-		}
-		items = append(items, file)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listMeetingBlobCleanup = `-- name: ListMeetingBlobCleanup :many
