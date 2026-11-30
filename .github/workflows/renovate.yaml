@@ -42,7 +42,7 @@ jobs:
         with:
           configurationFile: .github/renovate/runner.json
           token: ${{ steps.app-token.outputs.token }}
-          renovate-version: '45.3.3@sha256:3ea48c36d81b51ed1f63322f700b74047d5197e2b863b349122ddec4e48b5652'
+          renovate-version: '45.6.3@sha256:5fc81aa3ac018cff72be46a3f98f627bc21ab5b7c6aed7b3fe120597d3925aff'
         env:
           LOG_LEVEL: ${{ inputs.debug && 'debug' || 'info' }}
           RENOVATE_REPOSITORIES: ${{ github.repository }}
