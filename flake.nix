@@ -23,13 +23,13 @@
           # renovate: datasource=npm depName=htmx.org
           htmxVersion = "2.0.11";
           # renovate: datasource=npm depName=tinymce
-          tinymceVersion = "8.11.0";
+          tinymceVersion = "8.11.1";
           # renovate: datasource=npm depName=tinymce-i18n
           languageVersion = "26.11.2";
           # renovate: datasource=git-refs depName=https://github.com/alphagov/govspeak-visual-editor
           iconsRevision = "cf09bfaed71624e789de655283f2a942bc3ca87b";
           # renovate: datasource=git-refs depName=https://github.com/alphagov/govuk-design-system
-          communityRevision = "0c6de5736a4e755a3808fb31d3a7723a33b7c705";
+          communityRevision = "c9298e1dcbcc527238bc4c8c67c1ad13d1f00357";
 
           govuk = pkgs.fetchurl {
             url = "https://registry.npmjs.org/govuk-frontend/-/govuk-frontend-${govukVersion}.tgz";
@@ -45,7 +45,7 @@
           };
           tinymce = pkgs.fetchurl {
             url = "https://registry.npmjs.org/tinymce/-/tinymce-${tinymceVersion}.tgz";
-            hash = "sha256-jniiqOP58BL3B36o+fPVZKTAYzIB2qPgqzBFjUnFPKg=";
+            hash = "sha256-PmQGIddWHx6TCB/qZigQZR8k+PmgU8VZSwDTNQ9r06A=";
           };
           language = pkgs.fetchurl {
             url = "https://registry.npmjs.org/tinymce-i18n/-/tinymce-i18n-${languageVersion}.tgz";
@@ -59,7 +59,7 @@
           community = pkgs.fetchurl {
             name = "govuk-design-system-${communityRevision}.tar.gz";
             url = "https://codeload.github.com/alphagov/govuk-design-system/tar.gz/${communityRevision}";
-            hash = "sha256-zwh4mQ0GVwxna9tBiA0cGoOAR996IeZYCD7bx3c37GQ=";
+            hash = "sha256-C3DbM1CAvpC3g5dv8VFis8VWxgiYcvUamND6WAXrrxg=";
           };
           assets = pkgs.stdenvNoCC.mkDerivation {
             pname = "web-browser-assets";
@@ -138,7 +138,7 @@
             pname = "web";
             version = revision;
             src = pkgs.lib.cleanSource ./.;
-            vendorHash = "sha256-6WHsydJWibBBLhm2MH4h5jhLsxrvgzNEQMYJ1oUn8ws=";
+            vendorHash = "sha256-U3nbv0cDqFMYnkFml+WIFt+od1cPccXdX5ibPOjzaSs=";
             overrideModAttrs = _: {
               name = "web-go-modules";
               preBuild = "";
