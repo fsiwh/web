@@ -119,7 +119,6 @@ var auditReasonLabels = map[string]string{
 	"email_exists":            "E-Mail bereits vergeben",
 	"invalid_link":            "Ungültiger Link",
 	"invalid_or_expired_link": "Link ungültig oder abgelaufen",
-	"login_required":          "Anmeldung erforderlich",
 	"insufficient_role":       "Keine Berechtigung",
 	"csrf_rejected":           "Formularprüfung fehlgeschlagen",
 	"password_reset":          "Passwort zurückgesetzt",

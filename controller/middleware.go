@@ -157,7 +157,7 @@ func (c *Handler) withSession(policy routePolicy, next http.Handler) http.Handle
 		}
 		w.Header().Add("Vary", "Cookie")
 		if policy.authenticated && (s == nil || !s.Authenticated) {
-			audit.Audit(ctx, audit.EventAccessDenied, audit.OutcomeDenied, 0, audit.Reason("login_required"))
+			audit.Log(ctx, "access.denied", "login_required", 0)
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
