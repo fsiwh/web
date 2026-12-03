@@ -70,8 +70,8 @@ type AdminPage struct {
 	Modules                                                      []AdminModuleRow
 	Users                                                        []User
 	AuditEntries                                                 []AuditEntry
-	AuditEvent, AuditOutcome                                     string
-	AuditEventOptions, AuditOutcomeOptions                       []AdminOption
+	AuditCategory, AuditOutcome                                  string
+	AuditCategoryOptions, AuditOutcomeOptions                    []AdminOption
 	UserRoles                                                    []string
 	UserStatus                                                   string
 	User                                                         *User

@@ -91,7 +91,7 @@ func (c *Handler) OrganizationSettings(w http.ResponseWriter, r *http.Request, a
 		}
 		if len(fields) == 0 {
 			if id == "contact" || id == "links" {
-				audit.Content(r.Context(), "content.settings_saved", title, "/admin/settings/"+id)
+				audit.Content(r.Context(), audit.EventContentSettingsSaved, title, "/admin/settings/"+id)
 			}
 			flash(w, "Die Änderungen wurden gespeichert.")
 			http.Redirect(w, r, "/admin/settings", http.StatusSeeOther)

@@ -108,7 +108,10 @@
                   <td class="govuk-table__cell" role="cell"><span class="app-exams-upload-label" aria-hidden="true">Zeitpunkt</span><time datetime="{{ .OccurredAt }}">{{ .TimeLabel }}</time></td>
                   <td class="govuk-table__cell" role="cell">
                     <span class="app-exams-upload-label" aria-hidden="true">Aktivität</span>
-                    <span>{{ .EventLabel }}</span>
+                    <div>
+                      <span>{{ .EventLabel }}</span>
+                      {{ if .DetailLabel }}<p class="govuk-body-s govuk-!-margin-top-1 govuk-!-margin-bottom-0">{{ .DetailLabel }}</p>{{ end }}
+                    </div>
                   </td>
                   <td class="govuk-table__cell" role="cell"><span class="app-exams-upload-label" aria-hidden="true">Ergebnis</span><span><strong class="govuk-tag govuk-tag--{{ .OutcomeColour }}">{{ .OutcomeLabel }}</strong></span></td>
                   <td class="govuk-table__cell" role="cell">

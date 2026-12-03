@@ -71,7 +71,7 @@ func (c *Handler) ExamsFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer object.Close()
-	audit.Audit(r.Context(), "exam_document.access", "granted", s.UserID, slog.String("document_id", r.PathValue("id")))
+	audit.Audit(r.Context(), audit.EventExamDocumentAccessed, audit.OutcomeSuccess, s.UserID, slog.String("document_id", r.PathValue("id")))
 	w.Header().Set("Content-Disposition", `inline; filename="altklausur.pdf"`)
 	servePDF(w, r, object, "altklausur.pdf")
 }

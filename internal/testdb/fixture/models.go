@@ -12,6 +12,7 @@ type Audit struct {
 	ID          int64
 	OccurredAt  string
 	Event       string
+	Category    string
 	Outcome     string
 	ActorUserID sql.NullInt64
 	UserID      sql.NullInt64

@@ -12,9 +12,13 @@ type loggerKey struct{}
 type recorderKey struct{}
 type requestKey struct{}
 
-func Content(ctx context.Context, event, label, path string) {
+func Content(ctx context.Context, event Event, label, path string) {
 	label = strings.ReplaceAll(strings.ReplaceAll(label, "\n", ""), "\r", "")
-	Audit(ctx, event, "success", 0, slog.String("content_label", label), slog.String("content_url", path))
+	Audit(ctx, event, OutcomeSuccess, 0, slog.String("content_label", label), slog.String("content_url", path))
+}
+
+func Reason(value string) slog.Attr {
+	return slog.String("reason", value)
 }
 
 type requestInfo struct {
@@ -51,8 +55,23 @@ func WithRequest(ctx context.Context, method, route string) (context.Context, st
 	return WithLogger(ctx, logger(ctx).With("request_id", id, "method", method, "route", route)), id
 }
 
-func Audit(ctx context.Context, event, outcome string, userID int64, details ...slog.Attr) {
+// Log records operational telemetry to structured logs only, without persisting to the audit table.
+func Log(ctx context.Context, event, outcome string, userID int64, details ...slog.Attr) {
 	attributes := []slog.Attr{slog.String("event", event), slog.String("outcome", outcome)}
+	if userID != 0 {
+		attributes = append(attributes, slog.Int64("user_id", userID))
+	}
+	attributes = append(attributes, details...)
+	logger(ctx).LogAttrs(ctx, slog.LevelInfo, "audit", attributes...)
+}
+
+func Audit(ctx context.Context, event Event, outcome Outcome, userID int64, details ...slog.Attr) {
+	category := EventCategory(event)
+	attributes := []slog.Attr{
+		slog.String("event", string(event)),
+		slog.String("category", string(category)),
+		slog.String("outcome", string(outcome)),
+	}
 	if userID != 0 {
 		attributes = append(attributes, slog.Int64("user_id", userID))
 	}
@@ -61,14 +80,14 @@ func Audit(ctx context.Context, event, outcome string, userID int64, details ...
 	if recorder, ok := ctx.Value(recorderKey{}).(Recorder); ok {
 		info, _ := ctx.Value(requestKey{}).(requestInfo)
 		record := Record{
-			Time: time.Now().UTC(), Event: event, Outcome: outcome,
+			Time: time.Now().UTC(), Event: event, Category: category, Outcome: outcome,
 			ActorUserID: info.actorUserID, UserID: userID,
 			RequestID: info.id, Method: info.method, Route: info.route, Details: details,
 		}
 		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		if err := recorder.Record(writeCtx, record); err != nil {
-			logger(ctx).ErrorContext(ctx, "audit persistence failed", "event", event, "outcome", outcome, "error", err)
+			logger(ctx).ErrorContext(ctx, "audit persistence failed", "event", string(event), "outcome", string(outcome), "error", err)
 		}
 	}
 }

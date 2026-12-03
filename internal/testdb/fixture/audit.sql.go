@@ -66,7 +66,7 @@ func (q *Queries) InsertAuditSubmissionPublicID(ctx context.Context, arg InsertA
 }
 
 const listAuditEvents = `-- name: ListAuditEvents :many
-SELECT id, occurred_at, event, outcome, actor_user_id, user_id, request_id, method, route, details FROM audit ORDER BY id
+SELECT id, occurred_at, event, category, outcome, actor_user_id, user_id, request_id, method, route, details FROM audit ORDER BY id
 `
 
 func (q *Queries) ListAuditEvents(ctx context.Context) ([]Audit, error) {
@@ -82,6 +82,7 @@ func (q *Queries) ListAuditEvents(ctx context.Context) ([]Audit, error) {
 			&i.ID,
 			&i.OccurredAt,
 			&i.Event,
+			&i.Category,
 			&i.Outcome,
 			&i.ActorUserID,
 			&i.UserID,

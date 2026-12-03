@@ -3,7 +3,9 @@ package view
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
+	"github.com/fachschaftinformatik/web/internal/audit"
 	"github.com/fachschaftinformatik/web/internal/urls"
 )
 
@@ -30,9 +32,16 @@ func (a AuditAccount) URL() string {
 }
 
 type AuditEntry struct {
-	OccurredAt, Event, Outcome string
-	Actor, User                AuditAccount
-	Content, ContentURL        string
+	OccurredAt          string
+	Event               audit.Event
+	Category            audit.Category
+	Outcome             audit.Outcome
+	Reason              string
+	Decision            string
+	Field               string
+	Entity              string
+	Actor, User         AuditAccount
+	Content, ContentURL string
 }
 
 func (e AuditEntry) TimeLabel() string {
@@ -54,57 +63,154 @@ func (e AuditEntry) HasSeparateActor() bool {
 func (e AuditEntry) EventLabel() string   { return AuditEventLabel(e.Event) }
 func (e AuditEntry) OutcomeLabel() string { return AuditOutcomeLabel(e.Outcome) }
 
-func AuditEventLabel(event string) string {
-	labels := map[string]string{
-		"content.news_saved": "Nachricht gespeichert", "content.discussion_saved": "Diskussion gespeichert", "content.comment_edited": "Kommentar bearbeitet", "content.event_saved": "Veranstaltung gespeichert", "content.meeting_published": "Sitzungsdokument veröffentlicht", "content.photo_visibility": "Fotosichtbarkeit geändert", "content.member_saved": "Teamprofil bearbeitet", "content.function_saved": "Funktion gespeichert", "content.settings_saved": "Stammdaten gespeichert",
-		"account.login": "Anmeldung", "account.logout": "Abmeldung",
-		"account.register": "Registrierung", "account.password_reset_requested": "Passwort angefordert",
-		"account.password_reset": "Passwort zurückgesetzt", "account.email_confirmed": "E-Mail bestätigt",
-		"account.confirmation_resent": "Bestätigung versendet", "account.invitation_accepted": "Einladung angenommen",
-		"account.mail": "E-Mail-Versand", "account.token": "Bestätigungslink",
-		"account.tokens_expired": "Abgelaufene Links", "session.created": "Sitzung erstellt",
-		"session.revoked": "Sitzung beendet", "session.expired": "Sitzung abgelaufen",
-		"access.denied": "Zugriffsprüfung", "http.request": "Seitenaufruf", "request.csrf": "Formularprüfung",
-		"submission.submitted": "Einreichung eingegangen", "submission.reviewed": "Einreichung geprüft",
-		"submission.edited": "Einreichung bearbeitet", "submission.draft_saved": "Entwurf gespeichert",
-		"submission.mail_preference": "E-Mail-Einstellung", "submission.mail": "Einreichungsbenachrichtigung",
-		"submission.decision_mail": "Prüfergebnis versendet", "exam_document.access": "Dokumentzugriff",
-	}
-	if label, ok := labels[event]; ok {
-		return label
-	}
-	return event
+var auditCategoryLabels = map[audit.Category]string{
+	audit.CategoryAccount: "Konto",
+	audit.CategoryAccess:  "Zugriff & Sitzung",
+	audit.CategoryContent: "Inhalte",
+	audit.CategoryExams:   "Klausuren",
 }
 
-func AuditOutcomeLabel(outcome string) string {
-	labels := map[string]string{
-		"success": "Erfolgreich", "granted": "Erlaubt", "rejected": "Abgelehnt",
-		"login_required": "Anmeldung nötig", "insufficient_role": "Keine Berechtigung",
-		"invalid_email": "Ungültige E-Mail", "account_not_found": "Konto unbekannt",
-		"incorrect_password": "Falsches Passwort", "inactive": "Inaktiv", "unverified": "Nicht bestätigt",
-		"invalid_form": "Ungültige Eingabe", "invalid_link": "Ungültiger Link",
-		"invalid_or_expired_link": "Link ungültig/abgelaufen", "email_exists": "E-Mail vergeben",
-		"verification_queued": "Bestätigung vorgemerkt", "mail_queued": "Versand vorgemerkt",
-		"smtp_failed": "Versand fehlgeschlagen", "smtp_accepted": "Versand angenommen",
-		"purged": "Bereinigt", "expired_or_revoked": "Abgelaufen/widerrufen",
-		"account_access_revoked": "Zugang entzogen", "password_reset": "Passwort zurückgesetzt",
-		"invitation_accepted": "Einladung angenommen", "expired": "Abgelaufen",
-		"client_error": "Anfragefehler", "server_error": "Serverfehler", "error": "Fehlgeschlagen",
-	}
-	if label, ok := labels[outcome]; ok {
+var auditOutcomeLabels = map[audit.Outcome]string{
+	audit.OutcomeSuccess: "Erfolgreich",
+	audit.OutcomePending: "Ausstehend",
+	audit.OutcomeDenied:  "Verweigert",
+	audit.OutcomeFailure: "Fehlgeschlagen",
+}
+
+var auditEventLabels = map[audit.Event]string{
+	audit.EventAccountLogin:              "Anmeldung",
+	audit.EventAccountLogout:             "Abmeldung",
+	audit.EventAccountRegister:           "Registrierung",
+	audit.EventAccountVerification:       "E-Mail-Bestätigung",
+	audit.EventAccountPasswordReset:      "Passwort zurücksetzen",
+	audit.EventAccountInvitationAccepted: "Einladung angenommen",
+	audit.EventAccountUpdated:            "Konto bearbeitet",
+
+	audit.EventAccessDenied:   "Zugriff verweigert",
+	audit.EventSessionRevoked: "Sitzung beendet",
+
+	audit.EventContentNewsSaved:        "Nachricht gespeichert",
+	audit.EventContentDiscussionSaved:  "Diskussion gespeichert",
+	audit.EventContentCommentEdited:    "Kommentar bearbeitet",
+	audit.EventContentEventSaved:       "Veranstaltung gespeichert",
+	audit.EventContentMeetingPublished: "Sitzungsdokument veröffentlicht",
+	audit.EventContentPhotoVisibility:  "Fotosichtbarkeit geändert",
+	audit.EventContentMemberSaved:      "Teamprofil bearbeitet",
+	audit.EventContentFunctionSaved:    "Funktion gespeichert",
+	audit.EventContentSettingsSaved:    "Stammdaten gespeichert",
+
+	audit.EventExamSubmitted:         "Einreichung eingegangen",
+	audit.EventExamReviewed:          "Einreichung geprüft",
+	audit.EventExamSubmissionEdited:  "Einreichung bearbeitet",
+	audit.EventExamDraftSaved:        "Entwurf gespeichert",
+	audit.EventExamDocumentAccessed:  "Dokumentzugriff",
+	audit.EventExamSettingsSaved:     "Klausureinstellungen gespeichert",
+	audit.EventExamCurriculumSaved:   "Studienstruktur gespeichert",
+	audit.EventExamCurriculumDeleted: "Studienstruktur gelöscht",
+}
+
+var auditReasonLabels = map[string]string{
+	"incorrect_password":      "Falsches Passwort",
+	"account_not_found":       "Konto unbekannt",
+	"invalid_email":           "Ungültige E-Mail",
+	"invalid_form":            "Ungültige Eingabe",
+	"inactive":                "Konto inaktiv",
+	"unverified":              "E-Mail nicht bestätigt",
+	"email_exists":            "E-Mail bereits vergeben",
+	"invalid_link":            "Ungültiger Link",
+	"invalid_or_expired_link": "Link ungültig oder abgelaufen",
+	"login_required":          "Anmeldung erforderlich",
+	"insufficient_role":       "Keine Berechtigung",
+	"csrf_rejected":           "Formularprüfung fehlgeschlagen",
+	"password_reset":          "Passwort zurückgesetzt",
+	"password_changed":        "Passwort geändert",
+	"invitation_accepted":     "Einladung angenommen",
+	"account_access_revoked":  "Zugang entzogen",
+	"invalid_expiry":          "Sitzung ungültig",
+	"verification_queued":     "Bestätigung versendet",
+	"mail_queued":             "E-Mail vorgemerkt",
+}
+
+var auditDecisionLabels = map[string]string{
+	"approved": "Freigegeben",
+	"rejected": "Abgelehnt",
+}
+
+var auditFieldLabels = map[string]string{
+	"name":     "Name",
+	"email":    "E-Mail-Adresse",
+	"password": "Passwort",
+}
+
+var auditEntityLabels = map[string]string{
+	"program":    "Studiengang",
+	"regulation": "Prüfungsordnung",
+	"module":     "Modul",
+}
+
+func AuditCategoryLabel(category audit.Category) string {
+	if label, ok := auditCategoryLabels[category]; ok {
 		return label
 	}
-	return outcome
+	return "Sonstiges"
+}
+
+func AuditEventLabel(event audit.Event) string {
+	if label, ok := auditEventLabels[event]; ok {
+		return label
+	}
+	return "Aktivität"
+}
+
+func AuditOutcomeLabel(outcome audit.Outcome) string {
+	if label, ok := auditOutcomeLabels[outcome]; ok {
+		return label
+	}
+	return "Unbekannt"
+}
+
+func MatchingAuditEvents(query string) []audit.Event {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return nil
+	}
+	var matches []audit.Event
+	for _, meta := range audit.AllEvents() {
+		if strings.Contains(strings.ToLower(AuditEventLabel(meta.Event)), q) ||
+			strings.Contains(strings.ToLower(AuditCategoryLabel(meta.Category)), q) {
+			matches = append(matches, meta.Event)
+		}
+	}
+	return matches
+}
+
+func (e AuditEntry) DetailLabel() string {
+	var parts []string
+	if label, ok := auditEntityLabels[e.Entity]; ok {
+		parts = append(parts, label)
+	}
+	if label, ok := auditFieldLabels[e.Field]; ok {
+		parts = append(parts, label)
+	}
+	if label, ok := auditDecisionLabels[e.Decision]; ok {
+		parts = append(parts, label)
+	}
+	if label, ok := auditReasonLabels[e.Reason]; ok {
+		parts = append(parts, label)
+	}
+	return strings.Join(parts, " · ")
 }
 
 func (e AuditEntry) OutcomeColour() string {
 	switch e.Outcome {
-	case "success", "granted", "smtp_accepted":
+	case audit.OutcomeSuccess:
 		return "green"
-	case "rejected", "login_required", "insufficient_role", "invalid_email", "account_not_found", "incorrect_password", "invalid_form", "invalid_link", "invalid_or_expired_link", "email_exists", "smtp_failed", "client_error", "server_error", "error":
-		return "red"
-	case "mail_queued", "verification_queued":
+	case audit.OutcomePending:
 		return "blue"
+	case audit.OutcomeDenied:
+		return "orange"
+	case audit.OutcomeFailure:
+		return "red"
 	default:
 		return "grey"
 	}
@@ -115,8 +221,8 @@ func (a AdminPage) AuditPagination() ListPagination {
 	if a.Query != "" {
 		q.Set("search", a.Query)
 	}
-	if a.AuditEvent != "" {
-		q.Set("event", a.AuditEvent)
+	if a.AuditCategory != "" {
+		q.Set("category", a.AuditCategory)
 	}
 	if a.AuditOutcome != "" {
 		q.Set("outcome", a.AuditOutcome)
@@ -125,5 +231,5 @@ func (a AdminPage) AuditPagination() ListPagination {
 }
 
 func (a AdminPage) AuditFiltersActive() bool {
-	return a.Query != "" || a.AuditEvent != "" || a.AuditOutcome != ""
+	return a.Query != "" || a.AuditCategory != "" || a.AuditOutcome != ""
 }

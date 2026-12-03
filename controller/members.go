@@ -104,7 +104,7 @@ func (c *Handler) EditRole(w http.ResponseWriter, r *http.Request, a *view.Admin
 		}
 		fields = c.members.SaveRole(role)
 		if len(fields) == 0 {
-			audit.Content(r.Context(), "content.function_saved", role.Title, urls.AdminRolesPath)
+			audit.Content(r.Context(), audit.EventContentFunctionSaved, role.Title, urls.AdminRolesPath)
 			flash(w, "Die Änderungen wurden gespeichert.")
 			http.Redirect(w, r, urls.AdminRolesPath, http.StatusSeeOther)
 			return
@@ -164,7 +164,7 @@ func (c *Handler) EditPublicUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(fields) == 0 {
-			audit.Content(r.Context(), "content.member_saved", p.Name, urls.AdminRolesPath)
+			audit.Content(r.Context(), audit.EventContentMemberSaved, p.Name, urls.AdminRolesPath)
 			flash(w, "Die Änderungen wurden gespeichert.")
 			http.Redirect(w, r, urls.AdminRolesPath, http.StatusSeeOther)
 			return

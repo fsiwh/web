@@ -12,7 +12,9 @@ import (
 
 type Record struct {
 	Time                     time.Time
-	Event, Outcome           string
+	Event                    Event
+	Category                 Category
+	Outcome                  Outcome
 	ActorUserID, UserID      int64
 	RequestID, Method, Route string
 	Details                  []slog.Attr
@@ -38,8 +40,12 @@ func (s *Store) Record(ctx context.Context, record Record) error {
 	if record.UserID != 0 {
 		user = &record.UserID
 	}
+	category := record.Category
+	if category == "" {
+		category = EventCategory(record.Event)
+	}
 	return database.New(s.db).InsertAudit(ctx, database.InsertAuditParams{
-		OccurredAt: record.Time.UTC().Format(time.RFC3339), Event: record.Event, Outcome: record.Outcome,
+		OccurredAt: record.Time.UTC().Format(time.RFC3339), Event: string(record.Event), Category: string(category), Outcome: string(record.Outcome),
 		ActorUserID: actor, UserID: user, RequestID: record.RequestID, Method: record.Method, Route: record.Route, Details: string(details),
 	})
 }

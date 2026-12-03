@@ -52,7 +52,7 @@ func (c *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 		data.Forgot.Email = strings.TrimSpace(r.PostForm.Get("email"))
 		data.Forgot.EmailError = c.identity.EmailError(data.Forgot.Email)
 		if data.Forgot.EmailError != "" {
-			audit.Audit(r.Context(), "account.password_reset_requested", "invalid_email", 0)
+			audit.Audit(r.Context(), audit.EventAccountPasswordReset, audit.OutcomeFailure, 0, audit.Reason("invalid_email"))
 			status = http.StatusUnprocessableEntity
 		} else {
 			if err := c.identity.RequestReset(r.Context(), data.Forgot.Email); err != nil {
@@ -128,7 +128,7 @@ func (c *Handler) Login(w http.ResponseWriter, r *http.Request) {
 			data.Login.PasswordError = "Gib dein Passwort ein."
 		}
 		if data.Login.EmailError != "" || data.Login.PasswordError != "" {
-			audit.Audit(r.Context(), "account.login", "invalid_form", 0)
+			audit.Audit(r.Context(), audit.EventAccountLogin, audit.OutcomeFailure, 0, audit.Reason("invalid_form"))
 			status = http.StatusUnprocessableEntity
 		} else {
 			userID, err := c.identity.Login(r.Context(), data.Login.Email, r.PostForm.Get("password"))
@@ -221,7 +221,7 @@ func (c *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		}
 		form.NameError, form.EmailError, form.PasswordError = c.identity.RegistrationErrors(form.Name, form.Email, r.PostForm.Get("password"))
 		if form.NameError != "" || form.EmailError != "" || form.PasswordError != "" || form.ProgramError != "" || form.DegreeError != "" || form.VersionError != "" {
-			audit.Audit(r.Context(), "account.register", "invalid_form", 0)
+			audit.Audit(r.Context(), audit.EventAccountRegister, audit.OutcomeFailure, 0, audit.Reason("invalid_form"))
 			status = http.StatusUnprocessableEntity
 		} else {
 			err := c.identity.Register(r.Context(), form.Name, form.Email, r.PostForm.Get("password"), form.ProgramID, form.Degree, form.Version)

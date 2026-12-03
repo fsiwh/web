@@ -47,7 +47,7 @@
           {{ end }}
         {{ else if eq $.View "audit" }}
           {{ if eq $slot 0 }}
-            {{ $name = "event" }}{{ $label = "Aktivität" }}{{ $options = $.AuditEventOptions }}
+            {{ $name = "category" }}{{ $label = "Bereich" }}{{ $options = $.AuditCategoryOptions }}
           {{ else }}
             {{ $name = "outcome" }}{{ $label = "Ergebnis" }}{{ $options = $.AuditOutcomeOptions }}
           {{ end }}

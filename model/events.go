@@ -224,7 +224,7 @@ func (s *Events) Save(ctx context.Context, user int64, event string, d EventDraf
 		return "", err
 	}
 	committed = true
-	audit.Content(ctx, "content.event_saved", title, urls.Event(ref))
+	audit.Content(ctx, audit.EventContentEventSaved, title, urls.Event(ref))
 	if _, ok := sourceToken(oldKey, "calendar/covers/", ".jpg"); ok && oldKey != coverKey && s.storage != nil {
 		deleteBlobBestEffort(ctx, nil, s.storage.Delete, oldKey)
 	}

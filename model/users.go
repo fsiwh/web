@@ -136,7 +136,7 @@ func (s *Users) CreateLoginSession(ctx context.Context, userID int64, remember b
 	}
 	result, err := s.Session(ctx, value)
 	if err == nil && result != nil && result.Authenticated {
-		audit.Audit(ctx, "session.created", "success", result.UserID)
+		audit.Log(ctx, "session.created", "success", result.UserID)
 	}
 	return result, err
 }
@@ -169,16 +169,16 @@ func (s *Users) Session(ctx context.Context, value string) (*Session, error) {
 		if err := s.DeleteSession(ctx, value); err != nil {
 			return nil, err
 		}
-		event, reason := "session.revoked", "account_access_revoked"
 		switch {
-		case parseErr != nil:
-			reason = "invalid_expiry"
 		case !now.Before(expires):
-			event, reason = "session.expired", "expired"
+			audit.Log(ctx, "session.expired", "expired", userID)
 		case idleExpired:
-			event, reason = "session.expired", "inactive"
+			audit.Log(ctx, "session.expired", "inactive", userID)
+		case parseErr != nil:
+			audit.Audit(ctx, audit.EventSessionRevoked, audit.OutcomeSuccess, userID, audit.Reason("invalid_expiry"))
+		default:
+			audit.Audit(ctx, audit.EventSessionRevoked, audit.OutcomeSuccess, userID, audit.Reason("account_access_revoked"))
 		}
-		audit.Audit(ctx, event, reason, userID)
 		return nil, nil
 	}
 	return &Session{
@@ -212,31 +212,31 @@ func (s *Users) TouchSession(ctx context.Context, session *Session) error {
 
 func (s *Users) Login(ctx context.Context, email, password string) (int64, error) {
 	if s.EmailError(email) != "" {
-		audit.Audit(ctx, "account.login", "invalid_email", 0)
+		audit.Audit(ctx, audit.EventAccountLogin, audit.OutcomeFailure, 0, audit.Reason("invalid_email"))
 		return 0, ErrCredentials
 	}
 	user, err := s.queries.GetUserByEmail(ctx, normalizeEmail(email))
 	if errors.Is(err, sql.ErrNoRows) {
 		VerifyPassword(dummyArgon2Hash, password)
-		accountEvent(ctx, "account.login", "account_not_found", 0, email)
+		accountEvent(ctx, audit.EventAccountLogin, audit.OutcomeFailure, 0, email, audit.Reason("account_not_found"))
 		return 0, ErrCredentials
 	}
 	if err != nil {
 		return 0, err
 	}
 	if !VerifyPassword(user.Password, password) {
-		accountEvent(ctx, "account.login", "incorrect_password", user.ID, email)
+		accountEvent(ctx, audit.EventAccountLogin, audit.OutcomeFailure, user.ID, email, audit.Reason("incorrect_password"))
 		return 0, ErrCredentials
 	}
 	if user.Active != 1 {
-		accountEvent(ctx, "account.login", "inactive", user.ID, email)
+		accountEvent(ctx, audit.EventAccountLogin, audit.OutcomeDenied, user.ID, email, audit.Reason("inactive"))
 		return 0, ErrInactive
 	}
 	if user.Verified != 1 {
-		accountEvent(ctx, "account.login", "unverified", user.ID, email)
+		accountEvent(ctx, audit.EventAccountLogin, audit.OutcomeDenied, user.ID, email, audit.Reason("unverified"))
 		return 0, ErrUnverified
 	}
-	accountEvent(ctx, "account.login", "success", user.ID, email)
+	accountEvent(ctx, audit.EventAccountLogin, audit.OutcomeSuccess, user.ID, email)
 	return user.ID, nil
 }
 
@@ -357,13 +357,13 @@ func (s *Users) Register(ctx context.Context, name, email, password, programID, 
 		return user.ID, s.queueToken(ctx, tx, user.ID, normEmail, trimmedName, "verify")
 	})
 	if errors.Is(err, ErrEmailExists) {
-		accountEvent(ctx, "account.register", "email_exists", 0, email)
+		accountEvent(ctx, audit.EventAccountRegister, audit.OutcomeFailure, 0, email, audit.Reason("email_exists"))
 		return ErrEmailExists
 	}
 	if err != nil {
 		return err
 	}
-	accountEvent(ctx, "account.register", "verification_queued", userID, email)
+	accountEvent(ctx, audit.EventAccountRegister, audit.OutcomePending, userID, email, audit.Reason("verification_queued"))
 	return nil
 }
 
@@ -400,12 +400,12 @@ func (s *Users) queueLink(ctx context.Context, tx *sql.Tx, userID int64, email, 
 
 func (s *Users) RequestReset(ctx context.Context, email string) error {
 	if s.EmailError(email) != "" {
-		audit.Audit(ctx, "account.password_reset_requested", "invalid_email", 0)
+		audit.Audit(ctx, audit.EventAccountPasswordReset, audit.OutcomeFailure, 0, audit.Reason("invalid_email"))
 		return ErrCredentials
 	}
 	user, err := s.queries.GetUserByEmail(ctx, strings.TrimSpace(email))
 	if errors.Is(err, sql.ErrNoRows) {
-		accountEvent(ctx, "account.password_reset_requested", "account_not_found", 0, email)
+		accountEvent(ctx, audit.EventAccountPasswordReset, audit.OutcomeFailure, 0, email, audit.Reason("account_not_found"))
 		return nil
 	}
 	if err != nil {
@@ -416,7 +416,7 @@ func (s *Users) RequestReset(ctx context.Context, email string) error {
 	}); err != nil {
 		return err
 	}
-	accountEvent(ctx, "account.password_reset_requested", "mail_queued", user.ID, email)
+	accountEvent(ctx, audit.EventAccountPasswordReset, audit.OutcomePending, user.ID, email, audit.Reason("mail_queued"))
 	return nil
 }
 
@@ -441,7 +441,7 @@ func revokeAndNotify(ctx context.Context, q *database.Queries, userID int64, kin
 
 func (s *Users) ConsumeToken(ctx context.Context, value, kind, password string) error {
 	if len(value) != 64 || kind != "verify" && kind != "reset" {
-		audit.Audit(ctx, "account.token", "invalid_link", 0)
+		audit.Audit(ctx, audit.EventAccountVerification, audit.OutcomeFailure, 0, audit.Reason("invalid_link"))
 		return ErrToken
 	}
 	if kind == "verify" {
@@ -458,7 +458,7 @@ func (s *Users) ConsumeToken(ctx context.Context, value, kind, password string) 
 			return err
 		}
 		if !valid {
-			audit.Audit(ctx, "account.password_reset", "invalid_or_expired_link", 0)
+			audit.Audit(ctx, audit.EventAccountPasswordReset, audit.OutcomeFailure, 0, audit.Reason("invalid_or_expired_link"))
 			return ErrToken
 		}
 		if hash, err = hashValidPassword(password); err != nil {
@@ -530,19 +530,23 @@ func (s *Users) ConsumeToken(ctx context.Context, value, kind, password string) 
 		return q.DeleteUserAccountLinkMailByKind(ctx, database.DeleteUserAccountLinkMailByKindParams{UserID: userID, Kind: kind})
 	})
 	if tokenExpired {
-		audit.Audit(ctx, "account.token", "invalid_or_expired_link", 0)
+		event := audit.EventAccountVerification
+		if kind == "reset" {
+			event = audit.EventAccountPasswordReset
+		}
+		audit.Audit(ctx, event, audit.OutcomeFailure, 0, audit.Reason("invalid_or_expired_link"))
 	}
 	if err != nil {
 		return err
 	}
 	switch {
 	case replacement != "":
-		audit.Audit(ctx, "account.email_changed", "success", userID)
+		audit.Audit(ctx, audit.EventAccountUpdated, audit.OutcomeSuccess, userID, slog.String("field", "email"))
 	case kind == "verify":
-		audit.Audit(ctx, "account.email_confirmed", "success", userID)
+		audit.Audit(ctx, audit.EventAccountVerification, audit.OutcomeSuccess, userID)
 	default:
-		audit.Audit(ctx, "account.password_reset", "success", userID)
-		audit.Audit(ctx, "session.revoked", "password_reset", userID)
+		audit.Audit(ctx, audit.EventAccountPasswordReset, audit.OutcomeSuccess, userID)
+		audit.Audit(ctx, audit.EventSessionRevoked, audit.OutcomeSuccess, userID, audit.Reason("password_reset"))
 	}
 	return nil
 }
@@ -569,14 +573,14 @@ func (s *Users) DeliverMail(ctx context.Context, mailer Mailer) error {
 			err = mailer.SendPasswordResetEmail(m.Recipient, m.Name, m.Link)
 		}
 		if err != nil {
-			audit.Audit(ctx, "account.mail", "smtp_failed", m.UserID, slog.Int64("mail_id", m.ID), slog.String("kind", m.Kind))
+			audit.Log(ctx, "account.mail", "smtp_failed", m.UserID, slog.Int64("mail_id", m.ID), slog.String("kind", m.Kind))
 			failures = append(failures, fmt.Errorf("deliver queued mail: %w", err))
 			continue
 		}
 		if err := s.queries.DeleteAccountMail(ctx, m.ID); err != nil {
 			return err
 		}
-		audit.Audit(ctx, "account.mail", "smtp_accepted", m.UserID, slog.Int64("mail_id", m.ID), slog.String("kind", m.Kind))
+		audit.Log(ctx, "account.mail", "smtp_accepted", m.UserID, slog.Int64("mail_id", m.ID), slog.String("kind", m.Kind))
 	}
 	return errors.Join(failures...)
 }
@@ -612,13 +616,13 @@ func (s *Users) PurgeExpired(ctx context.Context) error {
 		return err
 	}
 	for userID, count := range expired {
-		audit.Audit(ctx, "session.expired", "purged", userID, slog.Int64("count", count))
+		audit.Log(ctx, "session.expired", "purged", userID, slog.Int64("count", count))
 	}
 	if tokenCount > 0 {
-		audit.Audit(ctx, "account.tokens_expired", "purged", 0, slog.Int64("count", tokenCount))
+		audit.Log(ctx, "account.tokens_expired", "purged", 0, slog.Int64("count", tokenCount))
 	}
 	if mailCount > 0 {
-		audit.Audit(ctx, "account.mail", "expired_or_revoked", 0, slog.Int64("count", mailCount))
+		audit.Log(ctx, "account.mail", "expired_or_revoked", 0, slog.Int64("count", mailCount))
 	}
 	return nil
 }
@@ -756,8 +760,8 @@ func (s *Users) AcceptInvitation(ctx context.Context, value, password string) er
 	if err != nil {
 		return err
 	}
-	audit.Audit(ctx, "account.invitation_accepted", "success", userID)
-	audit.Audit(ctx, "session.revoked", "invitation_accepted", userID)
+	audit.Audit(ctx, audit.EventAccountInvitationAccepted, audit.OutcomeSuccess, userID)
+	audit.Audit(ctx, audit.EventSessionRevoked, audit.OutcomeSuccess, userID, audit.Reason("invitation_accepted"))
 	return nil
 }
 
@@ -776,7 +780,7 @@ func (s *Users) ResendConfirmation(ctx context.Context, userID int64) (bool, err
 		return true, s.queueLink(ctx, tx, user.ID, user.Email, user.Name, "verify", path)
 	})
 	if err == nil && sent {
-		accountEvent(ctx, "account.confirmation_resent", "mail_queued", userID, email)
+		accountEvent(ctx, audit.EventAccountVerification, audit.OutcomePending, userID, email, audit.Reason("mail_queued"))
 	}
 	return sent, err
 }
@@ -794,7 +798,7 @@ func (s *Users) ChangeName(ctx context.Context, userID int64, name string) error
 	if err := requireOneRow(s.queries.UpdateAccountName(ctx, database.UpdateAccountNameParams{UserID: userID, Name: name})); err != nil {
 		return err
 	}
-	audit.Audit(ctx, "account.name_changed", "success", userID)
+	audit.Audit(ctx, audit.EventAccountUpdated, audit.OutcomeSuccess, userID, slog.String("field", "name"))
 	return nil
 }
 
@@ -804,7 +808,7 @@ func (s *Users) preferenceCredential(ctx context.Context, userID int64, password
 		return "", err
 	}
 	if !VerifyPassword(hash, password) {
-		audit.Audit(ctx, "account.preferences", "incorrect_password", userID)
+		audit.Audit(ctx, audit.EventAccountUpdated, audit.OutcomeFailure, userID, audit.Reason("incorrect_password"))
 		return "", ErrCurrentPassword
 	}
 	return hash, nil
@@ -844,7 +848,7 @@ func (s *Users) RequestEmailChange(ctx context.Context, userID int64, email, pas
 	}); err != nil {
 		return err
 	}
-	audit.Audit(ctx, "account.email_change_requested", "mail_queued", userID)
+	audit.Audit(ctx, audit.EventAccountUpdated, audit.OutcomePending, userID, slog.String("field", "email"), audit.Reason("mail_queued"))
 	return nil
 }
 
@@ -870,8 +874,8 @@ func (s *Users) ChangePassword(ctx context.Context, userID int64, sessionID, cur
 	}); err != nil {
 		return err
 	}
-	audit.Audit(ctx, "account.password_changed", "success", userID)
-	audit.Audit(ctx, "session.revoked", "password_changed_other_sessions", userID)
+	audit.Audit(ctx, audit.EventAccountUpdated, audit.OutcomeSuccess, userID, slog.String("field", "password"))
+	audit.Audit(ctx, audit.EventSessionRevoked, audit.OutcomeSuccess, userID, audit.Reason("password_changed"))
 	return nil
 }
 
@@ -1005,8 +1009,9 @@ func CreateUserTx(ctx context.Context, tx *sql.Tx, params database.CreateUserPar
 	return user, err
 }
 
-func accountEvent(ctx context.Context, event, outcome string, userID int64, email string) {
+func accountEvent(ctx context.Context, event audit.Event, outcome audit.Outcome, userID int64, email string, details ...slog.Attr) {
 	_, domain, _ := strings.Cut(normalizeEmail(email), "@")
 	domain = strings.NewReplacer("\r", "", "\n", "").Replace(domain)
-	audit.Audit(ctx, event, outcome, userID, slog.String("email_domain", domain))
+	attrs := append([]slog.Attr{slog.String("email_domain", domain)}, details...)
+	audit.Audit(ctx, event, outcome, userID, attrs...)
 }

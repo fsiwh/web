@@ -57,14 +57,14 @@ func TestEditorActivitiesExcludeAccountsSecurityAndDrafts(t *testing.T) {
 	}
 	s := contentSession(t, c, 900)
 	store := audit.NewStore(db)
-	for _, event := range []string{"account.login", "submission.draft_saved", "content.unapproved_future_event"} {
-		must(t, store.Record(t.Context(), audit.Record{Time: time.Now(), Event: event, Outcome: "security-only-outcome", ActorUserID: 42, Details: []slog.Attr{slog.String("content_label", "Private draft title")}}))
+	for _, event := range []audit.Event{audit.EventAccountLogin, audit.EventExamDraftSaved, audit.Event("content.unapproved_future_event")} {
+		must(t, store.Record(t.Context(), audit.Record{Time: time.Now(), Event: event, Outcome: audit.OutcomeDenied, ActorUserID: 42, Details: []slog.Attr{slog.String("content_label", "Private draft title")}}))
 	}
 	ctx := audit.WithRecorder(t.Context(), store)
 	for range 21 {
-		audit.Content(ctx, "content.news_saved", "Editorial news", "/news")
+		audit.Content(ctx, audit.EventContentNewsSaved, "Editorial news", "/news")
 	}
-	for _, query := range []string{"?event=account.login&outcome=security-only-outcome", "?page=2"} {
+	for _, query := range []string{"?category=account&outcome=security-only-outcome", "?page=2"} {
 		w := contentRequest(c, "GET", "/admin/audit"+query, s, nil)
 		body := w.Body.String()
 		if w.Code != 200 || !strings.Contains(body, "21 Aktivitäten") || !strings.Contains(body, "Editorial news") || strings.Contains(body, "Private draft title") || strings.Contains(body, "security-only-outcome") || strings.Contains(body, "Kim Muster") {
