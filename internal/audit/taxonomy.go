@@ -138,10 +138,6 @@ func ValidOutcome(o Outcome) bool {
 	return slices.Contains(outcomeOrder, o)
 }
 
-func ValidCategory(c Category) bool {
-	return slices.Contains(categoryOrder, c)
-}
-
 func EventCategory(e Event) Category {
 	if meta, ok := eventByKey[e]; ok {
 		return meta.Category
