@@ -15,23 +15,31 @@ SELECT count(*) FROM audit e
 	LEFT JOIN public_ids ap ON ap.namespace='users' AND ap.record_id=CAST(a.id AS TEXT) AND ap.retired=0
 	LEFT JOIN users u ON u.id=e.user_id AND u.deleted_at IS NULL
 	LEFT JOIN public_ids up ON up.namespace='users' AND up.record_id=CAST(u.id AS TEXT) AND up.retired=0
-WHERE (CAST(?1 AS TEXT) = '' OR e.event = ?1)
+WHERE (CAST(?1 AS TEXT) = '' OR e.category = ?1)
   AND (CAST(?2 AS TEXT) = '' OR e.outcome = ?2)
-  AND (CAST(?3 AS TEXT) = '' OR instr(lower(e.event), ?3) > 0
+  AND (CAST(?3 AS TEXT) = ''
+    OR (CAST(?4 AS TEXT) <> '' AND instr(?4, ',' || e.event || ',') > 0)
     OR instr(lower(coalesce(a.name, '')), ?3) > 0
     OR instr(lower(coalesce(a.email, '')), ?3) > 0
     OR instr(lower(coalesce(u.name, '')), ?3) > 0
-    OR instr(lower(coalesce(u.email, '')), ?3) > 0)
+    OR instr(lower(coalesce(u.email, '')), ?3) > 0
+    OR instr(lower(coalesce(CAST(json_extract(e.details, '$.content_label') AS TEXT), '')), ?3) > 0)
 `
 
 type CountAuditEntriesParams struct {
-	EventFilter   string `json:"event_filter"`
-	OutcomeFilter string `json:"outcome_filter"`
-	Search        string `json:"search"`
+	CategoryFilter string `json:"category_filter"`
+	OutcomeFilter  string `json:"outcome_filter"`
+	Search         string `json:"search"`
+	EventMatches   string `json:"event_matches"`
 }
 
 func (q *Queries) CountAuditEntries(ctx context.Context, arg CountAuditEntriesParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countAuditEntries, arg.EventFilter, arg.OutcomeFilter, arg.Search)
+	row := q.db.QueryRowContext(ctx, countAuditEntries,
+		arg.CategoryFilter,
+		arg.OutcomeFilter,
+		arg.Search,
+		arg.EventMatches,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -39,46 +47,55 @@ func (q *Queries) CountAuditEntries(ctx context.Context, arg CountAuditEntriesPa
 
 const countEditorialEntries = `-- name: CountEditorialEntries :one
 WITH editorial AS (
- SELECT e.id,e.occurred_at,e.event,e.outcome,
- CASE WHEN e.event IN ('submission.submitted','submission.reviewed','submission.edited')
+ SELECT e.id,e.occurred_at,e.event,e.category,e.outcome,
+ COALESCE(CAST(json_extract(e.details,'$.decision') AS TEXT),'') AS decision,
+ CASE WHEN e.event IN ('exam.submitted','exam.reviewed','exam.submission_edited')
  THEN COALESCE((SELECT group_concat(DISTINCT m.name) FROM exams a JOIN modules m ON m.id=a.module_id WHERE a.request_id=r.id AND a.deleted_at IS NULL),'Einreichung')
  ELSE COALESCE(CAST(json_extract(e.details,'$.content_label') AS TEXT),'') END AS content,
- CASE WHEN e.event IN ('submission.submitted','submission.reviewed','submission.edited') THEN '/admin/submissions/' || ref.public_id
+ CASE WHEN e.event IN ('exam.submitted','exam.reviewed','exam.submission_edited') THEN '/admin/submissions/' || ref.public_id
  ELSE COALESCE(CAST(json_extract(e.details,'$.content_url') AS TEXT),'') END AS content_url
  FROM audit e
  LEFT JOIN public_ids ref ON ref.namespace='submissions' AND ref.public_id=json_extract(e.details,'$.submission_id') AND ref.retired=0
  LEFT JOIN submissions r ON CAST(r.id AS TEXT)=ref.record_id
- WHERE (e.event IN ('submission.submitted','submission.reviewed','submission.edited') AND r.status!='draft')
+ WHERE (e.event IN ('exam.submitted','exam.reviewed','exam.submission_edited') AND r.status!='draft')
  OR e.event IN ('content.news_saved','content.discussion_saved','content.comment_edited','content.event_saved','content.meeting_published','content.photo_visibility','content.member_saved','content.function_saved','content.settings_saved')
 )
 SELECT count(*) FROM editorial
-WHERE (CAST(?1 AS TEXT) = '' OR event = ?1)
+WHERE (CAST(?1 AS TEXT) = '' OR category = ?1)
   AND (CAST(?2 AS TEXT) = '' OR outcome = ?2)
-  AND (CAST(?3 AS TEXT) = '' OR instr(lower(event), ?3) > 0
+  AND (CAST(?3 AS TEXT) = ''
+    OR (CAST(?4 AS TEXT) <> '' AND instr(?4, ',' || event || ',') > 0)
     OR instr(lower(content), ?3) > 0)
 `
 
 type CountEditorialEntriesParams struct {
-	EventFilter   string `json:"event_filter"`
-	OutcomeFilter string `json:"outcome_filter"`
-	Search        string `json:"search"`
+	CategoryFilter string `json:"category_filter"`
+	OutcomeFilter  string `json:"outcome_filter"`
+	Search         string `json:"search"`
+	EventMatches   string `json:"event_matches"`
 }
 
 func (q *Queries) CountEditorialEntries(ctx context.Context, arg CountEditorialEntriesParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countEditorialEntries, arg.EventFilter, arg.OutcomeFilter, arg.Search)
+	row := q.db.QueryRowContext(ctx, countEditorialEntries,
+		arg.CategoryFilter,
+		arg.OutcomeFilter,
+		arg.Search,
+		arg.EventMatches,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
 const insertAudit = `-- name: InsertAudit :exec
-INSERT INTO audit (occurred_at, event, outcome, actor_user_id, user_id, request_id, method, route, details)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO audit (occurred_at, event, category, outcome, actor_user_id, user_id, request_id, method, route, details)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertAuditParams struct {
 	OccurredAt  string `json:"occurred_at"`
 	Event       string `json:"event"`
+	Category    string `json:"category"`
 	Outcome     string `json:"outcome"`
 	ActorUserID *int64 `json:"actor_user_id"`
 	UserID      *int64 `json:"user_id"`
@@ -92,6 +109,7 @@ func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error 
 	_, err := q.db.ExecContext(ctx, insertAudit,
 		arg.OccurredAt,
 		arg.Event,
+		arg.Category,
 		arg.Outcome,
 		arg.ActorUserID,
 		arg.UserID,
@@ -104,7 +122,7 @@ func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error 
 }
 
 const listAuditEntries = `-- name: ListAuditEntries :many
-SELECT e.occurred_at, e.event, e.outcome,
+SELECT e.occurred_at, e.event, e.category, e.outcome, e.details,
   COALESCE(e.actor_user_id, 0) AS actor_id, COALESCE(a.name, '') AS actor_name,
   COALESCE(ap.public_id, '') AS actor_public_id,
   COALESCE(e.user_id, 0) AS user_id, COALESCE(u.name, '') AS user_name,
@@ -114,28 +132,33 @@ FROM audit e
 	LEFT JOIN public_ids ap ON ap.namespace='users' AND ap.record_id=CAST(a.id AS TEXT) AND ap.retired=0
 	LEFT JOIN users u ON u.id=e.user_id AND u.deleted_at IS NULL
 	LEFT JOIN public_ids up ON up.namespace='users' AND up.record_id=CAST(u.id AS TEXT) AND up.retired=0
-WHERE (CAST(?1 AS TEXT) = '' OR e.event = ?1)
+WHERE (CAST(?1 AS TEXT) = '' OR e.category = ?1)
   AND (CAST(?2 AS TEXT) = '' OR e.outcome = ?2)
-  AND (CAST(?3 AS TEXT) = '' OR instr(lower(e.event), ?3) > 0
+  AND (CAST(?3 AS TEXT) = ''
+    OR (CAST(?4 AS TEXT) <> '' AND instr(?4, ',' || e.event || ',') > 0)
     OR instr(lower(coalesce(a.name, '')), ?3) > 0
     OR instr(lower(coalesce(a.email, '')), ?3) > 0
     OR instr(lower(coalesce(u.name, '')), ?3) > 0
-    OR instr(lower(coalesce(u.email, '')), ?3) > 0)
-ORDER BY e.occurred_at DESC, e.id DESC LIMIT ?5 OFFSET ?4
+    OR instr(lower(coalesce(u.email, '')), ?3) > 0
+    OR instr(lower(coalesce(CAST(json_extract(e.details, '$.content_label') AS TEXT), '')), ?3) > 0)
+ORDER BY e.occurred_at DESC, e.id DESC LIMIT ?6 OFFSET ?5
 `
 
 type ListAuditEntriesParams struct {
-	EventFilter   string `json:"event_filter"`
-	OutcomeFilter string `json:"outcome_filter"`
-	Search        string `json:"search"`
-	PageOffset    int64  `json:"page_offset"`
-	PageSize      int64  `json:"page_size"`
+	CategoryFilter string `json:"category_filter"`
+	OutcomeFilter  string `json:"outcome_filter"`
+	Search         string `json:"search"`
+	EventMatches   string `json:"event_matches"`
+	PageOffset     int64  `json:"page_offset"`
+	PageSize       int64  `json:"page_size"`
 }
 
 type ListAuditEntriesRow struct {
 	OccurredAt    string `json:"occurred_at"`
 	Event         string `json:"event"`
+	Category      string `json:"category"`
 	Outcome       string `json:"outcome"`
+	Details       string `json:"details"`
 	ActorID       int64  `json:"actor_id"`
 	ActorName     string `json:"actor_name"`
 	ActorPublicID string `json:"actor_public_id"`
@@ -146,9 +169,10 @@ type ListAuditEntriesRow struct {
 
 func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesParams) ([]ListAuditEntriesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listAuditEntries,
-		arg.EventFilter,
+		arg.CategoryFilter,
 		arg.OutcomeFilter,
 		arg.Search,
+		arg.EventMatches,
 		arg.PageOffset,
 		arg.PageSize,
 	)
@@ -162,7 +186,9 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 		if err := rows.Scan(
 			&i.OccurredAt,
 			&i.Event,
+			&i.Category,
 			&i.Outcome,
+			&i.Details,
 			&i.ActorID,
 			&i.ActorName,
 			&i.ActorPublicID,
@@ -183,81 +209,55 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 	return items, nil
 }
 
-const listAuditOptions = `-- name: ListAuditOptions :many
-SELECT DISTINCT event, outcome FROM audit ORDER BY event, outcome
-`
-
-type ListAuditOptionsRow struct {
-	Event   string `json:"event"`
-	Outcome string `json:"outcome"`
-}
-
-func (q *Queries) ListAuditOptions(ctx context.Context) ([]ListAuditOptionsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listAuditOptions)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListAuditOptionsRow
-	for rows.Next() {
-		var i ListAuditOptionsRow
-		if err := rows.Scan(&i.Event, &i.Outcome); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listEditorialEntries = `-- name: ListEditorialEntries :many
 WITH editorial AS (
- SELECT e.id,e.occurred_at,e.event,e.outcome,
- CASE WHEN e.event IN ('submission.submitted','submission.reviewed','submission.edited')
+ SELECT e.id,e.occurred_at,e.event,e.category,e.outcome,
+ COALESCE(CAST(json_extract(e.details,'$.decision') AS TEXT),'') AS decision,
+ CASE WHEN e.event IN ('exam.submitted','exam.reviewed','exam.submission_edited')
  THEN COALESCE((SELECT group_concat(DISTINCT m.name) FROM exams a JOIN modules m ON m.id=a.module_id WHERE a.request_id=r.id AND a.deleted_at IS NULL),'Einreichung')
  ELSE COALESCE(CAST(json_extract(e.details,'$.content_label') AS TEXT),'') END AS content,
- CASE WHEN e.event IN ('submission.submitted','submission.reviewed','submission.edited') THEN '/admin/submissions/' || ref.public_id
+ CASE WHEN e.event IN ('exam.submitted','exam.reviewed','exam.submission_edited') THEN '/admin/submissions/' || ref.public_id
  ELSE COALESCE(CAST(json_extract(e.details,'$.content_url') AS TEXT),'') END AS content_url
  FROM audit e
  LEFT JOIN public_ids ref ON ref.namespace='submissions' AND ref.public_id=json_extract(e.details,'$.submission_id') AND ref.retired=0
  LEFT JOIN submissions r ON CAST(r.id AS TEXT)=ref.record_id
- WHERE (e.event IN ('submission.submitted','submission.reviewed','submission.edited') AND r.status!='draft')
+ WHERE (e.event IN ('exam.submitted','exam.reviewed','exam.submission_edited') AND r.status!='draft')
  OR e.event IN ('content.news_saved','content.discussion_saved','content.comment_edited','content.event_saved','content.meeting_published','content.photo_visibility','content.member_saved','content.function_saved','content.settings_saved')
 )
-SELECT occurred_at, event, outcome, CAST(content AS TEXT) AS content, CAST(content_url AS TEXT) AS content_url FROM editorial
-WHERE (CAST(?1 AS TEXT) = '' OR event = ?1)
+SELECT occurred_at, event, category, outcome, CAST(content AS TEXT) AS content, CAST(content_url AS TEXT) AS content_url, CAST(decision AS TEXT) AS decision FROM editorial
+WHERE (CAST(?1 AS TEXT) = '' OR category = ?1)
   AND (CAST(?2 AS TEXT) = '' OR outcome = ?2)
-  AND (CAST(?3 AS TEXT) = '' OR instr(lower(event), ?3) > 0
+  AND (CAST(?3 AS TEXT) = ''
+    OR (CAST(?4 AS TEXT) <> '' AND instr(?4, ',' || event || ',') > 0)
     OR instr(lower(content), ?3) > 0)
-ORDER BY occurred_at DESC, id DESC LIMIT ?5 OFFSET ?4
+ORDER BY occurred_at DESC, id DESC LIMIT ?6 OFFSET ?5
 `
 
 type ListEditorialEntriesParams struct {
-	EventFilter   string `json:"event_filter"`
-	OutcomeFilter string `json:"outcome_filter"`
-	Search        string `json:"search"`
-	PageOffset    int64  `json:"page_offset"`
-	PageSize      int64  `json:"page_size"`
+	CategoryFilter string `json:"category_filter"`
+	OutcomeFilter  string `json:"outcome_filter"`
+	Search         string `json:"search"`
+	EventMatches   string `json:"event_matches"`
+	PageOffset     int64  `json:"page_offset"`
+	PageSize       int64  `json:"page_size"`
 }
 
 type ListEditorialEntriesRow struct {
 	OccurredAt string `json:"occurred_at"`
 	Event      string `json:"event"`
+	Category   string `json:"category"`
 	Outcome    string `json:"outcome"`
 	Content    string `json:"content"`
 	ContentUrl string `json:"content_url"`
+	Decision   string `json:"decision"`
 }
 
 func (q *Queries) ListEditorialEntries(ctx context.Context, arg ListEditorialEntriesParams) ([]ListEditorialEntriesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listEditorialEntries,
-		arg.EventFilter,
+		arg.CategoryFilter,
 		arg.OutcomeFilter,
 		arg.Search,
+		arg.EventMatches,
 		arg.PageOffset,
 		arg.PageSize,
 	)
@@ -271,55 +271,12 @@ func (q *Queries) ListEditorialEntries(ctx context.Context, arg ListEditorialEnt
 		if err := rows.Scan(
 			&i.OccurredAt,
 			&i.Event,
+			&i.Category,
 			&i.Outcome,
 			&i.Content,
 			&i.ContentUrl,
+			&i.Decision,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listEditorialOptions = `-- name: ListEditorialOptions :many
-WITH editorial AS (
- SELECT e.id,e.occurred_at,e.event,e.outcome,
- CASE WHEN e.event IN ('submission.submitted','submission.reviewed','submission.edited')
- THEN COALESCE((SELECT group_concat(DISTINCT m.name) FROM exams a JOIN modules m ON m.id=a.module_id WHERE a.request_id=r.id AND a.deleted_at IS NULL),'Einreichung')
- ELSE COALESCE(CAST(json_extract(e.details,'$.content_label') AS TEXT),'') END AS content,
- CASE WHEN e.event IN ('submission.submitted','submission.reviewed','submission.edited') THEN '/admin/submissions/' || ref.public_id
- ELSE COALESCE(CAST(json_extract(e.details,'$.content_url') AS TEXT),'') END AS content_url
- FROM audit e
- LEFT JOIN public_ids ref ON ref.namespace='submissions' AND ref.public_id=json_extract(e.details,'$.submission_id') AND ref.retired=0
- LEFT JOIN submissions r ON CAST(r.id AS TEXT)=ref.record_id
- WHERE (e.event IN ('submission.submitted','submission.reviewed','submission.edited') AND r.status!='draft')
- OR e.event IN ('content.news_saved','content.discussion_saved','content.comment_edited','content.event_saved','content.meeting_published','content.photo_visibility','content.member_saved','content.function_saved','content.settings_saved')
-)
-SELECT DISTINCT event, outcome FROM editorial ORDER BY event, outcome
-`
-
-type ListEditorialOptionsRow struct {
-	Event   string `json:"event"`
-	Outcome string `json:"outcome"`
-}
-
-func (q *Queries) ListEditorialOptions(ctx context.Context) ([]ListEditorialOptionsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listEditorialOptions)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListEditorialOptionsRow
-	for rows.Next() {
-		var i ListEditorialOptionsRow
-		if err := rows.Scan(&i.Event, &i.Outcome); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

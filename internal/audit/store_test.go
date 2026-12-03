@@ -48,7 +48,7 @@ func auditCanceledRequest(t *testing.T) {
 	ctx = audit.WithActor(ctx, 900)
 	ctx, cancel := context.WithCancel(ctx)
 	cancel()
-	audit.Audit(ctx, "submission.reviewed", "success", 42,
+	audit.Audit(ctx, audit.EventExamReviewed, audit.OutcomeSuccess, 42,
 		slog.String("submission_id", "public-submission"),
 		slog.Group("change", slog.String("status", "approved")))
 	queries := fixture.New(db)
@@ -62,7 +62,7 @@ func auditCanceledRequest(t *testing.T) {
 	if err := json.Unmarshal([]byte(event.Details), &details); err != nil {
 		t.Fatal(err)
 	}
-	if !event.ActorUserID.Valid || event.ActorUserID.Int64 != 900 || !event.UserID.Valid || event.UserID.Int64 != 42 || event.RequestID != requestID || event.Event != "submission.reviewed" || event.Outcome != "success" || event.Method != "POST" || event.Route != "POST /admin/submissions/{submission}/review" || details.SubmissionID != "public-submission" || details.Change.Status != "approved" {
+	if !event.ActorUserID.Valid || event.ActorUserID.Int64 != 900 || !event.UserID.Valid || event.UserID.Int64 != 42 || event.RequestID != requestID || event.Event != string(audit.EventExamReviewed) || event.Category != string(audit.CategoryExams) || event.Outcome != string(audit.OutcomeSuccess) || event.Method != "POST" || event.Route != "POST /admin/submissions/{submission}/review" || details.SubmissionID != "public-submission" || details.Change.Status != "approved" {
 		t.Fatal("persisted audit lost correlation, actor, subject or details")
 	}
 	if _, err := time.Parse(time.RFC3339Nano, event.OccurredAt); err != nil || !strings.HasSuffix(event.OccurredAt, "Z") {
@@ -79,7 +79,7 @@ func auditCanceledRequest(t *testing.T) {
 	if count, err := queries.CountAuditEventsByUser(t.Context(), sql.NullInt64{Int64: 42, Valid: true}); err != nil || count != 1 {
 		t.Fatalf("audit history did not survive deletion: got %d events, err = %v", count, err)
 	}
-	page, err := audit.NewStore(db).List(t.Context(), audit.Filter{Event: "submission.reviewed"}, 1)
+	page, err := audit.NewStore(db).List(t.Context(), audit.Filter{Category: audit.CategoryExams}, 1)
 	if err != nil || page.Total != 1 || len(page.Entries) != 1 {
 		t.Fatalf("deleted subject's event was not listed: %+v, %v", page, err)
 	}
@@ -97,7 +97,7 @@ func auditStorageFailure(t *testing.T) {
 	var logs bytes.Buffer
 	ctx := audit.WithLogger(context.Background(), slog.New(slog.NewJSONHandler(&logs, nil)))
 	ctx = audit.WithRecorder(ctx, audit.NewStore(db))
-	audit.Audit(ctx, "account.login", "success", 42)
+	audit.Audit(ctx, audit.EventAccountLogin, audit.OutcomeSuccess, 42)
 	if !strings.Contains(logs.String(), `"event":"account.login"`) || !strings.Contains(logs.String(), "audit persistence failed") {
 		t.Fatal("storage failure lost the event or was not reported")
 	}
@@ -114,7 +114,7 @@ func auditContentFields(t *testing.T) {
 	ctx = audit.WithRecorder(ctx, audit.NewStore(db))
 	ctx, requestID := audit.WithRequest(ctx, "POST", "POST /admin/news/{news}")
 	ctx = audit.WithActor(ctx, 42)
-	audit.Content(ctx, "content.news_saved", "Council\r\nNews", "/news")
+	audit.Content(ctx, audit.EventContentNewsSaved, "Council\r\nNews", "/news")
 	event := onlyAuditEvent(t, fixture.New(db))
 	var details map[string]string
 	if err := json.Unmarshal([]byte(event.Details), &details); err != nil {
@@ -162,43 +162,43 @@ func TestEditorialAuditProjection(t *testing.T) {
 	store := audit.NewStore(db)
 	ctx := audit.WithRecorder(audit.WithLogger(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil))), store)
 	ctx = audit.WithActor(ctx, 42)
-	audit.Content(ctx, "content.news_saved", "Council update", "/news")
-	audit.Audit(ctx, "submission.submitted", "success", 42, slog.String("submission_id", "Request000A"), slog.String("note", "Internal Note"))
-	audit.Audit(ctx, "submission.edited", "draft-only", 42, slog.String("submission_id", "Request000E"))
-	audit.Audit(ctx, "submission.reviewed", "retired-only", 42, slog.String("submission_id", "Request000I"))
-	audit.Audit(ctx, "submission.reviewed", "unresolved-only", 42, slog.String("submission_id", "Request000M"))
-	audit.Audit(ctx, "account.login", "incorrect_password", 42)
+	audit.Content(ctx, audit.EventContentNewsSaved, "Council update", "/news")
+	audit.Audit(ctx, audit.EventExamSubmitted, audit.OutcomeSuccess, 42, slog.String("submission_id", "Request000A"), slog.String("note", "Internal Note"))
+	audit.Audit(ctx, audit.EventExamSubmissionEdited, audit.OutcomeSuccess, 42, slog.String("submission_id", "Request000E"))
+	audit.Audit(ctx, audit.EventExamReviewed, audit.OutcomeSuccess, 42, slog.String("submission_id", "Request000I"))
+	audit.Audit(ctx, audit.EventExamReviewed, audit.OutcomeSuccess, 42, slog.String("submission_id", "Request000M"))
+	audit.Audit(ctx, audit.EventAccountLogin, audit.OutcomeFailure, 42, audit.Reason("incorrect_password"))
 
 	for _, tc := range []struct {
 		name, query string
-		want        []string
+		want        []audit.Event
 	}{
-		{"visible events", "", []string{"submission.submitted", "content.news_saved"}},
-		{"visible label", " Council UPDATE ", []string{"content.news_saved"}},
+		{"visible events", "", []audit.Event{audit.EventExamSubmitted, audit.EventContentNewsSaved}},
+		{"visible label", " Council UPDATE ", []audit.Event{audit.EventContentNewsSaved}},
 		{"account details", "Alex Example", nil},
 		{"arbitrary details", "Internal Note", nil},
-		{"hidden event", "submission.edited", nil},
+		{"hidden event", "exam.submission_edited", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			page, err := store.EditorialList(ctx, audit.Filter{Query: tc.query}, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(page.Events, []string{"content.news_saved", "submission.submitted"}) || !slices.Equal(page.Outcomes, []string{"success"}) {
-				t.Errorf("unexpected filter options: %v / %v", page.Events, page.Outcomes)
+			if !slices.Equal(page.Categories, audit.EditorialCategories()) || !slices.Equal(page.Outcomes, audit.AllOutcomes()) {
+				t.Errorf("unexpected filter options: %v / %v", page.Categories, page.Outcomes)
 			}
-			var events []string
+			var events []audit.Event
 			for _, entry := range page.Entries {
 				events = append(events, entry.Event)
 				if entry.Actor != (audit.Account{}) || entry.User != (audit.Account{}) {
 					t.Errorf("editorial entry exposes an account: %+v", entry)
 				}
 				switch entry.Event {
-				case "content.news_saved":
+				case audit.EventContentNewsSaved:
 					if entry.Content != "Council update" || entry.ContentURL != "/news" {
 						t.Errorf("wrong news projection: %+v", entry)
 					}
-				case "submission.submitted":
+				case audit.EventExamSubmitted:
 					if entry.Content != "Einreichung" || entry.ContentURL != "/admin/submissions/Request000A" {
 						t.Errorf("wrong submission projection: %+v", entry)
 					}

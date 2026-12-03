@@ -13,33 +13,49 @@ func (s *Store) EditorialList(ctx context.Context, filter Filter, number int) (P
 	if number < 1 {
 		return page, sql.ErrNoRows
 	}
+	page.setFilter(filter, EditorialCategories())
+	f := page.Filter
+	query := strings.ToLower(f.Query)
+	eventMatches := formatEventMatches(f.EventMatches)
+
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return page, err
 	}
 	defer tx.Rollback()
 	q := database.New(tx)
-	options, err := q.ListEditorialOptions(ctx)
-	if err != nil {
-		return page, err
-	}
-	for _, option := range options {
-		page.addOptions(option.Event, option.Outcome)
-	}
-	page.setFilter(filter)
-	f := page.Filter
-	query := strings.ToLower(f.Query)
-	total, err := q.CountEditorialEntries(ctx, database.CountEditorialEntriesParams{EventFilter: f.Event, OutcomeFilter: f.Outcome, Search: query})
+
+	total, err := q.CountEditorialEntries(ctx, database.CountEditorialEntriesParams{
+		CategoryFilter: string(f.Category),
+		OutcomeFilter:  string(f.Outcome),
+		Search:         query,
+		EventMatches:   eventMatches,
+	})
 	if err != nil {
 		return page, err
 	}
 	page.Total = int(total)
-	rows, err := q.ListEditorialEntries(ctx, database.ListEditorialEntriesParams{EventFilter: f.Event, OutcomeFilter: f.Outcome, Search: query, PageSize: PerPage, PageOffset: int64(number-1) * PerPage})
+	rows, err := q.ListEditorialEntries(ctx, database.ListEditorialEntriesParams{
+		CategoryFilter: string(f.Category),
+		OutcomeFilter:  string(f.Outcome),
+		Search:         query,
+		EventMatches:   eventMatches,
+		PageSize:       PerPage,
+		PageOffset:     int64(number-1) * PerPage,
+	})
 	if err != nil {
 		return page, err
 	}
 	for _, row := range rows {
-		page.Entries = append(page.Entries, Entry{OccurredAt: row.OccurredAt, Event: row.Event, Outcome: row.Outcome, Content: row.Content, ContentURL: row.ContentUrl})
+		page.Entries = append(page.Entries, Entry{
+			OccurredAt: row.OccurredAt,
+			Event:      Event(row.Event),
+			Category:   Category(row.Category),
+			Outcome:    Outcome(row.Outcome),
+			Decision:   row.Decision,
+			Content:    row.Content,
+			ContentURL: row.ContentUrl,
+		})
 	}
 	return page, tx.Commit()
 }

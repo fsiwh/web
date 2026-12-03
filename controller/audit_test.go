@@ -59,8 +59,8 @@ func TestAccountAuditCorrelatesRequestsWithoutLeakingSecrets(t *testing.T) {
 	var stored string
 	must(t, db.QueryRow(`SELECT json_group_array(json_object('event',event,'details',details,'route',route,'request_id',request_id)) FROM audit`).Scan(&stored))
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM audit WHERE request_id=?`, requestID).Scan(&count); err != nil || count != 3 {
-		t.Fatal("request audit was not persisted", err)
+	if err := db.QueryRow(`SELECT count(*) FROM audit WHERE request_id=?`, requestID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected 1 persisted domain audit event, got %d (err=%v)", count, err)
 	}
 	for _, secret := range []string{email, password, string(hash), session.ID, session.CSRF, "private-query-token", "untrusted-request-id"} {
 		if strings.Contains(logs.String(), secret) || strings.Contains(stored, secret) {
@@ -80,7 +80,7 @@ func TestCSRFAuditIncludesRejectedOutcomeWithoutFormData(t *testing.T) {
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("CSRF rejection status: %d", response.Code)
 	}
-	for _, want := range []string{`"event":"request.csrf"`, `"outcome":"rejected"`, `"status":403`, `"route":"POST /register"`} {
+	for _, want := range []string{`"event":"access.denied"`, `"outcome":"denied"`, `"reason":"csrf_rejected"`, `"status":403`, `"route":"POST /register"`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("missing audit detail %s", want)
 		}
@@ -111,7 +111,7 @@ func TestAdminRecoveryAuditDistinguishesActorFromAccount(t *testing.T) {
 	for decoder.More() {
 		var record map[string]any
 		must(t, decoder.Decode(&record))
-		if record["event"] == "account.password_reset_requested" {
+		if record["event"] == string(audit.EventAccountPasswordReset) {
 			found = true
 			if record["actor_user_id"] != float64(900) || record["user_id"] != float64(42) {
 				t.Fatalf("admin and affected account conflated: %v", record)

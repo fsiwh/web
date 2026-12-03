@@ -223,9 +223,9 @@ func (s *Posts) Save(ctx context.Context, user int64, post string, d PostDraft, 
 	if err != nil {
 		return "", err
 	}
-	eventName := "content.discussion_saved"
+	eventName := audit.EventContentDiscussionSaved
 	if d.Type == "news" {
-		eventName = "content.news_saved"
+		eventName = audit.EventContentNewsSaved
 	}
 	audit.Content(ctx, eventName, strings.TrimSpace(d.Title), urls.Post(ref))
 	return ref, nil
@@ -279,7 +279,7 @@ func (s *Posts) SaveComment(ctx context.Context, user int64, post, comment, text
 	}
 	if edited {
 		if postRef, err := lookupID(ctx, s.db, "posts", postID); err == nil {
-			audit.Content(ctx, "content.comment_edited", title, urls.Post(postRef))
+			audit.Content(ctx, audit.EventContentCommentEdited, title, urls.Post(postRef))
 		}
 	}
 	return ref, nil

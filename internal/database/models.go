@@ -17,6 +17,7 @@ type Audit struct {
 	ID          int64  `json:"id"`
 	OccurredAt  string `json:"occurred_at"`
 	Event       string `json:"event"`
+	Category    string `json:"category"`
 	Outcome     string `json:"outcome"`
 	ActorUserID *int64 `json:"actor_user_id"`
 	UserID      *int64 `json:"user_id"`

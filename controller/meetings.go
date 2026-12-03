@@ -125,7 +125,7 @@ func (c *Handler) ReviewPublication(w http.ResponseWriter, r *http.Request) {
 			a.Message = err.Error()
 			status = http.StatusUnprocessableEntity
 		} else {
-			audit.Content(r.Context(), "content.meeting_published", p.Kind+" · "+p.Date, urls.MeetingsPath)
+			audit.Content(r.Context(), audit.EventContentMeetingPublished, p.Kind+" · "+p.Date, urls.MeetingsPath)
 			flash(w, "Das Dokument wurde veröffentlicht.")
 			http.Redirect(w, r, urls.AdminMeetingsPath, http.StatusSeeOther)
 			return

@@ -667,7 +667,7 @@ func (s *Exams) Submit(ctx context.Context, userID int64, value string) error {
 	}); err != nil {
 		return err
 	}
-	audit.Audit(ctx, "exam.submitted", "success", userID, slog.String("submission_id", value))
+	audit.Audit(ctx, audit.EventExamSubmitted, audit.OutcomeSuccess, userID, slog.String("submission_id", value))
 	return nil
 }
 
@@ -730,7 +730,7 @@ func (s *Exams) review(ctx context.Context, userID int64, value string, approve 
 	}); err != nil {
 		return err
 	}
-	audit.Audit(ctx, "exam.reviewed", string(decision), userID, slog.String("submission_id", value))
+	audit.Audit(ctx, audit.EventExamReviewed, audit.OutcomeSuccess, userID, slog.String("submission_id", value), slog.String("decision", string(decision)))
 	return nil
 }
 
@@ -984,11 +984,11 @@ func (s *Exams) saveSubmission(ctx context.Context, userID int64, sub Submission
 		return UploadResult{ModuleID: p.ModuleID, SubmissionID: pubSub, IDs: docIDs}, nil
 	})
 	if err == nil {
-		event := "exam.draft_saved"
+		event := audit.EventExamDraftSaved
 		if reviewer {
-			event = "exam.submission_edited"
+			event = audit.EventExamSubmissionEdited
 		}
-		audit.Audit(ctx, event, "success", userID, slog.String("submission_id", res.SubmissionID))
+		audit.Audit(ctx, event, audit.OutcomeSuccess, userID, slog.String("submission_id", res.SubmissionID))
 	}
 	return res, err
 }
@@ -1064,7 +1064,7 @@ func (s *Exams) SaveSettings(ctx context.Context, userID int64, filter ExamFilte
 	}); err != nil {
 		return err
 	}
-	audit.Audit(ctx, "exam.settings_saved", "success", userID)
+	audit.Audit(ctx, audit.EventExamSettingsSaved, audit.OutcomeSuccess, userID, slog.String("setting", "filter"))
 	return nil
 }
 
@@ -1102,7 +1102,7 @@ func (s *Exams) SaveSubmissionMailPreference(ctx context.Context, userID int64, 
 	}); err != nil {
 		return err
 	}
-	audit.Audit(ctx, "submission.mail_preference", "success", userID, slog.Bool("enabled", enabled))
+	audit.Audit(ctx, audit.EventExamSettingsSaved, audit.OutcomeSuccess, userID, slog.String("setting", "mail_notifications"), slog.Bool("enabled", enabled))
 	return nil
 }
 
@@ -1157,14 +1157,14 @@ func (s *Exams) deliverMail(ctx context.Context, event, label string, pending []
 			return err
 		}
 		if err := send(m, id); err != nil {
-			audit.Audit(ctx, event, "smtp_failed", m.userID, slog.String("submission_id", id))
+			audit.Log(ctx, event, "smtp_failed", m.userID, slog.String("submission_id", id))
 			failures = append(failures, fmt.Errorf("deliver %s: %w", label, err))
 			continue
 		}
 		if err := ack(ctx, m.id); err != nil {
 			return err
 		}
-		audit.Audit(ctx, event, "smtp_accepted", m.userID, slog.String("submission_id", id))
+		audit.Log(ctx, event, "smtp_accepted", m.userID, slog.String("submission_id", id))
 	}
 	return errors.Join(failures...)
 }

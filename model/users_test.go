@@ -93,7 +93,7 @@ func TestRegistrationVerificationAndSingleUseReset(t *testing.T) {
 		t.Fatal("verification link reused")
 	}
 	var rejected int
-	if err := db.QueryRow(`SELECT count(DISTINCT outcome) FROM audit WHERE outcome IN ('email_exists','invalid_or_expired_link')`).Scan(&rejected); err != nil || rejected != 2 || strings.Contains(logs.String(), "audit persistence failed") {
+	if err := db.QueryRow(`SELECT count(DISTINCT json_extract(details, '$.reason')) FROM audit WHERE outcome = 'failure' AND json_extract(details, '$.reason') IN ('email_exists','invalid_or_expired_link')`).Scan(&rejected); err != nil || rejected != 2 || strings.Contains(logs.String(), "audit persistence failed") {
 		t.Fatal("transactional rejections did not persist their audit outcomes", rejected, err)
 	}
 	userID, err := s.Login(ctx, "kim@students.example.invalid", password)

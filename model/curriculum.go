@@ -39,7 +39,7 @@ func validYear(v string) bool {
 	return len(v) == 4 && err == nil && n >= 1990 && n <= 2100
 }
 
-func (s *Exams) upsertEntity(ctx context.Context, actorID int64, ns, id, event string, fn func(*sql.Tx, *database.Queries, int64, bool) error) (string, error) {
+func (s *Exams) upsertEntity(ctx context.Context, actorID int64, ns, id, entity string, fn func(*sql.Tx, *database.Queries, int64, bool) error) (string, error) {
 	pubID, err := withTxVal(ctx, s.db, func(tx *sql.Tx, q *database.Queries) (string, error) {
 		if err := requireReviewer(ctx, tx, actorID); err != nil {
 			return "", err
@@ -64,12 +64,12 @@ func (s *Exams) upsertEntity(ctx context.Context, actorID int64, ns, id, event s
 		return id, nil
 	})
 	if err == nil {
-		audit.Audit(ctx, event, "success", actorID, slog.String("id", pubID))
+		audit.Audit(ctx, audit.EventExamCurriculumSaved, audit.OutcomeSuccess, actorID, slog.String("entity", entity), slog.String("id", pubID))
 	}
 	return pubID, err
 }
 
-func (s *Exams) deleteEntity(ctx context.Context, actorID int64, ns, id, event string, del func(*database.Queries, int64) (int64, error)) error {
+func (s *Exams) deleteEntity(ctx context.Context, actorID int64, ns, id, entity string, del func(*database.Queries, int64) (int64, error)) error {
 	if err := withTx(ctx, s.db, func(tx *sql.Tx, q *database.Queries) error {
 		if err := requireReviewer(ctx, tx, actorID); err != nil {
 			return err
@@ -82,7 +82,7 @@ func (s *Exams) deleteEntity(ctx context.Context, actorID int64, ns, id, event s
 	}); err != nil {
 		return err
 	}
-	audit.Audit(ctx, event, "success", actorID, slog.String("id", id))
+	audit.Audit(ctx, audit.EventExamCurriculumDeleted, audit.OutcomeSuccess, actorID, slog.String("entity", entity), slog.String("id", id))
 	return nil
 }
 
@@ -114,7 +114,7 @@ func (s *Exams) SaveProgram(ctx context.Context, actorID int64, id, name, degree
 	if len(errs) > 0 {
 		return "", errs
 	}
-	return s.upsertEntity(ctx, actorID, "programs", id, "exam.program_saved", func(_ *sql.Tx, q *database.Queries, internal int64, create bool) error {
+	return s.upsertEntity(ctx, actorID, "programs", id, "program", func(_ *sql.Tx, q *database.Queries, internal int64, create bool) error {
 		dup := ValidationErrors{"name": "Dieser Studiengang mit diesem Abschluss existiert bereits."}
 		if create {
 			if _, err := q.CreateProgram(ctx, database.CreateProgramParams{ID: internal, Name: name, Degree: degree}); err != nil {
@@ -131,7 +131,7 @@ func (s *Exams) SaveProgram(ctx context.Context, actorID int64, id, name, degree
 }
 
 func (s *Exams) DeleteProgram(ctx context.Context, actorID int64, id string) error {
-	return s.deleteEntity(ctx, actorID, "programs", id, "exam.program_deleted", func(q *database.Queries, internal int64) (int64, error) {
+	return s.deleteEntity(ctx, actorID, "programs", id, "program", func(q *database.Queries, internal int64) (int64, error) {
 		return q.DeleteProgram(ctx, internal)
 	})
 }
@@ -181,7 +181,7 @@ func (s *Exams) SaveRegulation(ctx context.Context, actorID int64, id, programID
 	if active {
 		activeFlag = 1
 	}
-	return s.upsertEntity(ctx, actorID, "regulations", id, "exam.regulation_saved", func(tx *sql.Tx, q *database.Queries, internal int64, create bool) error {
+	return s.upsertEntity(ctx, actorID, "regulations", id, "regulation", func(tx *sql.Tx, q *database.Queries, internal int64, create bool) error {
 		progInternal, err := resolveIntID(ctx, tx, "programs", programID)
 		if err != nil {
 			return ValidationErrors{"program_id": "Wähle einen gültigen Studiengang aus."}
@@ -202,7 +202,7 @@ func (s *Exams) SaveRegulation(ctx context.Context, actorID int64, id, programID
 }
 
 func (s *Exams) DeleteRegulation(ctx context.Context, actorID int64, id string) error {
-	return s.deleteEntity(ctx, actorID, "regulations", id, "exam.regulation_deleted", func(q *database.Queries, internal int64) (int64, error) {
+	return s.deleteEntity(ctx, actorID, "regulations", id, "regulation", func(q *database.Queries, internal int64) (int64, error) {
 		return q.DeleteRegulation(ctx, internal)
 	})
 }
@@ -249,7 +249,7 @@ func (s *Exams) SaveModule(ctx context.Context, actorID int64, id, name, alias s
 	if name == "" {
 		return "", ValidationErrors{"name": "Gib einen Modulnamen ein."}
 	}
-	return s.upsertEntity(ctx, actorID, "modules", id, "exam.module_saved", func(tx *sql.Tx, q *database.Queries, internal int64, create bool) error {
+	return s.upsertEntity(ctx, actorID, "modules", id, "module", func(tx *sql.Tx, q *database.Queries, internal int64, create bool) error {
 		var regs []int64
 		for _, regPub := range regulationIDs {
 			regID, err := resolveIntID(ctx, tx, "regulations", regPub)
@@ -281,7 +281,7 @@ func (s *Exams) SaveModule(ctx context.Context, actorID int64, id, name, alias s
 }
 
 func (s *Exams) DeleteModule(ctx context.Context, actorID int64, id string) error {
-	return s.deleteEntity(ctx, actorID, "modules", id, "exam.module_deleted", func(q *database.Queries, internal int64) (int64, error) {
+	return s.deleteEntity(ctx, actorID, "modules", id, "module", func(q *database.Queries, internal int64) (int64, error) {
 		return q.DeleteModule(ctx, internal)
 	})
 }

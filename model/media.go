@@ -262,7 +262,7 @@ func (s *Media) SetHomepageVisibility(ctx context.Context, user int64, value str
 	}); err != nil {
 		return err
 	}
-	audit.Content(ctx, "content.photo_visibility", "Fotos", "/media/manage")
+	audit.Content(ctx, audit.EventContentPhotoVisibility, "Fotos", "/media/manage")
 	return nil
 }
 

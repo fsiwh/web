@@ -115,7 +115,7 @@ func (c *Handler) withSession(policy routePolicy, next http.Handler) http.Handle
 			if len(resources) != 0 {
 				details = append(details, slog.Any("resources", resources))
 			}
-			audit.Audit(ctx, "http.request", outcome, userID, details...)
+			audit.Log(ctx, "http.request", outcome, userID, details...)
 		}()
 		if policy.static {
 			next.ServeHTTP(response, r)
@@ -157,12 +157,12 @@ func (c *Handler) withSession(policy routePolicy, next http.Handler) http.Handle
 		}
 		w.Header().Add("Vary", "Cookie")
 		if policy.authenticated && (s == nil || !s.Authenticated) {
-			audit.Audit(ctx, "access.denied", "login_required", 0)
+			audit.Audit(ctx, audit.EventAccessDenied, audit.OutcomeDenied, 0, audit.Reason("login_required"))
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
 		if policy.admin && !s.CanAdmin() || policy.reviewer && !s.CanReview() {
-			audit.Audit(ctx, "access.denied", "insufficient_role", s.UserID)
+			audit.Audit(ctx, audit.EventAccessDenied, audit.OutcomeDenied, s.UserID, audit.Reason("insufficient_role"))
 			c.pageError(response, "Du hast keine Berechtigung für die Verwaltung.", http.StatusForbidden)
 			return
 		}
@@ -185,7 +185,7 @@ func (c *Handler) withSession(policy routePolicy, next http.Handler) http.Handle
 				if s != nil {
 					userID = s.UserID
 				}
-				audit.Audit(ctx, "request.csrf", "rejected", userID)
+				audit.Audit(ctx, audit.EventAccessDenied, audit.OutcomeDenied, userID, audit.Reason("csrf_rejected"))
 				c.pageError(response, "Lade die Seite neu und versuche es noch einmal.", http.StatusForbidden)
 				return
 			}
@@ -214,7 +214,7 @@ func (c *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 			c.serverError(w, err)
 			return
 		}
-		audit.Audit(r.Context(), "account.logout", "success", response.session.UserID)
+		audit.Audit(r.Context(), audit.EventAccountLogout, audit.OutcomeSuccess, response.session.UserID)
 		transient.Lock()
 		delete(transient.flash, response.session.ID)
 		transient.Unlock()
