@@ -13,7 +13,7 @@
   },
   "overrides": {
     "cross-spawn": "^7.1.2",
-    "tar": "^8.0.2"
+    "tar": "^8.1.5"
   },
   "patchedDependencies": {
     "braces@3.0.3": "patches/braces@3.0.3.patch"
