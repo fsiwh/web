@@ -29,7 +29,7 @@
           # renovate: datasource=git-refs depName=https://github.com/alphagov/govspeak-visual-editor
           iconsRevision = "cf09bfaed71624e789de655283f2a942bc3ca87b";
           # renovate: datasource=git-refs depName=https://github.com/alphagov/govuk-design-system
-          communityRevision = "c9298e1dcbcc527238bc4c8c67c1ad13d1f00357";
+          communityRevision = "0f70e19a610e0bf8d9a187c25a50a712abf1aaa1";
 
           govuk = pkgs.fetchurl {
             url = "https://registry.npmjs.org/govuk-frontend/-/govuk-frontend-${govukVersion}.tgz";
@@ -59,7 +59,7 @@
           community = pkgs.fetchurl {
             name = "govuk-design-system-${communityRevision}.tar.gz";
             url = "https://codeload.github.com/alphagov/govuk-design-system/tar.gz/${communityRevision}";
-            hash = "sha256-C3DbM1CAvpC3g5dv8VFis8VWxgiYcvUamND6WAXrrxg=";
+            hash = "sha256-XLuTa5baxmOaeUGQ2iV3Cu4C8qEoJc7IO316gTUEwYo=";
           };
           assets = pkgs.stdenvNoCC.mkDerivation {
             pname = "web-browser-assets";
