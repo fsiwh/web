@@ -1,6 +1,6 @@
 module github.com/fachschaftinformatik/web/tools
 
-go 1.27.4
+go 1.27.5
 
 tool github.com/sqlc-dev/sqlc/cmd/sqlc
 
