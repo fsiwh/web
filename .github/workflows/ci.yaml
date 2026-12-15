@@ -136,9 +136,9 @@ jobs:
         run: nix develop -c node .github/renovate/update-locks.mjs --assets --go --check
       - name: Race tests
         run: nix develop -c env TMPDIR="$RUNNER_TEMP" go test -race ./...
-      - run: nix develop -c go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - run: nix develop -c go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: Check development tool vulnerabilities
-        run: nix develop -c go -C tools run golang.org/x/vuln/cmd/govulncheck@v1.10.0 github.com/sqlc-dev/sqlc/cmd/sqlc
+        run: nix develop -c go -C tools run golang.org/x/vuln/cmd/govulncheck@v1.11.0 github.com/sqlc-dev/sqlc/cmd/sqlc
 
   test-assets:
     name: test:assets
